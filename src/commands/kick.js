@@ -1,6 +1,6 @@
 'use strict';
 
-const { TELEPORT_INTERVAL_MS, targetedTeleport } = require('../crash');
+const { TELEPORT_INTERVAL_MS, targetedTeleport, chatKick } = require('../crash');
 const { cleanName, isUuid, isIp } = require('../filter');
 
 // One target, five shapes. `@a`, `@p` and `@r` are selectors, handed to the
@@ -101,14 +101,37 @@ function keepTeleporting(ctx, target, key, stillOnline) {
     return true;
 }
 
+// The second method: the oversized system-chat packet instead of the teleport.
+// `chatKick` sizes itself on the bot's own connection, so one call is all a
+// target needs. Several targets are several calls, and the first refusal stops
+// the rest instead of firing at a server that has already said no.
+async function bigKick(ctx, targets) {
+    const done = [];
+    for (const target of targets) {
+        const result = await chatKick(ctx, target);
+        if (!result.ok) return { ok: false, error: result.error, done };
+        done.push({ target, refs: result.refs, chars: result.chars });
+    }
+    return { ok: true, done };
+}
+
+function bigReply(done) {
+    const first = done[0];
+    const names = done.map(entry => entry.target).join(', ');
+    return `Kicking ${done.length}: oversized system chat, ${first.refs} refs ` +
+        `(~${(first.chars / 1048576).toFixed(1)} MB) at the biggest size this server ` +
+        `delivers, that connection only: ${names}`;
+}
+
 module.exports = {
     name: 'kick',
     aliases: ['k'],
     description:
-        'Disconnect one online player by name, IP, UUID, regex or selector: the nether teleport ' +
-        'to y=-20000000 twenty times a second, aimed at them until they leave; ' +
+        'Disconnect one online player by name, IP, UUID, regex or selector. Default method: the ' +
+        'nether teleport to y=-20000000 twenty times a second, aimed at them until they leave. ' +
+        '`kick big <target>` uses the oversized system-chat packet instead. ' +
         '`kick stop` ends every kick that is still running',
-    usage: 'kick <player|ip|uuid|re:pattern|/pattern/|@a|@p|@r> | kick stop',
+    usage: 'kick <player|ip|uuid|re:pattern|/pattern/|@a|@p|@r> | kick big <target> | kick stop',
     level: 'trusted',
 
     async execute(ctx) {
@@ -127,7 +150,10 @@ module.exports = {
         }
 
         // The whole line is the target, so a regex is free to contain spaces.
-        const raw = ctx.args.join(' ').trim();
+        // `big` picks the other method; it is taken as a word the same way
+        // `stop` is, so a player actually called "big" needs another spelling.
+        const big = String(ctx.args[0] || '').trim().toLowerCase() === 'big';
+        const raw = (big ? ctx.args.slice(1) : ctx.args).join(' ').trim();
         if (!raw) return ctx.reply(`Usage: ${ctx.prefix}${this.usage}`);
 
         const spec = parseTarget(raw);
@@ -146,6 +172,12 @@ module.exports = {
         // they picked at the start is gone.
         if (spec.kind === 'selector') {
             if (!everyone.length) return ctx.reply(`Nobody online matches ${spec.value}.`);
+
+            if (big) {
+                const result = await bigKick(ctx, [spec.value]);
+                if (!result.ok) return ctx.reply(result.error);
+                return ctx.reply(bigReply(result.done));
+            }
 
             const base = spec.value.slice(0, 2);
             const sent = [];
@@ -171,6 +203,12 @@ module.exports = {
 
         const hits = everyone.filter(player => matches(bot, player, spec));
         if (!hits.length) return ctx.reply(`Nobody online matches ${raw}.`);
+
+        if (big) {
+            const result = await bigKick(ctx, hits.map(player => player.name));
+            if (!result.ok) return ctx.reply(result.error);
+            return ctx.reply(bigReply(result.done));
+        }
 
         // The nether teleport once per tick per match, until they are gone: a
         // client that reconnects before the server's timeout runs out is still

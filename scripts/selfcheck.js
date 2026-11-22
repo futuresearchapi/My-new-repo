@@ -4738,6 +4738,52 @@ async function main() {
         assert.strictEqual(bot.kickLoops.size, 0, 'the loop clears itself');
     });
 
+    await check('kick big uses the oversized system chat instead of the teleport', async () => {
+        const kick = require('../src/commands/kick');
+        const EventEmitter = require('node:events');
+        const client = new EventEmitter();
+        const sent = [];
+        const CEILING = 250;
+        const refCount = command => command.split('{"nbt":"blob"').length - 1;
+
+        const bot = {
+            server: { username: 'vbot' },
+            online: new Map([['steve', { name: 'Steve' }]]),
+            core: { ready: true },
+            client,
+            chatProbeMs: 2
+        };
+        const ctx = {
+            args: ['big', 'Steve'],
+            prefix: 'v:',
+            bot,
+            run: command => {
+                sent.push(String(command));
+                if (command.startsWith('tellraw vbot ') && refCount(command) <= CEILING) {
+                    client.emit('system_chat', { content: 'x'.repeat(200000) });
+                }
+                return true;
+            },
+            reply: text => (sent.push(`[reply] ${text}`), text)
+        };
+
+        await kick.execute(ctx);
+
+        assert.ok(!sent.some(command => command.startsWith('essentials:tppos')),
+            'the teleport method is not mixed in');
+        assert.ok(!bot.kickLoops, 'no repeat loop is left behind');
+
+        const shots = sent.filter(command => command.startsWith('tellraw Steve '));
+        assert.strictEqual(shots.length, 3, 'three shots at the target');
+        assert.deepStrictEqual(shots.map(refCount), [CEILING, CEILING, CEILING],
+            'the size the probe found is the size fired');
+
+        const reply = sent[sent.length - 1];
+        assert.match(reply, /Kicking 1: oversized system chat, 250 refs/);
+        assert.match(reply, /that connection only: Steve/);
+        assert.strictEqual(bot.payloadQuiet, false, 'the relay guard is lifted again');
+    });
+
     await check('kick accepts @a, @p and @r selectors', async () => {
         const kick = require('../src/commands/kick');
         const { targetedTeleport } = require('../src/crash');

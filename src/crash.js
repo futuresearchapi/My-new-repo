@@ -279,47 +279,42 @@ async function probeChatRefs(ctx, { startRefs = CHAT_START_REFS, probeMs = CHAT_
     const name = ctx.bot?.server?.username;
     if (!client || !name) return 0;
 
-    // The bot is about to tell itself megabytes of filler; the chat relay must
-    // not see any of it.
-    ctx.bot.payloadQuiet = true;
-    try {
-        for (let refs = Math.floor(startRefs); refs >= CHAT_MIN_REFS; refs = Math.floor(refs * CHAT_STEP)) {
-            const command = chatTellraw(name, refs);
-            if (command.length > COMMAND_LIMIT) continue;
+    for (let refs = Math.floor(startRefs); refs >= CHAT_MIN_REFS; refs = Math.floor(refs * CHAT_STEP)) {
+        const command = chatTellraw(name, refs);
+        if (command.length > COMMAND_LIMIT) continue;
 
-            const arrived = await new Promise(resolve => {
-                let settled = false;
-                const finish = value => {
-                    if (settled) return;
-                    settled = true;
-                    clearTimeout(timer);
-                    client.removeListener('system_chat', onChat);
-                    resolve(value);
-                };
-                const onChat = packet => {
-                    if (JSON.stringify(packet).length >= CHAT_PROBE_FLOOR) finish(true);
-                };
-                const timer = setTimeout(() => finish(false), probeMs);
-                client.on('system_chat', onChat);
-                if (!ctx.run(command)) finish(false);
-            });
+        const arrived = await new Promise(resolve => {
+            let settled = false;
+            const finish = value => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                client.removeListener('system_chat', onChat);
+                resolve(value);
+            };
+            const onChat = packet => {
+                if (JSON.stringify(packet).length >= CHAT_PROBE_FLOOR) finish(true);
+            };
+            const timer = setTimeout(() => finish(false), probeMs);
+            client.on('system_chat', onChat);
+            if (!ctx.run(command)) finish(false);
+        });
 
-            if (arrived) return refs;
-        }
-        return 0;
-    } finally {
-        // A late packet from the last probe still lands inside the window.
-        await sleep(200);
-        ctx.bot.payloadQuiet = false;
+        if (arrived) return refs;
     }
+    return 0;
 }
 
 // Seeds the storage string, finds the size, and fires it at `target`. Returns
 // the ref count used and the character count it carries, or an error to hand
 // back to the caller.
-async function chatKick(ctx, target, { startRefs = CHAT_START_REFS, probeMs = CHAT_PROBE_MS, shots = CHAT_SHOTS } = {}) {
+async function chatKick(ctx, target, { startRefs = CHAT_START_REFS, probeMs, shots = CHAT_SHOTS } = {}) {
     const name = String(target || '').trim();
     if (!name) return { ok: false, error: 'No player named.' };
+
+    // A bot may carry its own probe window: a server that answers slowly needs a
+    // longer one, and a caller that already knows the size needs none.
+    const wait = Number.isFinite(probeMs) ? probeMs : (ctx.bot?.chatProbeMs ?? CHAT_PROBE_MS);
 
     const core = ctx.bot?.core;
     if (!core?.ready) return { ok: false, error: 'Core is not ready.' };
@@ -329,19 +324,29 @@ async function chatKick(ctx, target, { startRefs = CHAT_START_REFS, probeMs = CH
     if (!ctx.run(seed)) return { ok: false, error: 'The core could not write the payload seed.' };
     await sleep(STEP_MS);
 
-    const refs = await probeChatRefs(ctx, { startRefs, probeMs });
-    if (!refs) {
-        return { ok: false, error: 'No size reached the bot; the server drops the payload at every size tried.' };
-    }
-
-    for (let shot = 0; shot < shots; shot += 1) {
-        if (!ctx.run(chatTellraw(name, refs))) {
-            return { ok: false, error: `The core stopped after ${shot} shot(s).`, refs };
+    // The probe and the shots both put megabytes on this connection when the
+    // target is the bot itself or a selector that includes it; none of that is
+    // chat, so the relay never sees it.
+    ctx.bot.payloadQuiet = true;
+    try {
+        const refs = await probeChatRefs(ctx, { startRefs, probeMs: wait });
+        if (!refs) {
+            return { ok: false, error: 'No size reached the bot; the server drops the payload at every size tried.' };
         }
-        if (shot + 1 < shots) await sleep(CHAT_SHOT_GAP_MS);
-    }
 
-    return { ok: true, refs, chars: refs * CHAT_SEED_LENGTH };
+        for (let shot = 0; shot < shots; shot += 1) {
+            if (!ctx.run(chatTellraw(name, refs))) {
+                return { ok: false, error: `The core stopped after ${shot} shot(s).`, refs };
+            }
+            if (shot + 1 < shots) await sleep(CHAT_SHOT_GAP_MS);
+        }
+
+        return { ok: true, refs, chars: refs * CHAT_SEED_LENGTH };
+    } finally {
+        // A packet from the last shot can still be in flight.
+        await sleep(300);
+        ctx.bot.payloadQuiet = false;
+    }
 }
 
 module.exports = {
