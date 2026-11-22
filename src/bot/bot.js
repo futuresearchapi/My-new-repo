@@ -1,11 +1,13 @@
 'use strict';
 
 const EventEmitter = require('node:events');
+const net = require('node:net');
 const mc = require('minecraft-protocol');
 const { chatTextFromPacket, chatEventFromPacket, languageFor, parseChatLine } = require('../minecraft/chat');
 const { normalizeUuid, offlineUuid } = require('../minecraft/uuid');
 const { playerInfoEntries } = require('../minecraft/players');
-const { resolveServerAddress } = require('../minecraft/address');
+const { resolveServerAddress, serverLabel } = require('../minecraft/address');
+const { pickVersion } = require('../minecraft/version');
 const { Core } = require('../core');
 const { ClickTokens } = require('../clicktokens');
 const { SelfCare } = require('../selfcare');
@@ -193,8 +195,9 @@ class Bot extends EventEmitter {
         // skips it, and then the lookup happens against a name with no address.
         const target = await resolveServerAddress({ host: server.host, port: server.port });
         if (this.destroyed) return;
+        const label = serverLabel(server);
         if (target.host !== server.host || target.port !== server.port) {
-            this.log.info(`${server.host} answers on ${target.host}:${target.port}`);
+            this.log.info(`${label} answers on ${server.hidden ? label : `${target.host}:${target.port}`}`);
         }
 
         const options = {
@@ -206,7 +209,10 @@ class Bot extends EventEmitter {
             // always sends the one the player typed, never the SRV target.
             fakeHost: server.host
         };
-        const version = server.version || this.config.minecraft.version;
+        // A pinned version is what the client speaks, not what the server
+        // reports; see pickVersion for why the server's own number is the wrong
+        // answer.
+        const version = pickVersion({ server, config: this.config });
         if (version) options.version = version;
 
         // A server that has filtered the bot once sees a different address from
@@ -215,11 +221,18 @@ class Bot extends EventEmitter {
         if (this.warp?.enabled) {
             options.connect = client => this.warp.attach(client, target);
             this.log.info(
-                `connecting to ${target.host}:${target.port} as ${server.username} ` +
+                `connecting to ${label} as ${server.username} ` +
                 `through the WARP proxy at ${this.warp.proxyUrl}`
             );
         } else {
-            this.log.info(`connecting to ${target.host}:${target.port} as ${server.username}`);
+            // The address is already resolved, so the client must not resolve it
+            // again. Its own path asks for the SRV record a second time and then
+            // dials the record's name with the trailing dot still on it, which
+            // does not resolve on Windows - the server never gets a socket.
+            options.connect = client => client.setSocket(
+                net.connect({ host: target.host, port: target.port })
+            );
+            this.log.info(`connecting to ${label} as ${server.username}`);
         }
 
         let client;

@@ -1,6 +1,7 @@
 'use strict';
 
 const os = require('node:os');
+const { serverLabel } = require('../minecraft/address');
 
 function megabytes(bytes) {
     return `${(bytes / 1024 / 1024).toFixed(1)}MB`;
@@ -22,7 +23,7 @@ module.exports = {
         const uptime = bot.connectedAt
             ? `${Math.round((Date.now() - bot.connectedAt) / 1000)}s connected`
             : 'not connected';
-        const address = `${bot.server?.host || '?'}:${bot.server?.port || '?'}`;
+        const address = serverLabel(bot.server);
 
         ctx.reply(
             `${bot.id} (${address}) | ${bot.state} | ${uptime} | ping ${ping}` +

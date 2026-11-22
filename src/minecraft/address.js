@@ -44,4 +44,14 @@ async function resolveServerAddress({ host, port } = {}) {
     return (await resolveSrv(name)) || { host: name, port: number };
 }
 
-module.exports = { resolveServerAddress, resolveSrv, DEFAULT_PORT };
+// What a reply, a log line or a click-to-copy is allowed to say about where a
+// bot is dialled. A hidden server keeps its address out of every one of them:
+// the name is all anyone gets, and the config is the only place the address
+// lives.
+function serverLabel(server) {
+    if (!server) return '?';
+    if (server.hidden) return String(server.id || 'hidden');
+    return `${server.host || '?'}:${server.port || '?'}`;
+}
+
+module.exports = { resolveServerAddress, resolveSrv, serverLabel, DEFAULT_PORT };

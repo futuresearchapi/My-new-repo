@@ -1,5 +1,7 @@
 'use strict';
 
+const { serverLabel } = require('../minecraft/address');
+
 module.exports = {
     name: 'whereami',
     aliases: ['location'],
@@ -13,7 +15,7 @@ module.exports = {
         const coords = position
             ? `${position.x.toFixed(1)}, ${position.y.toFixed(1)}, ${position.z.toFixed(1)}`
             : 'position not seen yet';
-        const address = `${bot.server?.host || '?'}:${bot.server?.port || '?'}`;
+        const address = serverLabel(bot.server);
         ctx.reply(`${bot.id} (${address}) | ${coords}`);
     }
 };

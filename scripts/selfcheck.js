@@ -2917,6 +2917,62 @@ async function main() {
         assert.match(hover, /pkickbig: /);
     });
 
+    await check('the client speaks the newest supported version, not the server protocol', () => {
+        const { pickVersion } = require(path.join(ROOT, 'src', 'minecraft', 'version.js'));
+        const mc = require('minecraft-protocol');
+
+        assert.strictEqual(pickVersion({ server: {}, config: {} }), mc.supportedVersions.at(-1),
+            'an unpinned server gets the newest version the library knows');
+        assert.strictEqual(pickVersion({ server: { version: '26.1' }, config: {} }), '26.1',
+            'a server entry wins');
+        assert.strictEqual(pickVersion({ server: {}, config: { minecraft: { version: '1.21.11' } } }), '1.21.11',
+            'then the config default');
+        assert.strictEqual(pickVersion({ server: {}, config: {}, supported: ['a', 'b'] }), 'b',
+            'the list is what decides');
+        assert.strictEqual(pickVersion({ server: {}, config: {}, supported: [] }), false,
+            'no list means no pin');
+    });
+
+    await check('a hidden server never writes its address into a reply', async () => {
+        const { serverLabel } = require(path.join(ROOT, 'src', 'minecraft', 'address.js'));
+        const hidden = { id: 'kakaboom', host: 'kakaboom.pw', port: 25565, hidden: true };
+
+        assert.strictEqual(serverLabel(hidden), 'kakaboom', 'the id stands in for the address');
+        assert.strictEqual(serverLabel({ id: 'kaboom', host: 'kaboom.pw', port: 25565 }), 'kaboom.pw:25565');
+        assert.strictEqual(serverLabel(null), '?');
+
+        const where = await runWith('<Steve> v:whereami', {}, {
+            id: 'kakaboom',
+            server: hidden,
+            position: { x: 1, y: 2, z: 3 }
+        });
+        assert.match(where, /^kakaboom \(kakaboom\)/);
+        assert.ok(!/kakaboom\.pw/.test(where), `the address stays out of whereami, got: ${where}`);
+
+        const servers = require(path.join(ROOT, 'src', 'commands', 'servers.js'));
+        const parts = [];
+        await servers.execute({
+            bots: new Map([['kakaboom', {
+                id: 'kakaboom',
+                state: 'ready',
+                server: hidden,
+                online: new Map()
+            }]]),
+            reply: value => parts.push(value)
+        });
+        const rendered = JSON.stringify(parts);
+        assert.ok(!/kakaboom\.pw/.test(rendered), 'and out of the server list');
+        assert.ok(!/copy_to_clipboard/.test(rendered), 'and there is nothing to copy');
+
+        // The config example carries the entry, so a fresh copy starts with it.
+        const example = require(path.join(ROOT, 'config.example.json'));
+        const entry = example.minecraft.servers.find(server => server.id === 'kakaboom');
+        assert.ok(entry, 'kakaboom is in the example config');
+        assert.strictEqual(entry.host, 'kakaboom.pw');
+        assert.strictEqual(entry.channelId, '1574112725133688872');
+        assert.strictEqual(entry.hidden, true);
+    });
+
     await check('a session rank is cleared when the player joins again', () => {
         permissions.grant('Bob', LEVEL.TRUSTED, 'token');
         assert.strictEqual(permissions.levelFor({ name: 'Bob' }), LEVEL.TRUSTED);

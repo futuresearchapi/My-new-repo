@@ -101,15 +101,6 @@
         "auth": "offline"
       },
       {
-        "id": "opt",
-        "enabled": true,
-        "host": "kbm.optmstc.dev",
-        "port": 25565,
-        "channelId": "1573441377612730398",
-        "randomName": true,
-        "auth": "offline"
-      },
-      {
         "id": "ptheboom",
         "enabled": true,
         "host": "orders-panic.gl.at.ply.gg",
@@ -117,6 +108,16 @@
         "channelId": "1573441545036890173",
         "randomName": true,
         "auth": "offline"
+      },
+      {
+        "id": "kakaboom",
+        "enabled": true,
+        "host": "kakaboom.pw",
+        "port": 25565,
+        "channelId": "1574112725133688872",
+        "randomName": true,
+        "auth": "offline",
+        "hidden": true
       }
     ],
     "connection": {

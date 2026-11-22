@@ -284,7 +284,10 @@ function normalizeServer(entry, index) {
         auth: entry.auth === 'microsoft' ? 'microsoft' : 'offline',
         version: entry.version ?? false,
         channelId: entry.channelId ? String(entry.channelId) : null,
-        prefix: entry.prefix ?? null
+        prefix: entry.prefix ?? null,
+        // A hidden server never has its address written into a reply, a log line
+        // or a click-to-copy: the id stands in for it everywhere.
+        hidden: entry.hidden === true
     };
 }
 

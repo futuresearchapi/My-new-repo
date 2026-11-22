@@ -1,9 +1,10 @@
 'use strict';
 
 const { routeComponent, send } = require('../netchat');
+const { serverLabel } = require('../minecraft/address');
 
 function addressOf(bot) {
-    return `${bot.server?.host || '?'}:${bot.server?.port || '?'}`;
+    return serverLabel(bot.server);
 }
 
 module.exports = {

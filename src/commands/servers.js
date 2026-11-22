@@ -1,5 +1,7 @@
 'use strict';
 
+const { serverLabel } = require('../minecraft/address');
+
 function onlinePlayers(bot) {
     const names = [];
     if (bot.online instanceof Map) {
@@ -27,7 +29,7 @@ module.exports = {
         for (const bot of entries) {
             const online = bot.state === 'ready';
             const players = online ? onlinePlayers(bot) : [];
-            const address = `${bot.server?.host || '?'}:${bot.server?.port || '?'}`;
+            const address = serverLabel(bot.server);
             const names = players.length
                 ? players.slice(0, 20).join(', ') + (players.length > 20 ? ` (+${players.length - 20} more)` : '')
                 : '(none)';
@@ -36,7 +38,9 @@ module.exports = {
             parts.push({
                 text: `\n${bot.id}`,
                 color: online ? 'aqua' : 'dark_gray',
-                click: { action: 'copy_to_clipboard', value: address },
+                // A hidden server has nothing to copy: the click is left off
+                // rather than handing the address back under the name.
+                ...(bot.server?.hidden ? {} : { click: { action: 'copy_to_clipboard', value: address } }),
                 hover: { text: hover }
             });
             parts.push({ text: ' - ', color: 'dark_gray' });
