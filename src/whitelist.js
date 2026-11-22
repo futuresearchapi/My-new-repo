@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {
     targetedTeleport,
+    targetedEndTeleport,
     jumpscareCommand,
     TITLE_INTERVAL_MS,
     TELEPORT_INTERVAL_MS
@@ -270,8 +271,9 @@ class Whitelist {
             const cur = current();
             if (!cur || !this.shouldPunish(cur)) { stop(); return; }
 
-            // No overworld teleport in the burst: the only place this player is
-            // ever sent is the nether, on the teleport loop below.
+            // No teleport besides the end portal in the burst: the only places
+            // this player is ever sent are the end and the nether, on the hop
+            // loop below.
             const cmds = [
                 `deop ${name}`,
                 `minecraft:deop ${name}`,
@@ -314,17 +316,19 @@ class Whitelist {
         tellrawTimer.unref?.();
         spamTellraw();
 
-        // On its own loop so it does not wait for a turn of the burst: the
-        // nether teleport to y=-20000000 and /jumpscare, once per server tick,
-        // aimed at this one player until they are off the list. A rejoin inside
-        // the server's timeout window is still the same name in `online`, so the
-        // next teleport is already queued.
+        // On its own loop so it does not wait for a turn of the burst: the end
+        // teleport, then the nether one, both to the border corner, once per
+        // server tick each, and /jumpscare, aimed at this one player until they
+        // are off the list. A rejoin inside the server's timeout window is still
+        // the same name in `online`, so the next pair is already queued.
+        const endTeleport = targetedEndTeleport(name);
         const teleport = targetedTeleport(name);
         const scare = jumpscareCommand(name);
         const kickNow = () => {
             if (stopped) return;
             const cur = current();
             if (!cur || !this.shouldPunish(cur)) { stop(); return; }
+            if (endTeleport) this.run(endTeleport);
             if (teleport) this.run(teleport);
             if (scare) this.run(scare);
         };

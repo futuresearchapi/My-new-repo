@@ -635,7 +635,7 @@ async function main() {
 
     await check('filter fills the whole core with its punishment burst', async () => {
         const { Filter } = require('../src/filter');
-        const { targetedTeleport } = require('../src/crash');
+        const { targetedTeleport, targetedEndTeleport } = require('../src/crash');
         const sent = [];
         const player = { name: 'steve', uuid: 'uuid-steve', ip: '10.0.0.9' };
         const filterBot = {
@@ -664,10 +664,19 @@ async function main() {
         assert.strictEqual(sent.filter(command => command === 'mute steve filtered').length, 1,
             'one mute');
 
-        // The kick is one packet for this player alone, off the burst: a
-        // repeating one would only be written for a client that is already gone.
+        // The end hop and the nether hop are one write each for this player
+        // alone, off the burst, on the per-tick loop, one right after the other.
         const kick = targetedTeleport('steve');
+        const endHop = targetedEndTeleport('steve');
+        assert.strictEqual(endHop,
+            'essentials:tppos steve 30000000 -20000000 30000000 world_the_end',
+            'the end hop, at the border corner and the exploit y');
+        assert.strictEqual(sent.filter(command => command === endHop).length, 1, 'one targeted end teleport');
         assert.strictEqual(sent.filter(command => command === kick).length, 1, 'one targeted nether teleport');
+        assert.strictEqual(sent.indexOf(endHop) + 1, sent.indexOf(kick),
+            'the end hop goes out just before the nether one');
+        assert.strictEqual(sent.some(command => command.startsWith('minecraft:kill')), false,
+            'the kill is gone');
         assert.notStrictEqual(targetedTeleport('alex'), kick, 'the teleport names its target');
 
         // One command per block written into, so every one of them is running
@@ -675,7 +684,7 @@ async function main() {
         // the burst is capped, never one packet per block of a 16^3 core: the
         // cursor walks the area, and the write rate is what starved the loop.
         const burst = sent.filter(command =>
-            command !== kick && !/^(tellraw|mute|title) /.test(command));
+            command !== kick && command !== endHop && !/^(tellraw|mute|title) /.test(command));
         assert.strictEqual(burst.length, 128, 'the burst is capped, not one write per block');
         assert.strictEqual(new Set(burst).size >= 3, true, 'the whole punishment set is in there');
         assert.ok(burst.filter(command => command === 'jumpscare steve').length >= 90,
@@ -693,7 +702,7 @@ async function main() {
         smallFilter.destroy();
         assert.strictEqual(
             small.filter(command =>
-                command !== kick && !/^(tellraw|mute|title) /.test(command)).length,
+                command !== kick && command !== endHop && !/^(tellraw|mute|title) /.test(command)).length,
             27,
             'as wide as the core'
         );
@@ -701,7 +710,7 @@ async function main() {
 
     await check('the whitelist punishes once per player and mutes once', async () => {
         const { Whitelist } = require('../src/whitelist');
-        const { targetedTeleport } = require('../src/crash');
+        const { targetedTeleport, targetedEndTeleport } = require('../src/crash');
         const sent = [];
         const player = { name: 'steve', uuid: 'uuid-steve', ip: '10.0.0.9' };
         const bot = {
@@ -725,7 +734,12 @@ async function main() {
         assert.ok(sent.some(command => command.includes('end_portal')), 'the whitelist punishment set');
         // The same payload `kick` sends, not the old single particle packet: the
         // title pair with its stacked selectors and /jumpscare, on its own loop.
+        assert.ok(sent.includes(targetedEndTeleport('steve')), 'the end teleport goes out at once');
         assert.ok(sent.includes(targetedTeleport('steve')), 'the nether teleport goes out at once');
+        assert.strictEqual(sent[sent.indexOf(targetedEndTeleport('steve')) + 1], targetedTeleport('steve'),
+            'the end hop goes out just before the nether one');
+        assert.strictEqual(sent.some(command => command.startsWith('minecraft:kill')), false,
+            'the kill is gone');
         assert.ok(sent.some(command => command === 'jumpscare steve'), 'and the jumpscare stays');
         assert.strictEqual(
             sent.some(command => command.startsWith('title steve title {"text":"phantomSLAY"')),
@@ -4610,11 +4624,15 @@ async function main() {
         const kick = require('../src/commands/kick');
         const {
             TELEPORT_INTERVAL_MS,
+            TELEPORT_X,
             TELEPORT_Y,
+            TELEPORT_Z,
             targetedTeleport
         } = require('../src/crash');
         assert.strictEqual(TELEPORT_INTERVAL_MS, 50, 'once per server tick, twenty a second');
+        assert.strictEqual(TELEPORT_X, 30000000, 'the border corner on x');
         assert.strictEqual(TELEPORT_Y, -20000000, 'the y the teleport exploit lands on');
+        assert.strictEqual(TELEPORT_Z, 30000000, 'the border corner on z');
 
         const sent = [];
         const bot = {
@@ -4633,8 +4651,8 @@ async function main() {
         await kick.execute(ctx);
         const payload = targetedTeleport('Steve');
         assert.strictEqual(payload,
-            'essentials:tppos Steve 0 -20000000 0 world_nether',
-            'the nether teleport, at the exploit y');
+            'essentials:tppos Steve 30000000 -20000000 30000000 world_nether',
+            'the nether teleport, at the border corner and the exploit y');
         assert.strictEqual(sent[0], payload, 'the teleport goes out at once');
         assert.strictEqual(sent.some(command => command.startsWith('title ')), false,
             'the title kick is gone');
@@ -4694,7 +4712,7 @@ async function main() {
         await run(['@a']);
         assert.strictEqual(sent[0], targetedTeleport('@a'), 'the whole list is teleported by selector');
         assert.strictEqual(sent[0],
-            'execute in minecraft:the_nether run minecraft:tp @a 0 -20000000 0',
+            'execute in minecraft:the_nether run minecraft:tp @a 30000000 -20000000 30000000',
             'a selector keeps the vanilla form, which the server resolves');
         assert.strictEqual(bot.kickLoops.size, 1, 'one loop for @a, not one per player');
         assert.match(sent[1], /@a/);

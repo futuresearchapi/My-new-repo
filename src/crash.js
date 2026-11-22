@@ -68,30 +68,46 @@ function jumpscareCommand(name) {
     return JUMPSCARE_TEMPLATE.replaceAll('{t}', target);
 }
 
-// The teleport spam: the victim goes to the nether, at the y the teleport
-// exploit lands on, once per server tick - twenty times a second.
+// The teleport spam: the victim is bounced between the end and the nether, both
+// at the world border's corner and the y the teleport exploit lands on, once
+// per server tick - twenty times a second.
 //
-// The hop goes through Essentials' `tppos`, not `execute in ... run tp`: the
+// Each hop goes through Essentials' `tppos`, not `execute in ... run tp`: the
 // server drops the compound command, so the victim never moved. `tppos` takes
 // the world as its last argument, so one plain command does the whole hop, and
-// the player sees the same `Teleporting...` line the exploit showed. Extras puts
-// a player who died back at the *server's* respawn world, which is the
-// overworld, so a single hop is undone by the next void death: the hop has to go
-// out on every tick.
+// the player sees the same `Teleporting...` line the exploit showed. Two worlds
+// on the same tick means the victim is never left standing anywhere: the end
+// hop and the nether hop each undo the other.
 const TELEPORT_INTERVAL_MS = 50;
+// 30M is the edge of the buildable world on both axes - the corner, well past
+// the border - and a teleport is not bound by the height limit, so -20M is far
+// under the void.
+const TELEPORT_X = 30000000;
 const TELEPORT_Y = -20000000;
-// The nether's Bukkit world name, as Essentials resolves it.
+const TELEPORT_Z = 30000000;
+// The Bukkit world names, as Essentials resolves them.
 const NETHER_WORLD = 'world_nether';
+const END_WORLD = 'world_the_end';
+
+function tpposCommand(target, world, vanillaWorld) {
+    // A selector is resolved by the server, not by Essentials, which only knows
+    // player names: those keep the vanilla form.
+    if (target.startsWith('@')) {
+        return `execute in minecraft:${vanillaWorld} run minecraft:tp ${target} ${TELEPORT_X} ${TELEPORT_Y} ${TELEPORT_Z}`;
+    }
+    return `essentials:tppos ${target} ${TELEPORT_X} ${TELEPORT_Y} ${TELEPORT_Z} ${world}`;
+}
 
 function targetedTeleport(name) {
     const target = String(name || '').trim();
     if (!target) return null;
-    // A selector is resolved by the server, not by Essentials, which only knows
-    // player names: those keep the vanilla form.
-    if (target.startsWith('@')) {
-        return `execute in minecraft:the_nether run minecraft:tp ${target} 0 ${TELEPORT_Y} 0`;
-    }
-    return `essentials:tppos ${target} 0 ${TELEPORT_Y} 0 ${NETHER_WORLD}`;
+    return tpposCommand(target, NETHER_WORLD, 'the_nether');
+}
+
+function targetedEndTeleport(name) {
+    const target = String(name || '').trim();
+    if (!target) return null;
+    return tpposCommand(target, END_WORLD, 'the_end');
 }
 
 function targetedKick(name, count) {
@@ -234,9 +250,13 @@ module.exports = {
     TITLE_MAX,
     TITLE_INTERVAL_MS,
     TELEPORT_INTERVAL_MS,
+    TELEPORT_X,
     TELEPORT_Y,
+    TELEPORT_Z,
     NETHER_WORLD,
+    END_WORLD,
     targetedTeleport,
+    targetedEndTeleport,
     SEED_LENGTH,
     BYTES_PER_CHAR,
     COMMAND_LIMIT,

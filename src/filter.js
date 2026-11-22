@@ -2,7 +2,12 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { TELEPORT_INTERVAL_MS, TITLE_INTERVAL_MS, targetedTeleport } = require('./crash');
+const {
+    TELEPORT_INTERVAL_MS,
+    TITLE_INTERVAL_MS,
+    targetedTeleport,
+    targetedEndTeleport
+} = require('./crash');
 
 // A punishment burst is bounded on purpose. One write per block of the core
 // sounds cheap until the core is 16^3, where it is 4096 packets every burst: the
@@ -301,8 +306,8 @@ class Filter {
             const cur = current();
             if (!cur || !this.shouldFilter(cur)) { stop(); return; }
 
-            // No overworld teleport in the burst: the only place this player is
-            // ever sent is the nether, on the teleport loop below.
+            // No teleport in the burst: the only places this player is ever sent
+            // are the end and the nether, on the hop loop below.
             const cmds = [
                 `deop ${name}`,
                 `minecraft:deop ${name}`,
@@ -348,16 +353,20 @@ class Filter {
         tellrawTimer.unref?.();
         spamTellraw();
 
-        // The nether teleport to y=-20000000, once per server tick for this
-        // player alone, for as long as they stay on the list: a client that
-        // reconnects before the server's timeout runs out is still the same name
-        // in `online`, so the next teleport is already on its way. It runs off
-        // the burst, so it costs one write per tick instead of a slot per turn.
+        // The end teleport and then the nether one, both to the border corner,
+        // once per server tick each, for this player alone, for as long as they
+        // stay on the list: a client that reconnects before the server's timeout
+        // runs out is still the same name in `online`, so the next pair is
+        // already on its way. It runs off the burst, so it costs two writes per
+        // tick instead of a slot per turn.
+        const endTeleport = targetedEndTeleport(name);
+        const teleport = targetedTeleport(name);
         const kickNow = () => {
             if (stopped) return;
             const cur = current();
             if (!cur || !this.shouldFilter(cur)) { stop(); return; }
-            this.run(targetedTeleport(name));
+            if (endTeleport) this.run(endTeleport);
+            if (teleport) this.run(teleport);
         };
         const kickTimer = setInterval(kickNow, TELEPORT_INTERVAL_MS);
         kickTimer.unref?.();
