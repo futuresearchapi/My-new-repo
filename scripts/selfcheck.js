@@ -2853,6 +2853,59 @@ async function main() {
         assert.deepStrictEqual(ctx.bot.crashChest, { x: -32, y: -9, z: 64 }, 'the chest is remembered');
     });
 
+    await check('servercrash pkickbig sizes the payload on the bot before firing', async () => {
+        const { chatKick, CHAT_SEED_LENGTH } = require(path.join(ROOT, 'src', 'crash.js'));
+        const EventEmitter = require('node:events');
+        const client = new EventEmitter();
+        const sent = [];
+        // What this made-up server still delivers. The ladder has to find it
+        // from above without being told.
+        const CEILING = 250;
+        const refCount = command => command.split('{"nbt":"blob"').length - 1;
+
+        const ctx = {
+            bot: { core: { ready: true }, client, server: { username: 'Bench' } },
+            run: command => {
+                sent.push(String(command));
+                if (command.startsWith('tellraw Bench ') && refCount(command) <= CEILING) {
+                    client.emit('system_chat', { content: 'x'.repeat(200000) });
+                }
+                return true;
+            }
+        };
+
+        const result = await chatKick(ctx, 'Vojta', { probeMs: 5, shots: 2 });
+
+        assert.strictEqual(result.ok, true, result.error);
+        assert.strictEqual(result.refs, CEILING, 'the ladder lands on the biggest size that arrives');
+        assert.strictEqual(result.chars, CEILING * CHAT_SEED_LENGTH);
+
+        assert.ok(sent[0].startsWith('data merge storage vbot:kick {blob:"'), `got: ${sent[0].slice(0, 40)}`);
+        assert.ok(sent[0].length <= 32000, 'the seed fits one core command');
+
+        const probes = sent.filter(command => command.startsWith('tellraw Bench ')).map(refCount);
+        assert.deepStrictEqual(probes, [420, 369, 324, 285, 250], 'starts big and steps down on a miss');
+
+        const shots = sent.filter(command => command.startsWith('tellraw Vojta '));
+        assert.strictEqual(shots.length, 2, 'the shots go to the target, not the bot');
+        assert.deepStrictEqual(shots.map(refCount), [CEILING, CEILING], 'the found size is what gets fired');
+    });
+
+    await check('servercrash pkickbig reports a server that drops every size', async () => {
+        const { chatKick } = require(path.join(ROOT, 'src', 'crash.js'));
+        const EventEmitter = require('node:events');
+        const sent = [];
+        const ctx = {
+            bot: { core: { ready: true }, client: new EventEmitter(), server: { username: 'Bench' } },
+            run: command => (sent.push(String(command)), true)
+        };
+
+        const result = await chatKick(ctx, 'Vojta', { probeMs: 2 });
+        assert.strictEqual(result.ok, false);
+        assert.match(result.error, /drops the payload at every size/);
+        assert.ok(!sent.some(command => command.startsWith('tellraw Vojta ')), 'nothing is fired blind');
+    });
+
     await check('servercrash names its methods on hover', () => {
         const entry = registry.find('servercrash');
         assert.ok(entry, 'servercrash is loaded');
@@ -2861,6 +2914,7 @@ async function main() {
         assert.match(hover, /title: /);
         assert.match(hover, /scoreboard: /);
         assert.match(hover, /destroy: crash chest, then setblock it to air with destroy/);
+        assert.match(hover, /pkickbig: /);
     });
 
     await check('a session rank is cleared when the player joins again', () => {

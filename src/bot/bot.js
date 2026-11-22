@@ -105,6 +105,10 @@ class Bot extends EventEmitter {
 
         this.client = null;
         this.position = null;
+        // Set while a crash payload is being sized on this connection: the
+        // megabytes coming back are the probe, not chat, and must not be
+        // relayed, logged or dispatched.
+        this.payloadQuiet = false;
         this.connectedAt = null;
         // Filled in from the server's own registries at login.
         this.registries = { item: null, components: null };
@@ -367,6 +371,8 @@ class Bot extends EventEmitter {
     }
 
     handleChatEvent(event, packet) {
+        // A probe payload is megabytes of filler; it is not chat.
+        if (this.payloadQuiet) return;
         // Translate keys only become sentences with the version's en_us table.
         const language = languageFor(this.client?.version || this.config.minecraft?.version || null);
         const chat = chatEventFromPacket(event, packet, language);
