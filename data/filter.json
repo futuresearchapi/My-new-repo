@@ -13,7 +13,8 @@
         "uuids": [],
         "ips": [],
         "regex": null,
-        "mutes": []
+        "mutes": [],
+        "reasons": {}
     },
     "chipmunk": {
         "enabled": true,
@@ -46,7 +47,8 @@
         "uuids": [],
         "ips": [],
         "regex": null,
-        "mutes": []
+        "mutes": [],
+        "reasons": {}
     },
     "yesnorat": {
         "enabled": true,
