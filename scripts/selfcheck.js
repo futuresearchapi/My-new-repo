@@ -4738,7 +4738,7 @@ async function main() {
         assert.strictEqual(bot.kickLoops.size, 0, 'the loop clears itself');
     });
 
-    await check('kick big uses the oversized system chat instead of the teleport', async () => {
+    await check('kick --method chat uses the oversized system chat instead of the teleport', async () => {
         const kick = require('../src/commands/kick');
         const EventEmitter = require('node:events');
         const client = new EventEmitter();
@@ -4754,7 +4754,7 @@ async function main() {
             chatProbeMs: 2
         };
         const ctx = {
-            args: ['big', 'Steve'],
+            args: ['Steve', '--method', 'chat'],
             prefix: 'v:',
             bot,
             run: command => {
@@ -4782,6 +4782,51 @@ async function main() {
         assert.match(reply, /Kicking 1: oversized system chat, 250 refs/);
         assert.match(reply, /that connection only: Steve/);
         assert.strictEqual(bot.payloadQuiet, false, 'the relay guard is lifted again');
+    });
+
+    await check('kick takes --method chat and refuses an unknown method', async () => {
+        const kick = require('../src/commands/kick');
+        const EventEmitter = require('node:events');
+        const client = new EventEmitter();
+        const sent = [];
+        const bot = {
+            server: { username: 'vbot' },
+            online: new Map([['steve', { name: 'Steve' }]]),
+            core: { ready: true },
+            client,
+            chatProbeMs: 2
+        };
+        const run = args => kick.execute({
+            args,
+            prefix: 'v:',
+            bot,
+            run: command => {
+                sent.push(String(command));
+                if (command.startsWith('tellraw vbot ') &&
+                    command.split('{"nbt":"blob"').length - 1 <= 250) {
+                    client.emit('system_chat', { content: 'x'.repeat(200000) });
+                }
+                return true;
+            },
+            reply: text => (sent.push(`[reply] ${text}`), text)
+        });
+
+        sent.length = 0;
+        const unknown = await run(['Steve', '--method', 'nope']);
+        assert.match(unknown, /Unknown method "nope"\. Methods: tp, chat\./);
+        assert.strictEqual(sent.length, 1, 'an unknown method sends nothing');
+
+        // The default is still the teleport, and --method=chat is the same flag.
+        sent.length = 0;
+        await run(['Steve', '--method=tp']);
+        assert.ok(sent[0].startsWith('essentials:tppos Steve '), 'tp stays the default shape');
+        for (const timer of bot.kickLoops?.values() ?? []) clearInterval(timer);
+        bot.kickLoops?.clear();
+
+        sent.length = 0;
+        await run(['Steve', '--method=chat']);
+        assert.ok(sent.some(command => command.startsWith('tellraw Steve ')), 'the equals form works too');
+        assert.ok(!sent.some(command => command.startsWith('essentials:tppos')), 'and does not mix methods');
     });
 
     await check('kick accepts @a, @p and @r selectors', async () => {

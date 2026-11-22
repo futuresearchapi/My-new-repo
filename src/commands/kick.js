@@ -101,11 +101,40 @@ function keepTeleporting(ctx, target, key, stillOnline) {
     return true;
 }
 
-// The second method: the oversized system-chat packet instead of the teleport.
-// `chatKick` sizes itself on the bot's own connection, so one call is all a
-// target needs. Several targets are several calls, and the first refusal stops
-// the rest instead of firing at a server that has already said no.
-async function bigKick(ctx, targets) {
+// Two methods, one flag. `--method chat` is the oversized system-chat packet;
+// `--method tp` (the default) is the nether teleport. The flag is taken out of
+// the line before the target is read, so a regex is still free to contain
+// spaces and a player is still free to be called "big" or "chat".
+const METHODS = {
+    tp: 'the nether teleport to y=-20000000 twenty times a second until they leave',
+    chat: 'the oversized system-chat packet, sized on the bot first, that connection only'
+};
+const DEFAULT_METHOD = 'tp';
+
+function parseMethod(args) {
+    const rest = [];
+    let asked = null;
+    for (let i = 0; i < args.length; i += 1) {
+        const arg = String(args[i]);
+        if (arg === '--method' || arg === '-m') {
+            asked = String(args[i + 1] ?? '').trim().toLowerCase();
+            i += 1;
+            continue;
+        }
+        if (arg.startsWith('--method=')) {
+            asked = arg.slice('--method='.length).trim().toLowerCase();
+            continue;
+        }
+        rest.push(arg);
+    }
+    return { asked, rest };
+}
+
+// The oversized system-chat packet instead of the teleport. `chatKick` sizes
+// itself on the bot's own connection, so one call is all a target needs. Several
+// targets are several calls, and the first refusal stops the rest instead of
+// firing at a server that has already said no.
+async function runChatKick(ctx, targets) {
     const done = [];
     for (const target of targets) {
         const result = await chatKick(ctx, target);
@@ -115,7 +144,7 @@ async function bigKick(ctx, targets) {
     return { ok: true, done };
 }
 
-function bigReply(done) {
+function chatReply(done) {
     const first = done[0];
     const names = done.map(entry => entry.target).join(', ');
     return `Kicking ${done.length}: oversized system chat, ${first.refs} refs ` +
@@ -127,11 +156,11 @@ module.exports = {
     name: 'kick',
     aliases: ['k'],
     description:
-        'Disconnect one online player by name, IP, UUID, regex or selector. Default method: the ' +
-        'nether teleport to y=-20000000 twenty times a second, aimed at them until they leave. ' +
-        '`kick big <target>` uses the oversized system-chat packet instead. ' +
-        '`kick stop` ends every kick that is still running',
-    usage: 'kick <player|ip|uuid|re:pattern|/pattern/|@a|@p|@r> | kick big <target> | kick stop',
+        'Disconnect one online player by name, IP, UUID, regex or selector. ' +
+        'Methods: `tp` (default) spams the nether teleport to y=-20000000 twenty times a second ' +
+        'until they leave; `chat` fires the oversized system-chat packet, sized on the bot first, ' +
+        'at that connection only. `kick stop` ends every kick that is still running',
+    usage: 'kick <player|ip|uuid|re:pattern|/pattern/|@a|@p|@r> [--method tp|chat] | kick stop',
     level: 'trusted',
 
     async execute(ctx) {
@@ -150,10 +179,14 @@ module.exports = {
         }
 
         // The whole line is the target, so a regex is free to contain spaces.
-        // `big` picks the other method; it is taken as a word the same way
-        // `stop` is, so a player actually called "big" needs another spelling.
-        const big = String(ctx.args[0] || '').trim().toLowerCase() === 'big';
-        const raw = (big ? ctx.args.slice(1) : ctx.args).join(' ').trim();
+        // `--method` is taken out first and never reaches the target parser.
+        const { asked, rest } = parseMethod(ctx.args);
+        const method = asked || DEFAULT_METHOD;
+        if (!METHODS[method]) {
+            return ctx.reply(`Unknown method "${asked}". Methods: ${Object.keys(METHODS).join(', ')}.`);
+        }
+
+        const raw = rest.join(' ').trim();
         if (!raw) return ctx.reply(`Usage: ${ctx.prefix}${this.usage}`);
 
         const spec = parseTarget(raw);
@@ -173,10 +206,10 @@ module.exports = {
         if (spec.kind === 'selector') {
             if (!everyone.length) return ctx.reply(`Nobody online matches ${spec.value}.`);
 
-            if (big) {
-                const result = await bigKick(ctx, [spec.value]);
+            if (method === 'chat') {
+                const result = await runChatKick(ctx, [spec.value]);
                 if (!result.ok) return ctx.reply(result.error);
-                return ctx.reply(bigReply(result.done));
+                return ctx.reply(chatReply(result.done));
             }
 
             const base = spec.value.slice(0, 2);
@@ -204,10 +237,10 @@ module.exports = {
         const hits = everyone.filter(player => matches(bot, player, spec));
         if (!hits.length) return ctx.reply(`Nobody online matches ${raw}.`);
 
-        if (big) {
-            const result = await bigKick(ctx, hits.map(player => player.name));
+        if (method === 'chat') {
+            const result = await runChatKick(ctx, hits.map(player => player.name));
             if (!result.ok) return ctx.reply(result.error);
-            return ctx.reply(bigReply(result.done));
+            return ctx.reply(chatReply(result.done));
         }
 
         // The nether teleport once per tick per match, until they are gone: a
