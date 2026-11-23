@@ -78,7 +78,9 @@ function defaults() {
         list: {
             // How often @a is asked who is online, which is what catches
             // vanished players. A tab list alone cannot see them.
-            scanMs: 20000
+            // The bot's own tellraw scan: one a minute, which is also how often
+            // the player list behind it is checked for vanished players.
+            scanMs: 60000
         },
         alts: {
             enabled: true,

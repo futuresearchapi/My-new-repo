@@ -601,7 +601,7 @@ class Bot extends EventEmitter {
 
     startPlayerScan() {
         if (this.scanTimer) return;
-        const interval = positive(this.config.list?.scanMs, 20000);
+        const interval = positive(this.config.list?.scanMs, 60000);
         // The first scan waits for the world to load, like the reference does.
         setTimeout(() => this.scanOnline(), 3000).unref?.();
         this.scanTimer = setInterval(() => this.scanOnline(), interval);
