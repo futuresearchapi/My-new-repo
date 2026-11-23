@@ -101,11 +101,13 @@ function keepTeleporting(ctx, target, key, stillOnline) {
     return true;
 }
 
-// Two methods, one flag. `--method chat` is the oversized system-chat packet;
-// `--method tp` (the default) is the nether teleport. The flag is taken out of
-// the line before the target is read, so a regex is still free to contain
-// spaces and a player is still free to be called "big" or "chat".
-const METHODS = ['tp', 'chat'];
+// Three names, two deliveries. `--method tp` (the default) is the nether
+// teleport; `chat` is the old name for the silent oversized title and `title` is
+// the name that says what it does. The flag is taken out of the line before the
+// target is read, so a regex is still free to contain spaces and a player is
+// still free to be called "big", "chat" or "title".
+const METHODS = ['tp', 'chat', 'title'];
+const CHAT_METHODS = new Set(['chat', 'title']);
 const DEFAULT_METHOD = 'tp';
 
 function parseMethod(args) {
@@ -144,7 +146,7 @@ async function runChatKick(ctx, targets) {
 function chatReply(done) {
     const first = done[0];
     const names = done.map(entry => entry.target).join(', ');
-    return `Kicking ${done.length}: oversized system chat, ${first.refs} refs ` +
+    return `Kicking ${done.length}: oversized silent title, ${first.refs} refs ` +
         `(~${(first.bytes / 1048576).toFixed(1)} MB) at the biggest size this server ` +
         `delivers, that connection only: ${names}`;
 }
@@ -154,8 +156,8 @@ module.exports = {
     aliases: ['k'],
     description:
         'Disconnect one online player by name, IP, UUID, regex or selector. ' +
-        'Methods: tp, chat. `kick stop` ends every kick that is still running',
-    usage: 'kick <player|ip|uuid|re:pattern|/pattern/|@a|@p|@r> [--method tp|chat] | kick stop',
+        'Methods: tp, chat, title. `kick stop` ends every kick that is still running',
+    usage: 'kick <player|ip|uuid|re:pattern|/pattern/|@a|@p|@r> [--method tp|chat|title] | kick stop',
     level: 'trusted',
 
     async execute(ctx) {
@@ -201,7 +203,7 @@ module.exports = {
         if (spec.kind === 'selector') {
             if (!everyone.length) return ctx.reply(`Nobody online matches ${spec.value}.`);
 
-            if (method === 'chat') {
+            if (CHAT_METHODS.has(method)) {
                 const result = await runChatKick(ctx, [spec.value]);
                 if (!result.ok) return ctx.reply(result.error);
                 return ctx.reply(chatReply(result.done));
@@ -232,7 +234,7 @@ module.exports = {
         const hits = everyone.filter(player => matches(bot, player, spec));
         if (!hits.length) return ctx.reply(`Nobody online matches ${raw}.`);
 
-        if (method === 'chat') {
+        if (CHAT_METHODS.has(method)) {
             const result = await runChatKick(ctx, hits.map(player => player.name));
             if (!result.ok) return ctx.reply(result.error);
             return ctx.reply(chatReply(result.done));

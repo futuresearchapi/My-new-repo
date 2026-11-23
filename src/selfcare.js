@@ -8,11 +8,26 @@
 
 const RETRY_MS = 700;
 const TICK_MS = 1500;
-const OP_RETRY_MS = 5000;
+// Asking for op or creative is a request, not a guarantee: a server can refuse
+// both forever (no free-op plugin, or the bot is not whitelisted for it). Every
+// ask backs off, and after this many it stops for the rest of the connection
+// instead of writing the same command into the core every few seconds.
+const OP_RETRY_START_MS = 5000;
+const OP_RETRY_CAP_MS = 60000;
+const OP_MAX_TRIES = 8;
 // Not every server names the gamemode: no field in the login packet, none in the
 // player list. Creative is still asked for, but with nothing to read back it is
-// asked again only this often instead of on every tick.
-const UNKNOWN_GAMEMODE_RETRY_MS = 15000;
+// asked on a widening timer and then left alone.
+const CREATIVE_UNKNOWN_START_MS = 15000;
+const CREATIVE_UNKNOWN_CAP_MS = 300000;
+const CREATIVE_UNKNOWN_MAX_TRIES = 6;
+// A gamemode the server does report as something other than creative.
+const CREATIVE_RETRY_START_MS = 2000;
+const CREATIVE_RETRY_CAP_MS = 60000;
+const CREATIVE_MAX_TRIES = 8;
+// Two packets in the same tick cannot produce two commands: an ask that is
+// forced by a packet still has to clear this.
+const MIN_ASK_GAP_MS = 1000;
 
 // Both the vanilla wording and the plugin wordings the reference listens for.
 const MUTED_LINES = [
@@ -90,6 +105,13 @@ class SelfCare {
         this.unmuteRequested = false;
         // Last time creative was asked for while the gamemode was unknown.
         this.lastCreativeAt = 0;
+        this.lastOpAt = 0;
+        // How many times a missing op or creative has been asked for on this
+        // connection, and whether the cap has already been logged.
+        this.opTries = 0;
+        this.creativeTries = 0;
+        this.opGaveUp = false;
+        this.creativeGaveUp = false;
 
         this.timer = null;
         this.timers = new Set();
@@ -186,81 +208,118 @@ class SelfCare {
         const level = status - 24;
         if (level === 0) {
             this.opLevel = 0;
-            // Deopped: recover immediately via chat with no delay.
+            // A real deop is fresh evidence: the ask budget starts over.
             this.opRequested = false;
+            this.opTries = 0;
+            this.opGaveUp = false;
+            this.lastOpAt = 0;
             this.askOp({ immediate: true });
             return;
         }
 
         this.opLevel = level;
         this.opRequested = false;
+        this.opTries = 0;
+        this.opGaveUp = false;
         if (this.ready && this.gamemode !== null && this.gamemode !== 1) {
+            this.creativeTries = 0;
+            this.creativeGaveUp = false;
+            this.lastCreativeAt = 0;
             this.ensureCreative({ immediate: true });
         }
     }
 
+    // A core that is standing means a `setblock` was accepted, which the server
+    // only does for an op: the account is op even when the server never sends an
+    // entity status to say so. Asking again on every tick is what turns a wrong
+    // guess into a wall of `op` in the console.
+    hasOp() {
+        return this.opLevel > 0 || Boolean(this.bot.core?.ready);
+    }
+
+    retryDelay(tries, start, cap) {
+        const step = Math.max(0, tries - 1);
+        return Math.min(start * 2 ** step, cap);
+    }
+
     askOp({ immediate = false } = {}) {
-        if (!this.ready || this.opLevel !== 0 || !this.creative) return;
-        if (!immediate && this.opRequested) return;
-
-        this.opRequested = true;
-        this.log.info('no op: asking for it');
-        this.runChat('op @s[type=player]');
-
-        if (immediate) {
-            // Allow an immediate re-fire if deopped again; keep a short guard
-            // against tight duplicate sends from the same state.
-            this.later(() => { this.opRequested = false; }, 100);
+        if (!this.ready || !this.creative) return;
+        if (this.hasOp()) {
+            if (this.opLevel === 0) this.opLevel = 1;
             return;
         }
+        if (!immediate && this.opRequested) return;
 
+        if (this.opTries >= OP_MAX_TRIES) {
+            if (!this.opGaveUp) {
+                this.opGaveUp = true;
+                this.log.info(`still no op after ${this.opTries} asks; not asking again on this connection`);
+            }
+            return;
+        }
+        if (Date.now() - this.lastOpAt < MIN_ASK_GAP_MS) return;
+
+        this.opTries += 1;
+        this.opRequested = true;
+        this.lastOpAt = Date.now();
+        if (this.opTries === 1) this.log.info('no op: asking for it');
+        this.runChat('op @s[type=player]');
+
+        const delay = this.retryDelay(this.opTries, OP_RETRY_START_MS, OP_RETRY_CAP_MS);
         this.later(() => {
             this.opRequested = false;
-            if (this.ready && this.opLevel === 0) {
-                this.later(() => {
-                    if (this.ready && this.opLevel === 0 && !this.opRequested) this.askOp();
-                }, OP_RETRY_MS);
-            }
-        }, RETRY_MS);
+            if (this.ready && !this.hasOp() && this.opTries < OP_MAX_TRIES) this.askOp();
+        }, delay);
     }
 
     ensureCreative({ immediate = false } = {}) {
         if (!this.ready || !this.creative) return;
         if (this.gamemode === 1) {
             this.creativeRequested = false;
+            this.creativeTries = 0;
+            this.creativeGaveUp = false;
             return;
         }
         if (!immediate && this.creativeRequested) return;
 
-        if (this.opLevel === 0) {
+        if (!this.hasOp()) {
             if (!this.opRequested) this.askOp({ immediate });
             return;
         }
 
-        // A server that never names the gamemode cannot be read back, so a bot
-        // left in survival looked after itself not at all. Creative is asked for
-        // anyway - through the core when it is up, so nothing shows in chat - and
-        // only every so often: with no answer to read, a request per tick would
-        // be spam.
+        // Nothing to read back: ask on a widening timer, then stop asking. The
+        // bot may already be in creative; repeating the command proves nothing
+        // and lands in the console of everyone with permission to see it.
         const unknown = this.gamemode === null;
-        if (unknown && !immediate
-            && Date.now() - (this.lastCreativeAt || 0) < UNKNOWN_GAMEMODE_RETRY_MS) {
+        const max = unknown ? CREATIVE_UNKNOWN_MAX_TRIES : CREATIVE_MAX_TRIES;
+        if (this.creativeTries >= max) {
+            if (!this.creativeGaveUp) {
+                this.creativeGaveUp = true;
+                this.log.info(
+                    `creative still not confirmed after ${this.creativeTries} asks; ` +
+                    'not asking again on this connection'
+                );
+            }
             return;
         }
+        if (Date.now() - this.lastCreativeAt < MIN_ASK_GAP_MS) return;
 
+        const wait = this.retryDelay(
+            this.creativeTries + 1,
+            unknown ? CREATIVE_UNKNOWN_START_MS : CREATIVE_RETRY_START_MS,
+            unknown ? CREATIVE_UNKNOWN_CAP_MS : CREATIVE_RETRY_CAP_MS
+        );
+        if (!immediate && this.lastCreativeAt && Date.now() - this.lastCreativeAt < wait) return;
+
+        this.creativeTries += 1;
         this.lastCreativeAt = Date.now();
         this.creativeRequested = true;
         if (unknown) this.run('gamemode creative');
         else this.runChat('gamemode creative');
 
-        if (immediate) {
-            this.later(() => { this.creativeRequested = false; }, 100);
-            return;
-        }
-
         this.later(() => {
             this.creativeRequested = false;
-            if (this.ready && this.gamemode !== 1) this.ensureCreative();
+            if (this.ready && this.gamemode !== 1 && this.creativeTries < max) this.ensureCreative();
         }, RETRY_MS);
     }
 
@@ -310,7 +369,9 @@ class SelfCare {
 
     onReady() {
         this.opLevel = 0;
-        this.gamemode = null;
+        // The gamemode is not reset here: the login, respawn and abilities packets
+        // of a join arrive before `ready`, and wiping it would throw away what the
+        // server just said and start asking for creative it already granted.
         this.muted = false;
         this.spyOn = false;
         this.vanished = false;
@@ -320,6 +381,11 @@ class SelfCare {
         this.vanishRequested = false;
         this.unmuteRequested = false;
         this.lastCreativeAt = 0;
+        this.lastOpAt = 0;
+        this.opTries = 0;
+        this.creativeTries = 0;
+        this.opGaveUp = false;
+        this.creativeGaveUp = false;
         this.rescueTries = 0;
         this.ready = true;
 
@@ -335,8 +401,34 @@ class SelfCare {
 
     onDisconnect() {
         this.ready = false;
+        // Nothing about the last connection survives the next one.
+        this.gamemode = null;
+        this.opLevel = 0;
         for (const timer of this.timers) clearTimeout(timer);
         this.timers.clear();
+    }
+
+    // The abilities packet carries the creative flag directly (0x08), which is
+    // the one place a server tells the client what mode it is in without
+    // repeating the word. It arrives on join, so reading it means the bot knows
+    // it is creative and never has to ask.
+    onAbilities(packet) {
+        if (!packet || typeof packet.flags !== 'number') return;
+        const creative = (packet.flags & 0x08) !== 0;
+        if (creative) {
+            this.gamemode = 1;
+            this.creativeRequested = false;
+            this.creativeTries = 0;
+            this.creativeGaveUp = false;
+            return;
+        }
+        // Not creative, and the mode behind it is not named: treat it as one more
+        // report that is not creative, which asks once and then backs off.
+        if (this.gamemode === null || this.gamemode === 1) {
+            this.gamemode = 0;
+            this.creativeRequested = false;
+            if (this.ready) this.ensureCreative({ immediate: true });
+        }
     }
 
     // The login packet is the first place the gamemode is known; without it the
@@ -404,12 +496,18 @@ class SelfCare {
     }
 
     // The player list carries a gamemode per player, which is how newer servers
-    // tell us ours when the login packet no longer does.
+    // tell us ours when the login packet no longer does. From 26.1 the field is
+    // a name (`creative`) rather than a number, so both are read.
     noteGamemode(gamemode) {
-        const mode = Number(gamemode);
+        const mode = typeof gamemode === 'string'
+            ? GAMEMODES[gamemode.toLowerCase()]
+            : Number(gamemode);
         if (!Number.isFinite(mode) || mode === this.gamemode) return;
         this.gamemode = mode;
         this.creativeRequested = false;
+        this.creativeTries = 0;
+        this.creativeGaveUp = false;
+        this.lastCreativeAt = 0;
         if (this.ready && mode !== 1) this.ensureCreative({ immediate: true });
     }
 
@@ -417,8 +515,12 @@ class SelfCare {
         if (!packet || packet.reason !== 'change_game_mode') return;
         const mode = gamemodeOf(packet);
         if (mode === null) return;
+        if (mode === this.gamemode) return;
         this.gamemode = mode;
         this.creativeRequested = false;
+        this.creativeTries = 0;
+        this.creativeGaveUp = false;
+        this.lastCreativeAt = 0;
         if (this.gamemode !== 1) this.ensureCreative({ immediate: true });
     }
 

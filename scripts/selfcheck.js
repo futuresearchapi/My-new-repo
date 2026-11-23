@@ -1511,6 +1511,114 @@ async function main() {
         care.destroy();
     });
 
+    await check('selfcare asks for op and creative once, not on every tick', () => {
+        const EventEmitter = require('node:events');
+        const { SelfCare } = require('../src/selfcare');
+        const sent = [];
+        const careBot = new EventEmitter();
+        careBot.server = { username: 'vbot' };
+        careBot.client = { uuid: '00000000-0000-0000-0000-000000000003', entityId: 9 };
+        careBot.sendChat = command => (sent.push(command), true);
+        careBot.core = null;
+
+        const care = new SelfCare({ bot: careBot, config: { commandSpy: false, vanish: false }, logger });
+        care.onReady();
+        care.opLevel = 0;
+        care.gamemode = null;
+
+        for (let i = 0; i < 50; i += 1) care.tick();
+
+        assert.strictEqual(sent.filter(command => command === '/op @s[type=player]').length, 1,
+            'one op ask, not one per tick');
+        assert.strictEqual(sent.filter(command => command === '/gamemode creative').length, 0,
+            'creative waits for the op it asked for');
+        care.destroy();
+    });
+
+    await check('selfcare stops asking after the retry budget runs out', () => {
+        const EventEmitter = require('node:events');
+        const { SelfCare } = require('../src/selfcare');
+        const careBot = new EventEmitter();
+        careBot.server = { username: 'vbot' };
+        careBot.client = { uuid: '00000000-0000-0000-0000-000000000004', entityId: 10, chat: () => {} };
+        const sent = [];
+        careBot.sendChat = command => (sent.push(command), true);
+        careBot.core = null;
+
+        // No op and no answer: the op ask is capped.
+        const care = new SelfCare({ bot: careBot, config: { commandSpy: false, vanish: false }, logger });
+        care.onReady();
+        care.opLevel = 0;
+        care.gamemode = null;
+        care.opTries = 8;
+        for (let i = 0; i < 50; i += 1) care.tick();
+        assert.strictEqual(sent.length, 0, 'a refused op ask is not repeated forever');
+        assert.strictEqual(care.opGaveUp, true);
+        care.destroy();
+
+        // Op is there, the gamemode is not: the creative ask is capped.
+        sent.length = 0;
+        careBot.core = { ready: true, run: command => (sent.push(command), 'cell') };
+        const second = new SelfCare({ bot: careBot, config: { commandSpy: false, vanish: false }, logger });
+        second.onReady();
+        second.gamemode = null;
+        second.creativeTries = 6;
+        for (let i = 0; i < 50; i += 1) second.tick();
+        assert.strictEqual(sent.filter(command => command.includes('gamemode creative')).length, 0,
+            'a refused creative ask is not repeated forever');
+        assert.strictEqual(second.creativeGaveUp, true);
+        second.destroy();
+    });
+
+    await check('selfcare reads a standing core as op and a named gamemode from the tab list', () => {
+        const EventEmitter = require('node:events');
+        const { SelfCare } = require('../src/selfcare');
+        const sent = [];
+        const careBot = new EventEmitter();
+        careBot.server = { username: 'vbot' };
+        careBot.client = { uuid: '00000000-0000-0000-0000-000000000005', entityId: 11, chat: () => {} };
+        careBot.sendChat = command => (sent.push(command), true);
+        careBot.core = { ready: true, run: command => (sent.push(command), 'cell') };
+
+        const care = new SelfCare({ bot: careBot, config: { commandSpy: false, vanish: false }, logger });
+        care.onReady();
+
+        // The server never sent an op level; a setblock landing is proof enough.
+        care.askOp();
+        assert.ok(!sent.includes('/op @s[type=player]'), 'no op ask while the core stands');
+
+        care.noteGamemode('creative');
+        assert.strictEqual(care.gamemode, 1, 'a named gamemode is read, not dropped');
+        care.noteGamemode('survival');
+        assert.strictEqual(care.gamemode, 0);
+        assert.ok(sent.some(command => command === '/gamemode creative'),
+            'and a real change to survival is answered once');
+        care.destroy();
+    });
+
+    await check('selfcare reads the creative flag from abilities and does not ask', () => {
+        const EventEmitter = require('node:events');
+        const { SelfCare } = require('../src/selfcare');
+        const sent = [];
+        const careBot = new EventEmitter();
+        careBot.server = { username: 'vbot' };
+        careBot.client = { uuid: '00000000-0000-0000-0000-000000000006', entityId: 12, chat: () => {} };
+        careBot.sendChat = command => (sent.push(command), true);
+        careBot.core = { ready: true, run: command => (sent.push(command), 'cell') };
+
+        const care = new SelfCare({ bot: careBot, config: { commandSpy: false, vanish: false }, logger });
+
+        // A join: the abilities packet lands before `ready`, so the mode has to
+        // survive it instead of being wiped and asked for again.
+        care.onAbilities({ flags: 13 });
+        care.onReady();
+        assert.strictEqual(care.gamemode, 1, 'the creative bit is the gamemode');
+        for (let i = 0; i < 50; i += 1) care.tick();
+        assert.strictEqual(sent.filter(command => command.includes('gamemode creative')).length, 0,
+            'nothing is asked for a mode the server already gave');
+        care.destroy();
+    });
+
     await check('the bot core spy reads the commands of command blocks', async () => {
         const EventEmitter = require('node:events');
         const { BotCSpy, readCommand, readType, MAX_CELLS } = require('../src/botcspy');
@@ -2329,6 +2437,34 @@ async function main() {
         core.destroy();
     });
 
+    await check('core refill sends the fill as chat and nothing else', async () => {
+        const sent = [];
+        const writes = [];
+        const coreBot = {
+            position: { x: 0, y: 70, z: 0 },
+            chat: command => sent.push(command),
+            sendChat: command => (sent.push(command), true),
+            write: (name, payload) => (writes.push({ name, payload }), true),
+            log: logger
+        };
+        const core = new Core({
+            bot: coreBot,
+            config: { enabled: true, area: { size: 4, y: 64 }, refill: { enabled: true } },
+            logger
+        });
+        core.reset();
+
+        assert.strictEqual(core.refill('command', { chatOnly: true }), true);
+        await new Promise(resolve => setTimeout(resolve, 50));
+
+        const fills = sent.filter(line => line.startsWith('/fill ') || line.startsWith('fill '));
+        assert.ok(fills.length >= 1, 'the area fill went out as a command line');
+        assert.ok(fills.some(line => /^\/?fill 0 64 0 3 67 3 /.test(line)),
+            `the main area is filled too: ${fills.join(' | ')}`);
+        assert.deepStrictEqual(writes, [], 'no block write is used for a chat-only refill');
+        core.destroy();
+    });
+
     await check('core refills itself when a block is damaged', async () => {
         const sent = [];
         const coreBot = {
@@ -2867,8 +3003,8 @@ async function main() {
             bot: { core: { ready: true }, client, server: { username: 'Bench' } },
             run: command => {
                 sent.push(String(command));
-                if (command.startsWith('tellraw Bench ') && refCount(command) <= CEILING) {
-                    client.emit('system_chat', { content: 'x'.repeat(200000) });
+                if (command.startsWith('title Bench ') && refCount(command) <= CEILING) {
+                    client.emit('set_title_text', { content: 'x'.repeat(200000) });
                 }
                 return true;
             }
@@ -2883,14 +3019,14 @@ async function main() {
         assert.ok(sent[0].startsWith('data merge storage vbot:kick {blob:"'), `got: ${sent[0].slice(0, 40)}`);
         assert.ok(sent[0].length <= 32000, 'the seed fits one core command');
 
-        const probes = sent.filter(command => command.startsWith('tellraw Bench ')).map(refCount);
+        const probes = sent.filter(command => command.startsWith('title Bench ')).map(refCount);
         assert.deepStrictEqual(
             probes,
             [24, 222, 321, 271, 246, 258, 252, 249, 250, 251],
             'binary search: the floor first, then the largest size that arrives'
         );
 
-        const shots = sent.filter(command => command.startsWith('tellraw Vojta '));
+        const shots = sent.filter(command => command.startsWith('title Vojta '));
         assert.strictEqual(shots.length, 2, 'the shots go to the target, not the bot');
         assert.deepStrictEqual(shots.map(refCount), [CEILING, CEILING], 'the found size is what gets fired');
     });
@@ -3492,7 +3628,7 @@ async function main() {
             await registry.dispatch({ bot: statusBot, parsed: parseChatLine(`<VojtaV12> ${text}`) });
             const line = decodeReply(sent[0]);
             assert.match(line, /mini core 3\^3/, `${text} says it is the mini core`);
-            assert.match(line, /at -1 72 -1\.\.1 74 1/, `${text} says where the cube is`);
+            assert.doesNotMatch(line, /at -?\d+ -?\d+ -?\d+/, `${text} keeps the cube's position out of chat`);
             assert.match(line, /1\/27 standing/, `${text} says how much of it stands`);
             assert.doesNotMatch(line, /2\^3 at 0 64 0/, `${text} does not describe the main area`);
         }
@@ -4798,7 +4934,7 @@ async function main() {
         assert.strictEqual(bot.kickLoops.size, 0, 'the loop clears itself');
     });
 
-    await check('kick --method chat uses the oversized system chat instead of the teleport', async () => {
+    await check('kick --method chat and title use the oversized silent title instead of the teleport', async () => {
         const kick = require('../src/commands/kick');
         const EventEmitter = require('node:events');
         const client = new EventEmitter();
@@ -4819,8 +4955,8 @@ async function main() {
             bot,
             run: command => {
                 sent.push(String(command));
-                if (command.startsWith('tellraw vbot ') && refCount(command) <= CEILING) {
-                    client.emit('system_chat', { content: 'x'.repeat(200000) });
+                if (command.startsWith('title vbot ') && refCount(command) <= CEILING) {
+                    client.emit('set_title_text', { content: 'x'.repeat(200000) });
                 }
                 return true;
             },
@@ -4833,13 +4969,13 @@ async function main() {
             'the teleport method is not mixed in');
         assert.ok(!bot.kickLoops, 'no repeat loop is left behind');
 
-        const shots = sent.filter(command => command.startsWith('tellraw Steve '));
+        const shots = sent.filter(command => command.startsWith('title Steve '));
         assert.strictEqual(shots.length, 3, 'three shots at the target');
         assert.deepStrictEqual(shots.map(refCount), [CEILING, CEILING, CEILING],
             'the size the probe found is the size fired');
 
         const reply = sent[sent.length - 1];
-        assert.match(reply, /Kicking 1: oversized system chat, 250 refs/);
+        assert.match(reply, /Kicking 1: oversized silent title, 250 refs/);
         assert.match(reply, /that connection only: Steve/);
         assert.strictEqual(bot.payloadQuiet, false, 'the relay guard is lifted again');
     });
@@ -4862,9 +4998,9 @@ async function main() {
             bot,
             run: command => {
                 sent.push(String(command));
-                if (command.startsWith('tellraw vbot ') &&
+                if (command.startsWith('title vbot ') &&
                     command.split('{"nbt":"blob"').length - 1 <= 250) {
-                    client.emit('system_chat', { content: 'x'.repeat(200000) });
+                    client.emit('set_title_text', { content: 'x'.repeat(200000) });
                 }
                 return true;
             },
@@ -4873,7 +5009,7 @@ async function main() {
 
         sent.length = 0;
         const unknown = await run(['Steve', '--method', 'nope']);
-        assert.match(unknown, /Unknown method "nope"\. Methods: tp, chat\./);
+        assert.match(unknown, /Unknown method "nope"\. Methods: tp, chat, title\./);
         assert.strictEqual(sent.length, 1, 'an unknown method sends nothing');
 
         // The default is still the teleport, and --method=chat is the same flag.
@@ -4885,7 +5021,7 @@ async function main() {
 
         sent.length = 0;
         await run(['Steve', '--method=chat']);
-        assert.ok(sent.some(command => command.startsWith('tellraw Steve ')), 'the equals form works too');
+        assert.ok(sent.some(command => command.startsWith('title Steve ')), 'the equals form works too');
         assert.ok(!sent.some(command => command.startsWith('essentials:tppos')), 'and does not mix methods');
     });
 

@@ -237,8 +237,7 @@ class Core {
     status() {
         if (!this.enabled) return 'core is disabled in config';
         if (this.origin.x === null) return 'core not placed yet (no position seen)';
-        const { origin, bounds } = this;
-        return `core ${this.size}^3 at ${origin.x} ${origin.y} ${origin.z}..${bounds.x} ${bounds.y} ${bounds.z}, ` +
+        return `core ${this.size}^3, ` +
             `${this.ready ? 'ready' : this.refilling ? 'refilling' : 'not ready'}, cursor ${this.cursor}/${this.volume}, ` +
             `name ${this.name ? this.name : 'none'}`;
     }
@@ -263,8 +262,7 @@ class Core {
         return [
             { text: 'mini core ', color: 'gray' },
             { text: `${mini.side}^3`, color: 'aqua' },
-            { text: ` at ${box.min.x} ${box.min.y} ${box.min.z}..${box.max.x} ${box.max.y} ${box.max.z}, `, color: 'gray' },
-            { text: `${standing}/${mini.count} standing`, color: standing ? 'green' : 'yellow' },
+            { text: `, ${standing}/${mini.count} standing`, color: standing ? 'green' : 'yellow' },
             { text: ', name ', color: 'dark_gray' },
             ...namePartsFor(mini.name)
         ];
@@ -332,11 +330,10 @@ class Core {
             return [{ text: 'core not placed yet (no position seen)', color: 'gray' }];
         }
 
-        const { origin, bounds } = this;
         return [
             { text: 'core ', color: 'gray' },
             { text: `${this.size}^3`, color: 'aqua' },
-            { text: ` at ${origin.x} ${origin.y} ${origin.z}..${bounds.x} ${bounds.y} ${bounds.z}, `, color: 'gray' },
+            { text: ', ', color: 'gray' },
             {
                 text: this.ready ? 'ready' : this.refilling ? 'refilling' : 'not ready',
                 color: this.ready ? 'green' : 'yellow'
@@ -376,8 +373,10 @@ class Core {
 
     // The fill goes through a block of the bot's own (the mini core) first, then
     // through whatever is left of the main core, and only then as chat: the bot
-    // never places a block by hand, so this is how a core is built.
-    refill(reason = 'manual', { force = false, minIntervalMs = REFILL_MIN_INTERVAL_MS } = {}) {
+    // never places a block by hand, so this is how a core is built. `chatOnly`
+    // skips the block paths entirely: the fill goes out as a command line, which
+    // is what `core refill` asks for.
+    refill(reason = 'manual', { force = false, minIntervalMs = REFILL_MIN_INTERVAL_MS, chatOnly = false } = {}) {
         if (!this.enabled || !this.refillEnabled) return false;
         // A join teleport is on its way: filling here would build the core at the
         // spawn the bot is leaving, so the area waits until it lands.
@@ -410,9 +409,9 @@ class Core {
         if (this.origin.x !== null && mini?.needsFill?.()) {
             const make = mini.fillCommand?.();
             if (make) {
-                miniCell = this.writeIntoSurvivor(make) || mini.run(make);
+                if (!chatOnly) miniCell = this.writeIntoSurvivor(make) || mini.run(make);
                 built = Boolean(miniCell);
-                if (!built && this.chatFill(make, reason)) {
+                if (!built && this.chatFill(make, reason, { force: chatOnly })) {
                     built = true;
                     viaChat = true;
                 }
@@ -428,12 +427,14 @@ class Core {
         if (miniCell) mini.busy?.(miniCell, 500);
 
         const used = miniCell ? new Set([keyOf(miniCell)]) : null;
-        if (!viaChat) {
-            if (mini && (usedSurvivor = mini.run(command))) {
+        if (!viaChat || chatOnly) {
+            if (!chatOnly && mini && (usedSurvivor = mini.run(command))) {
                 viaCore = true;
                 viaMini = true;
-            } else if ((usedSurvivor = this.writeIntoSurvivor(command, used))) {
+            } else if (!chatOnly && (usedSurvivor = this.writeIntoSurvivor(command, used))) {
                 viaCore = true;
+            } else if (chatOnly && this.chatFill(command, reason, { force: true })) {
+                viaChat = true;
             } else if (built) {
                 this.log.debug(`core refill (${reason}) put the mini core down; the area follows`);
             } else if (this.chatFill(command, reason)) {
@@ -803,11 +804,13 @@ class Core {
     // The fill as a plain chat command. Only reached when no block of the bot's
     // own and no surviving core block could take it, and only once every
     // CHAT_FILL_MS, so a server that ignores chat does not get one per retry.
-    chatFill(command, reason = 'refill') {
+    // `force` is for a refill that was asked for by name: the caller wants every
+    // fill it makes to go out, not one per throttle window.
+    chatFill(command, reason = 'refill', { force = false } = {}) {
         if (!this.chatFallback || this.joining) return false;
         if (typeof this.bot?.sendChat !== 'function') return false;
         const now = Date.now();
-        if (now - this.lastChatFillAt < CHAT_FILL_MS) return false;
+        if (!force && now - this.lastChatFillAt < CHAT_FILL_MS) return false;
         if (!this.bot.sendChat(`/${command}`)) return false;
         this.lastChatFillAt = now;
         this.logEvery('chat-fill', CHAT_FILL_MS * 6, 'warn',

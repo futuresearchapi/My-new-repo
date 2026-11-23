@@ -340,6 +340,7 @@ class Bot extends EventEmitter {
         client.on('entity_status', packet => this.filterGuard?.onEntityStatus(packet));
         client.on('game_state_change', packet => this.selfCare?.onGameStateChange(packet));
         client.on('respawn', packet => this.selfCare?.onRespawn(packet));
+        client.on('abilities', packet => this.selfCare?.onAbilities(packet));
 
         for (const event of CHAT_PACKETS) {
             client.on(event, packet => this.handleChatEvent(event, packet));
