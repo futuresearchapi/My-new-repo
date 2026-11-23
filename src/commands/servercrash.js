@@ -163,7 +163,7 @@ const METHODS = {
 
             return ctx.reply(
                 `Kick aimed at ${name}: ${result.refs} refs, ` +
-                `~${(result.chars / 1048576).toFixed(1)} MB component, ` +
+                `~${(result.bytes / 1048576).toFixed(1)} MB component, ` +
                 `${CHAT_SHOTS} shots, that connection only.`
             );
         }

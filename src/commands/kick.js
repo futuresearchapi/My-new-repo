@@ -139,7 +139,7 @@ async function runChatKick(ctx, targets) {
     for (const target of targets) {
         const result = await chatKick(ctx, target);
         if (!result.ok) return { ok: false, error: result.error, done };
-        done.push({ target, refs: result.refs, chars: result.chars });
+        done.push({ target, refs: result.refs, chars: result.chars, bytes: result.bytes });
     }
     return { ok: true, done };
 }
@@ -148,7 +148,7 @@ function chatReply(done) {
     const first = done[0];
     const names = done.map(entry => entry.target).join(', ');
     return `Kicking ${done.length}: oversized system chat, ${first.refs} refs ` +
-        `(~${(first.chars / 1048576).toFixed(1)} MB) at the biggest size this server ` +
+        `(~${(first.bytes / 1048576).toFixed(1)} MB) at the biggest size this server ` +
         `delivers, that connection only: ${names}`;
 }
 

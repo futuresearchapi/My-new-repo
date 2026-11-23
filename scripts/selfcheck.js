@@ -2884,7 +2884,11 @@ async function main() {
         assert.ok(sent[0].length <= 32000, 'the seed fits one core command');
 
         const probes = sent.filter(command => command.startsWith('tellraw Bench ')).map(refCount);
-        assert.deepStrictEqual(probes, [420, 369, 324, 285, 250], 'starts big and steps down on a miss');
+        assert.deepStrictEqual(
+            probes,
+            [24, 222, 321, 271, 246, 258, 252, 249, 250, 251],
+            'binary search: the floor first, then the largest size that arrives'
+        );
 
         const shots = sent.filter(command => command.startsWith('tellraw Vojta '));
         assert.strictEqual(shots.length, 2, 'the shots go to the target, not the bot');
