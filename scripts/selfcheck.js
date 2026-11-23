@@ -1484,7 +1484,7 @@ async function main() {
         assert.strictEqual(core.started, false, 'a reconnect starts over');
     });
 
-    await check('selfcare asks for creative when the server never names the gamemode', () => {
+    await check('selfcare leaves a gamemode the server never names alone', () => {
         const EventEmitter = require('node:events');
         const { SelfCare } = require('../src/selfcare');
         const sent = [];
@@ -1492,7 +1492,7 @@ async function main() {
         careBot.server = { username: 'vbot' };
         careBot.client = { uuid: '00000000-0000-0000-0000-000000000002', entityId: 8, chat: () => {} };
         careBot.sendChat = command => (sent.push(command), true);
-        careBot.core = null;
+        careBot.core = { ready: true, run: command => (sent.push(command), 'cell') };
 
         const care = new SelfCare({
             bot: careBot,
@@ -1500,14 +1500,33 @@ async function main() {
             logger
         });
         care.onReady();
-        care.opLevel = 1;
+        care.opLevel = 4;
         care.gamemode = null;
 
-        care.tick();
-        assert.ok(sent.includes('/gamemode creative'), 'creative is asked for without a known gamemode');
-        care.tick();
-        assert.strictEqual(sent.filter(command => command === '/gamemode creative').length, 1,
-            'and not again on the next tick');
+        for (let i = 0; i < 50; i += 1) care.tick();
+        assert.strictEqual(sent.filter(command => command.includes('gamemode')).length, 0,
+            'an unknown gamemode is never probed');
+        care.destroy();
+    });
+
+    await check('selfcare asks for creative once when the server names another mode', () => {
+        const EventEmitter = require('node:events');
+        const { SelfCare } = require('../src/selfcare');
+        const sent = [];
+        const careBot = new EventEmitter();
+        careBot.server = { username: 'vbot' };
+        careBot.client = { uuid: '00000000-0000-0000-0000-000000000007', entityId: 13, chat: () => {} };
+        careBot.sendChat = command => (sent.push(command), true);
+        careBot.core = { ready: true, run: command => (sent.push(command), 'cell') };
+
+        const care = new SelfCare({ bot: careBot, config: { commandSpy: false, vanish: false }, logger });
+        care.onReady();
+        care.noteGamemode('survival');
+        assert.strictEqual(care.gamemode, 0, 'the named mode is read');
+
+        for (let i = 0; i < 50; i += 1) care.tick();
+        assert.strictEqual(sent.filter(command => command.includes('gamemode creative')).length, 1,
+            'one ask for a mode the server actually reported');
         care.destroy();
     });
 
@@ -1556,13 +1575,13 @@ async function main() {
         assert.strictEqual(care.opGaveUp, true);
         care.destroy();
 
-        // Op is there, the gamemode is not: the creative ask is capped.
+        // Op is there, the server says survival: the creative ask is capped.
         sent.length = 0;
         careBot.core = { ready: true, run: command => (sent.push(command), 'cell') };
         const second = new SelfCare({ bot: careBot, config: { commandSpy: false, vanish: false }, logger });
         second.onReady();
-        second.gamemode = null;
-        second.creativeTries = 6;
+        second.gamemode = 0;
+        second.creativeTries = 8;
         for (let i = 0; i < 50; i += 1) second.tick();
         assert.strictEqual(sent.filter(command => command.includes('gamemode creative')).length, 0,
             'a refused creative ask is not repeated forever');

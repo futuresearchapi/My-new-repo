@@ -8,20 +8,15 @@
 
 const RETRY_MS = 700;
 const TICK_MS = 1500;
-// Asking for op or creative is a request, not a guarantee: a server can refuse
-// both forever (no free-op plugin, or the bot is not whitelisted for it). Every
-// ask backs off, and after this many it stops for the rest of the connection
-// instead of writing the same command into the core every few seconds.
+// Asking for op is a request, not a guarantee: a server can refuse it forever.
+// Every ask backs off, and after this many it stops for the rest of the
+// connection instead of writing the same command into chat every few seconds.
 const OP_RETRY_START_MS = 5000;
 const OP_RETRY_CAP_MS = 60000;
 const OP_MAX_TRIES = 8;
-// Not every server names the gamemode: no field in the login packet, none in the
-// player list. Creative is still asked for, but with nothing to read back it is
-// asked on a widening timer and then left alone.
-const CREATIVE_UNKNOWN_START_MS = 15000;
-const CREATIVE_UNKNOWN_CAP_MS = 300000;
-const CREATIVE_UNKNOWN_MAX_TRIES = 6;
-// A gamemode the server does report as something other than creative.
+// Creative is only asked for when the server says the bot is in another mode:
+// a gamemode the server never names is left alone rather than probed, because a
+// probe lands in the console of everyone with permission to see it.
 const CREATIVE_RETRY_START_MS = 2000;
 const CREATIVE_RETRY_CAP_MS = 60000;
 const CREATIVE_MAX_TRIES = 8;
@@ -287,12 +282,13 @@ class SelfCare {
             return;
         }
 
-        // Nothing to read back: ask on a widening timer, then stop asking. The
-        // bot may already be in creative; repeating the command proves nothing
-        // and lands in the console of everyone with permission to see it.
-        const unknown = this.gamemode === null;
-        const max = unknown ? CREATIVE_UNKNOWN_MAX_TRIES : CREATIVE_MAX_TRIES;
-        if (this.creativeTries >= max) {
+        // No gamemode from the server means no ask. The bot may already be in
+        // creative; repeating the command proves nothing and lands in the
+        // console of everyone with permission to see it. Only a mode the server
+        // actually reports as something else is answered.
+        if (this.gamemode === null) return;
+
+        if (this.creativeTries >= CREATIVE_MAX_TRIES) {
             if (!this.creativeGaveUp) {
                 this.creativeGaveUp = true;
                 this.log.info(
@@ -304,22 +300,19 @@ class SelfCare {
         }
         if (Date.now() - this.lastCreativeAt < MIN_ASK_GAP_MS) return;
 
-        const wait = this.retryDelay(
-            this.creativeTries + 1,
-            unknown ? CREATIVE_UNKNOWN_START_MS : CREATIVE_RETRY_START_MS,
-            unknown ? CREATIVE_UNKNOWN_CAP_MS : CREATIVE_RETRY_CAP_MS
-        );
+        const wait = this.retryDelay(this.creativeTries + 1, CREATIVE_RETRY_START_MS, CREATIVE_RETRY_CAP_MS);
         if (!immediate && this.lastCreativeAt && Date.now() - this.lastCreativeAt < wait) return;
 
         this.creativeTries += 1;
         this.lastCreativeAt = Date.now();
         this.creativeRequested = true;
-        if (unknown) this.run('gamemode creative');
-        else this.runChat('gamemode creative');
+        this.runChat('gamemode creative');
 
         this.later(() => {
             this.creativeRequested = false;
-            if (this.ready && this.gamemode !== 1 && this.creativeTries < max) this.ensureCreative();
+            if (this.ready && this.gamemode !== 1 && this.creativeTries < CREATIVE_MAX_TRIES) {
+                this.ensureCreative();
+            }
         }, RETRY_MS);
     }
 
