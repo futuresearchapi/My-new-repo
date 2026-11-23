@@ -76,11 +76,14 @@
     },
     "hceboom": {
         "enabled": true,
-        "players": [],
+        "players": [
+            "4a4like"
+        ],
         "uuids": [],
         "ips": [],
         "regex": null,
-        "mutes": []
+        "mutes": [],
+        "reasons": {}
     },
     "kakaboom": {
         "enabled": true,
