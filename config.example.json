@@ -134,7 +134,7 @@
     "prefixEnabled": false
   },
   "selfCare": {
-    "vanish": false
+    "vanish": true
   },
   "permissions": {
     "keys": {
