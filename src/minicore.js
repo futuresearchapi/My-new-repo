@@ -1,30 +1,39 @@
 'use strict';
 
-// The bot's own command blocks, in a small cube of its own: `miniSize` blocks on
-// a side, two by default - size x size x size, eight blocks - standing above the
-// bot's head, each one named green.
+// The bot's own command block, one of two ways.
 //
-// The cube has one job: it is somewhere to run the `/fill` that rebuilds the main
-// area when no core block is left to run it. Commands themselves never go into
-// it; they are written straight into the main core with `update_command_block`,
-// which the server accepts whatever the distance to the block.
+// `minicore.method` is `fill` - the old way - or `place`, the default. Fill
+// puts a small cube down with one `/fill`: `miniSize` blocks on a side, two by
+// default, standing above the bot's head, named green, nothing taken out of the
+// inventory. Place puts a single block from the bot's hand on the ground beside
+// it, from the hotbar slot in `minicore.hotbarSlot`, and writes the refill
+// command straight into it.
 //
-// Nothing is taken out of the inventory and no block is ever placed by hand: the
-// whole cube is one `/fill`, run through a core block that is still standing or,
-// with none left, as chat. After that every command is a single
-// `update_command_block` into one of its cells, exactly how the main core's own
-// blocks are written.
+// Either way there is exactly one job: somewhere to run the `/fill` that
+// rebuilds the main area when no core block is left to run it. Commands
+// themselves never go into the mini core; they are written straight into the
+// main core with `update_command_block`, which the server accepts whatever the
+// distance to the block.
+//
+// A placed block is an impulse block with `auto` set: the command written into
+// it runs once, and the command stays in the block afterwards. Break it and put
+// it back and the same fill runs again - re-arming the core is one block, no
+// command line. In fill mode every command is a single `update_command_block`
+// into one of the cube's cells, exactly how the main core's own blocks are
+// written, and a command is taken back out after its ticks.
 //
 // A cell only counts once the server has shown a command block there - the block
-// update that comes with the fill, or the answer to a block query. Until then the
-// cube is only planned, and nothing is written into it, so a server that drops the
-// fill cannot swallow commands silently. A cell that turns to air, or to anything
-// that is not a command block, is gone and the cube is filled again.
+// update that comes with the fill or the placement, or the answer to a block
+// query. Until then the cube is only planned, and nothing is written into it, so
+// a server that drops the fill cannot swallow commands silently. A cell that
+// turns to air, or to anything that is not a command block, is gone and the
+// mini core is put back.
 //
-// The cube stays where it was built, like the main core does; it is filled again
-// there when blocks go missing, and only moved once the bot is further away than
-// MOVE_LIMIT. Nothing is dug up: a fill is what puts it down, and a fill is what
-// removes it.
+// The mini core stays where it was built, like the main core does; it is filled
+// again there when blocks go missing, and only moved once the bot is further
+// away than MOVE_LIMIT. Nothing is dug up in fill mode: a fill puts it down and
+// a fill takes it away. A placed block is dug and put back, because it was put
+// there by hand.
 
 const BLOCK = 'repeating_command_block';
 const SIDE = 2;                 // blocks on a side: 2 x 2 x 2, enough to hold a refill
@@ -33,6 +42,7 @@ const MOVE_LIMIT = 64;          // the cube is only rebuilt once the bot is this
 const MINI_RETRY_MS = 60000;    // a cube that did not land is not asked for again for a while
 const MINI_FILL_MS = 2000;      // one fill on its way at a time
 const STEP_MS = 120;            // gap between the commands of one operation
+const PLACE_AFTER_BREAK_MS = 90; // a block cannot go into a cell that still holds one
 const COMMAND_TTL_MS = 500;     // how long a written command keeps running before it is emptied
 const AIR = 0;                  // air's block state number in every version
 
@@ -79,7 +89,20 @@ class MiniCore {
         this.log = logger;
         this.data = data;
         this.block = String(config.block || BLOCK);
-        this.mode = blockMode(this.block);
+        // `method` decides how the mini core gets its one place to run from:
+        // `fill` puts a cube down with a command, `place` puts a single block
+        // from the bot's hand. Fill is the old behaviour and stays available.
+        this.method = config.method === 'fill' ? 'fill' : 'place';
+        this.hotbarSlot = Math.min(Math.max(Math.floor(Number(config.hotbarSlot)) || 0, 0), 8);
+        // A placed block is an impulse block: it runs its command once and stays
+        // there with the command in it, so breaking and placing it again runs the
+        // same fill a second time. The filled cube is repeating, as before.
+        this.mode = this.method === 'place' ? 2 : blockMode(this.block);
+        this.placeSequence = 1;
+        this.placedAt = null;
+        // Place mode: a command waiting for its block to appear. The server shows
+        // a block after the placement, and the command goes in the moment it does.
+        this.queued = null;
         // The cube's own name, as a raw SNBT component: it is written into the fill,
         // so every block of the cube is named the same way.
         this.name = config.name ? String(config.name) : null;
@@ -89,8 +112,8 @@ class MiniCore {
         const count = Math.floor(Number(config.itemCount));
         const wanted = Math.floor(Number(config.miniSize))
             || (Number.isFinite(count) && count > 0 ? Math.round(Math.cbrt(count)) : SIDE);
-        this.side = Math.min(Math.max(wanted, 1), MAX_SIDE);
-        this.count = this.side ** 3;
+        this.side = this.method === 'place' ? 1 : Math.min(Math.max(wanted, 1), MAX_SIDE);
+        this.count = this.method === 'place' ? 1 : this.side ** 3;
         this.stepMs = Number(config.stepMs) > 0 ? Number(config.stepMs) : STEP_MS;
         // A repeating command block keeps running what it holds every tick, so a
         // command is taken back out once it has had its ticks. Zero keeps the
@@ -144,8 +167,15 @@ class MiniCore {
     }
 
     // The cube sits over the bot's head, so filling it never puts a block where
-    // the bot stands: size x size x size, one level above its head.
+    // the bot stands: size x size x size, one level above its head. The placed
+    // method is one block on the ground beside the bot instead: it is put down
+    // against the block under it, which is the only face that is always there.
     boxFor(at) {
+        if (this.method === 'place') {
+            const cell = { x: at.x + 1, y: at.y, z: at.z };
+            return { min: { ...cell }, max: { ...cell }, cells: [{ ...cell }] };
+        }
+
         const side = this.side;
         const low = at.y + 2;
         const min = {
@@ -211,12 +241,96 @@ class MiniCore {
         return Math.hypot(at.x - centre.x, at.y - centre.y, at.z - centre.z) > MOVE_LIMIT;
     }
 
+    // The cell a placed block lives in: the one the server has shown, or the one
+    // the last placement was aimed at.
+    placedCell() {
+        const shown = this.cells();
+        if (shown.length) return shown[0];
+        if (this.placedAt) return { ...this.placedAt };
+        return this.current()?.cells?.[0] || null;
+    }
+
+    // Place mode: one block from the bot's hand, on the ground beside it. The
+    // item in the configured hotbar slot is the block; nothing is taken from
+    // another slot and nothing is crafted. The block comes with the command
+    // written into it a moment later, so it is a working command block as soon
+    // as the server confirms it.
+    //
+    // A block that is already standing is broken and put back - that is the
+    // re-arm, and it runs the fill in the block again. The placement waits a
+    // moment for the break to land, because a block cannot be placed into a cell
+    // that still holds one.
+    place() {
+        if (this.method !== 'place' || !this.usable) return false;
+        const box = this.current();
+        if (!box) return false;
+        const cell = box.cells[0];
+        if (this.standing) {
+            const target = this.placedAt && sameCell(this.placedAt, cell) ? this.placedAt : cell;
+            if (!this.dig(target)) return false;
+            const timer = setTimeout(() => this.placeAt(cell), PLACE_AFTER_BREAK_MS);
+            timer.unref?.();
+            return true;
+        }
+        // Put down and not shown yet: the placement is on its way, not a reason
+        // to place a second block somewhere else.
+        if (this.placedAt) return true;
+        return this.placeAt(cell);
+    }
+
+    placeAt(cell) {
+        const support = { x: cell.x, y: cell.y - 1, z: cell.z };
+        this.bot.write('held_item_slot', { slotId: this.hotbarSlot });
+        const sent = this.bot.write('block_place', {
+            hand: 0,
+            location: support,
+            // The top face: the block lands in the cell above the support.
+            direction: 1,
+            cursorX: 0.5,
+            cursorY: 1,
+            cursorZ: 0.5,
+            insideBlock: false,
+            worldBorderHit: false,
+            sequence: this.placeSequence++
+        });
+        if (sent === false) return false;
+        this.placedAt = { ...cell };
+        this.flushedAt = Date.now();
+        return true;
+    }
+
+    // Breaks the placed block so that placing it again runs its command a second
+    // time. Creative does not use the item up; in survival the drop would have to
+    // be picked up, which the bot does not do.
+    dig(cell) {
+        const target = cell || this.placedAt || this.current()?.cells?.[0];
+        if (!target) return false;
+
+        const first = this.bot.write('block_dig', {
+            status: 0,
+            location: target,
+            face: 1,
+            sequence: this.placeSequence++
+        });
+        if (first === false) return false;
+        this.bot.write('block_dig', {
+            status: 1,
+            location: target,
+            face: 1,
+            sequence: this.placeSequence++
+        });
+        this.slots.clear();
+        this.placedAt = null;
+        return true;
+    }
+
     // The whole cube in one command. The core runs it through a block that is
     // still standing, or as chat; either way one command puts the mini core down.
     // `force` hands the command out even when no cell of the cube answered - the
     // case a fill that went into a block that was not there leaves behind - and
     // skips the rate limit, because the caller is about to send it another way.
     fillCommand({ force = false } = {}) {
+        if (this.method === 'place') return null;
         if (!force && !this.usable) return null;
         const at = this.feet();
         if (!at) return null;
@@ -297,6 +411,7 @@ class MiniCore {
         this.box = null;
         this.boxKey = null;
         this.turn = 0;
+        this.queued = null;
         // Nothing has been filled for the place the bot stands in now.
         this.flushedAt = 0;
     }
@@ -309,13 +424,33 @@ class MiniCore {
         if (slot) {
             slot.confirmed = true;
             slot.cell = { x: Math.floor(cell.x), y: Math.floor(cell.y), z: Math.floor(cell.z) };
+            this.flushQueued(slot);
             return true;
         }
-        this.slots.set(key, {
+        const added = {
             cell: { x: Math.floor(cell.x), y: Math.floor(cell.y), z: Math.floor(cell.z) },
             confirmed: true,
             busyUntil: 0
+        };
+        this.slots.set(key, added);
+        this.flushQueued(added);
+        return true;
+    }
+
+    // Place mode: the block is there, so the command that was waiting for it goes
+    // in and runs. It stays in the block, so breaking and putting the block back
+    // runs the same fill a second time.
+    flushQueued(slot) {
+        if (!this.queued || this.method !== 'place' || !slot?.confirmed) return false;
+        const [first, ...rest] = this.queued;
+        this.queued = null;
+        if (!first) return false;
+        if (!this.write(slot.cell, first)) return false;
+        rest.forEach((command, index) => {
+            const timer = setTimeout(() => this.write(slot.cell, command), this.stepMs * (index + 1));
+            timer.unref?.();
         });
+        slot.busyUntil = Date.now() + this.stepMs * rest.length;
         return true;
     }
 
@@ -428,6 +563,9 @@ class MiniCore {
         if (!list.length) return null;
         if (!this.usable) return null;
         if (typeof this.bot.write !== 'function') return null;
+        // One placed block, no rotation: the command goes into it, or waits for
+        // the block to show up when it was just put down.
+        if (this.method === 'place') return this.runPlaced(list);
 
         const cells = this.cells();
         if (!cells.length) return null;
@@ -456,11 +594,32 @@ class MiniCore {
         return soonest.cell;
     }
 
+    // The command for the placed block. Written straight in once the server has
+    // shown the block; before that it waits, and confirm() runs it. Nothing is
+    // ever cleared out of a placed block: the fill that lives in it is what a
+    // break and place runs again.
+    runPlaced(list) {
+        const cell = this.placedCell();
+        if (!cell) return null;
+        const slot = this.slots.get(cellKey(cell));
+        if (!slot?.confirmed) {
+            this.queued = list;
+            this.placedAt = { ...cell };
+            return cell;
+        }
+        if (slot.busyUntil > Date.now()) {
+            this.queued = list;
+            return cell;
+        }
+        return this.writeAll(cell, list, slot, { keep: true }) ? cell : null;
+    }
+
     // Writes the commands of one operation into the block, one step at a time, so
     // a `setblock air` and the `setblock` that follows it never land in the same
     // tick. Once the last one has had its ticks the command is taken back out:
-    // a repeating block would otherwise keep running it forever.
-    writeAll(cell, commands, slot = null) {
+    // a repeating block would otherwise keep running it forever. A placed block
+    // is left holding its command instead - that is what re-arms it.
+    writeAll(cell, commands, slot = null, { keep = false } = {}) {
         const list = [...commands];
         if (!list.length) return true;
         if (!this.write(cell, list.shift())) return false;
@@ -472,7 +631,7 @@ class MiniCore {
         if (slot) {
             slot.busyUntil = Date.now() + this.stepMs * steps;
         }
-        this.scheduleClear(cell, this.stepMs * steps);
+        if (!keep) this.scheduleClear(cell, this.stepMs * steps);
         return true;
     }
 
@@ -512,8 +671,16 @@ class MiniCore {
 
     // The cube goes away in one fill of air, through a block that is still
     // standing or, with none left, as chat. Nothing is dug up: a fill put it
-    // there and a fill takes it away.
+    // there and a fill takes it away. A placed block is broken instead, because
+    // it was put there by hand.
     clear() {
+        if (this.method === 'place') {
+            const cell = this.placedAt || this.current()?.cells?.[0] || null;
+            const dug = cell ? this.dig(cell) : false;
+            this.forget();
+            return dug;
+        }
+
         const box = this.current();
         if (!box) return false;
         const command = `fill ${box.min.x} ${box.min.y} ${box.min.z} ` +
@@ -530,6 +697,7 @@ class MiniCore {
         this.box = null;
         this.boxKey = null;
         this.turn = 0;
+        this.queued = null;
         this.flushedAt = 0;
         this.retryUntil = 0;
     }

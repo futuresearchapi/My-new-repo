@@ -29,9 +29,11 @@ function onlineNames(bot) {
     return new Set(bot.online instanceof Map ? bot.online.keys() : []);
 }
 
-// The hover a name carries: what clicking does, and the last version the player
-// joined on. The version comes from the player row, so it is there for someone
-// who is offline too.
+// The hover a name carries: what clicking does, the last version the player
+// joined on, and — for someone who is online — their ping once it has been read.
+// The version comes from the player row, so it is there for someone who is
+// offline too. A ping is never polled: the hover asks for it once, and the next
+// hover shows it.
 function nameHover(bot, name, hint) {
     const known = bot?.versions?.versionFor?.(name);
     const lines = [hint];
@@ -40,6 +42,14 @@ function nameHover(bot, name, hint) {
             ? `last known version: ${known.version} (${timeAgo(known.at)})`
             : `last known version: ${known.version}`);
     }
+
+    const online = bot?.online instanceof Map && bot.online.has(name.toLowerCase());
+    if (online) {
+        const ping = bot?.pingLookup?.msFor?.(name);
+        if (ping) lines.push(`ping: ${ping.ms}ms`);
+        else bot?.pingLookup?.queue?.(name);
+    }
+
     return { text: lines.join('\n') };
 }
 

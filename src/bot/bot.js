@@ -16,6 +16,7 @@ const { Warp } = require('../warp');
 const { FilterGuard } = require('../filterguard');
 const { IpLookup } = require('../iplookup');
 const { VersionLookup } = require('../versions');
+const { PingLookup } = require('../ping');
 const { MailNotice } = require('../mailnotice');
 const path = require('node:path');
 const { Filter } = require('../filter');
@@ -74,6 +75,12 @@ class Bot extends EventEmitter {
             bot: this,
             store,
             config: config.versions || {},
+            logger: this.log
+        });
+        // A player's ping, only asked for when `ping` runs or a hover wants it.
+        this.pingLookup = new PingLookup({
+            bot: this,
+            config: config.ping || {},
             logger: this.log
         });
         // A join with mail waiting is answered privately, so `/mail` is not
@@ -805,6 +812,7 @@ class Bot extends EventEmitter {
         this.filterGuard?.destroy();
         this.ipLookup?.destroy();
         this.versions?.destroy();
+        this.pingLookup?.destroy();
         this.mailNotice?.destroy();
         this.removeAllListeners();
     }

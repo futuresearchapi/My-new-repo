@@ -110,6 +110,16 @@ function defaults() {
             timeoutMs: 4000,
             rescanMs: 300000
         },
+        // A player's ping, read from `/ms <player>`. Nothing is polled: the
+        // `ping` command refreshes it, and an `alts` hover queues one ask for a
+        // player who is online.
+        ping: {
+            enabled: true,
+            command: 'ms {player}',
+            cacheMs: 60000,
+            gapMs: 1000,
+            timeoutMs: 4000
+        },
         // A player who joins with mail waiting is told privately how much there
         // is, so an unread message is never silent. The notice waits for the
         // world and the core, and is retried while the player is still online.
@@ -193,6 +203,16 @@ function defaults() {
         },
         core: {
             enabled: true,
+            // How the bot gets its own command block down. `place` puts one block
+            // from its hand (the item in `hotbarSlot`) on the ground beside it and
+            // writes the fill into it; break and place that block again to run the
+            // fill a second time. `fill` is the old way: a cube of command blocks
+            // with one /fill, nothing taken from the inventory.
+            minicore: {
+                method: 'place',
+                // Hotbar slot (0-8) the command block is held in.
+                hotbarSlot: 0
+            },
             // Raw SNBT component for the blocks' CustomName, or null for none.
             // Example: {"text":"vbot","color":"green"}
             name: null,

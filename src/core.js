@@ -193,7 +193,13 @@ class Core {
             : new MiniCore({
                 bot,
                 logger,
-                config: { ...this.config.refill, block: this.block, name: this.config.refill?.miniName }
+                config: {
+                    ...this.config.refill,
+                    block: this.block,
+                    name: this.config.refill?.miniName,
+                    method: this.config.minicore?.method,
+                    hotbarSlot: this.config.minicore?.hotbarSlot
+                }
             });
         // A server that drops the fill - or one the bot cannot get a block into -
         // leaves nothing to write into. The last path is plain chat, rate-limited
@@ -259,9 +265,12 @@ class Core {
         if (!box) return [{ text: 'the mini core is not placed yet (no position seen)', color: 'gray' }];
 
         const standing = typeof mini.cells === 'function' ? mini.cells().length : 0;
+        // A placed mini core is one block from the hand, not a cube: saying 1^3
+        // would read as a cube that lost its other seven.
+        const shape = mini.method === 'place' ? '1 block' : `${mini.side}^3`;
         return [
             { text: 'mini core ', color: 'gray' },
-            { text: `${mini.side}^3`, color: 'aqua' },
+            { text: shape, color: 'aqua' },
             { text: `, ${standing}/${mini.count} standing`, color: standing ? 'green' : 'yellow' },
             { text: ', name ', color: 'dark_gray' },
             ...namePartsFor(mini.name)
@@ -405,17 +414,29 @@ class Core {
         // The cube is topped up first, whether none of it is standing or only some
         // of its cells are: a hole in the mini core heals instead of waiting for
         // the whole thing to be broken. It goes down through a core block that is
-        // still standing, through one of its own blocks, or as chat.
+        // still standing, through one of its own blocks, or as chat. The placed
+        // method puts one block down from the bot's hand instead of a cube; the
+        // fill command is written into it on the next pass, once the server has
+        // shown the block there.
         if (this.origin.x !== null && mini?.needsFill?.()) {
-            const make = mini.fillCommand?.();
-            if (make) {
-                if (!chatOnly) miniCell = this.writeIntoSurvivor(make) || mini.run(make);
-                built = Boolean(miniCell);
-                if (!built && this.chatFill(make, reason, { force: chatOnly })) {
-                    built = true;
-                    viaChat = true;
+            if (mini.method === 'place') {
+                // A chat-only refill never writes a packet, and placing is two of
+                // them. The fill still goes out as chat below.
+                if (!chatOnly) {
+                    built = mini.place();
+                    if (built) this.verifyMiniFill();
                 }
-                if (built) this.verifyMiniFill();
+            } else {
+                const make = mini.fillCommand?.();
+                if (make) {
+                    if (!chatOnly) miniCell = this.writeIntoSurvivor(make) || mini.run(make);
+                    built = Boolean(miniCell);
+                    if (!built && this.chatFill(make, reason, { force: chatOnly })) {
+                        built = true;
+                        viaChat = true;
+                    }
+                    if (built) this.verifyMiniFill();
+                }
             }
         }
 

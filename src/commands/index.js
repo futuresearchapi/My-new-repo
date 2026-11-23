@@ -198,8 +198,9 @@ class CommandRegistry {
         try {
             await command.execute(ctx);
         } catch (error) {
-            this.logger.error(`command ${command.name} failed: ${error.stack || error.message}`);
-            reply(`Command failed: ${error.message}`);
+            const reason = error?.stack || error?.message || String(error);
+            this.logger.error(`command ${command.name} failed: ${reason}`);
+            reply(`Command failed: ${reason}`);
         }
         return true;
     }

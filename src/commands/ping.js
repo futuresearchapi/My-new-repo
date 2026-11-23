@@ -1,12 +1,34 @@
 'use strict';
 
+// Without an argument: the bot's own connection latency. With a name: that
+// player's ping, read from `/ms <player>` at the moment the command runs — the
+// same output a player sees when they type it themselves.
+
 module.exports = {
     name: 'ping',
     aliases: ['pong'],
-    description: 'Show the bot\'s connection latency',
+    description: 'Show the bot\'s latency, or a player\'s ping',
+    usage: 'ping [player]',
     level: 'public',
 
     async execute(ctx) {
+        const target = String(ctx.args[0] || '').trim();
+        if (target) {
+            const lookup = ctx.bot.pingLookup;
+            if (!lookup?.usable) {
+                ctx.reply('Player ping lookup is off in config (ping.command).');
+                return;
+            }
+
+            const found = await lookup.lookup(target, { force: true });
+            if (!found) {
+                ctx.reply(`Could not read ${target}'s ping.`);
+                return;
+            }
+            ctx.reply(`${found.name}'s ping is ${found.ms}ms.`);
+            return;
+        }
+
         const latency = ctx.client?.latency;
         const measured = Number.isFinite(latency) && latency > 0 ? `${Math.round(latency)}ms` : 'unknown';
         const uptime = formatUptime(process.uptime());

@@ -20,7 +20,7 @@ async function check(name, fn) {
         results.push(`ok   ${name}`);
     } catch (error) {
         failed += 1;
-        results.push(`FAIL ${name}\n     ${String(error.message).split('\n').join('\n     ')}`);
+        results.push(`FAIL ${name}\n     ${String(error?.message ?? error).split('\n').join('\n     ')}`);
     }
 }
 
@@ -917,7 +917,7 @@ async function main() {
             },
             core: { chatRun: command => commands.push(`chat:${command}`) }
         };
-        const mini = new MiniCore({ bot, logger, config: {} });
+        const mini = new MiniCore({ bot, logger, config: { method: 'fill' } });
         mini.confirmAll();
 
         assert.strictEqual(mini.clear(), true);
@@ -1171,7 +1171,7 @@ async function main() {
             write: (name, payload) => (writes.push({ name, payload }), true)
         };
 
-        const mini = new MiniCore({ bot: miniBot, logger, config: {} });
+        const mini = new MiniCore({ bot: miniBot, logger, config: { method: 'fill' } });
         assert.strictEqual(mini.side, 2, 'two on a side');
         assert.strictEqual(mini.count, 8, 'two by two by two, just enough to hold a refill');
         // One fill, over the bot's head: no item, no slot packet, no placement.
@@ -1182,10 +1182,10 @@ async function main() {
 
         // The side is the size, and a config that still asks for a number of
         // blocks gets the cube root of it.
-        assert.strictEqual(new MiniCore({ bot: miniBot, logger, config: { miniSize: 5 } }).count, 125);
-        const legacy = new MiniCore({ bot: miniBot, logger, config: { itemCount: 64 } });
+        assert.strictEqual(new MiniCore({ bot: miniBot, logger, config: { miniSize: 5, method: 'fill' } }).count, 125);
+        const legacy = new MiniCore({ bot: miniBot, logger, config: { itemCount: 64, method: 'fill' } });
         assert.strictEqual(legacy.side, 4, '64 blocks is a cube on a side of four');
-        assert.strictEqual(new MiniCore({ bot: miniBot, logger, config: { miniSize: 99 } }).side, 16,
+        assert.strictEqual(new MiniCore({ bot: miniBot, logger, config: { miniSize: 99, method: 'fill' } }).side, 16,
             'a silly size is capped');
 
         mini.destroy();
@@ -1200,7 +1200,7 @@ async function main() {
             write: (name, payload) => (writes.push({ name, payload }), true)
         };
         const CMD_STATE = require('minecraft-data')('1.21.4').blocksByName.command_block.defaultState;
-        const mini = new MiniCore({ bot: miniBot, logger, config: {} });
+        const mini = new MiniCore({ bot: miniBot, logger, config: { method: 'fill' } });
 
         mini.fillCommand();
         // Air says the fill did not land, and a floor says it landed somewhere
@@ -1221,7 +1221,7 @@ async function main() {
 
         // A cube that the server never answers is asked for again later, not
         // filled over and over.
-        const refused = new MiniCore({ bot: miniBot, logger, config: {} });
+        const refused = new MiniCore({ bot: miniBot, logger, config: { method: 'fill' } });
         assert.ok(refused.fillCommand());
         assert.strictEqual(refused.fillCommand(), null, 'the fill is already out');
         refused.refused();
@@ -1240,7 +1240,7 @@ async function main() {
             write: (name, payload) => (writes.push({ name, payload }), true)
         };
         const CMD_STATE = require('minecraft-data')('1.21.4').blocksByName.command_block.defaultState;
-        const mini = new MiniCore({ bot: miniBot, logger, config: {} });
+        const mini = new MiniCore({ bot: miniBot, logger, config: { method: 'fill' } });
         const box = mini.boxFor(mini.feet());
 
         // The fill lands in one go: every cell is shown at once.
@@ -1280,7 +1280,7 @@ async function main() {
             write: (name, payload) => (writes.push({ name, payload }), true)
         };
         const CMD_STATE = require('minecraft-data')('1.21.4').blocksByName.command_block.defaultState;
-        const mini = new MiniCore({ bot: miniBot, logger, config: {} });
+        const mini = new MiniCore({ bot: miniBot, logger, config: { method: 'fill' } });
         const box = mini.boxFor(mini.feet());
         for (const cell of box.cells) mini.noteBlockChange({ location: cell, type: CMD_STATE });
 
@@ -1318,19 +1318,19 @@ async function main() {
             position: { x: 10.7, y: 64, z: -3.2 },
             write: () => true
         };
-        const named = new MiniCore({ bot: miniBot, logger, config: { name } });
+        const named = new MiniCore({ bot: miniBot, logger, config: { name, method: 'fill' } });
         assert.strictEqual(named.fillCommand(),
             "fill 9 66 -5 10 67 -4 repeating_command_block{CustomName:{text:'mini core™',color:'green'}}");
         assert.strictEqual(named.name, name);
 
         // Before 1.21.5 the name is a JSON string, and it goes in quoted.
         const oldBot = { ...miniBot, client: { version: '1.21.4' } };
-        const old = new MiniCore({ bot: oldBot, logger, config: { name } });
+        const old = new MiniCore({ bot: oldBot, logger, config: { name, method: 'fill' } });
         assert.strictEqual(old.fillCommand(),
             `fill 9 66 -5 10 67 -4 repeating_command_block{CustomName:'${name}'}`);
 
         // A cube with no name is filled as the plain block.
-        const plain = new MiniCore({ bot: miniBot, logger, config: {} });
+        const plain = new MiniCore({ bot: miniBot, logger, config: { method: 'fill' } });
         assert.strictEqual(plain.fillCommand(), 'fill 9 66 -5 10 67 -4 repeating_command_block');
 
         named.destroy();
@@ -1351,6 +1351,7 @@ async function main() {
             config: {
                 enabled: true,
                 area: { size: 9, y: 64 },
+                minicore: { method: 'fill' },
                 refill: { enabled: true, miniName: '{"text":"mini core™","color":"green"}' }
             },
             logger
@@ -1399,7 +1400,7 @@ async function main() {
         };
         const core = new Core({
             bot,
-            config: { enabled: true, area: { size: 9, y: 64 }, joinRtp: false, refill: { enabled: true, item: true } },
+            config: { enabled: true, area: { size: 9, y: 64 }, joinRtp: false, minicore: { method: 'fill' }, refill: { enabled: true, item: true } },
             logger
         });
         core.origin = { x: 0, y: 64, z: 0 };
@@ -3318,7 +3319,7 @@ async function main() {
         const detail = JSON.parse(/^\/tellraw \S+ (.*)$/s.exec(sent[0])[1]);
         assert.strictEqual(detail[0].clickEvent.action, 'suggest_command');
         assert.strictEqual(detail[0].clickEvent.value, 'v:ping');
-        assert.match(decodeReply(sent[0]), /ping — .*latency.* \[public\]/);
+        assert.match(decodeReply(sent[0]), /ping.*latency.*\[public\]/);
     });
 
     await check('1.21.5+ servers get the SNBT component shape', async () => {
@@ -3669,6 +3670,7 @@ async function main() {
                 enabled: true,
                 name: '{"text":"vbot","color":"green"}',
                 area: { size: 2, y: 64 },
+                minicore: { method: 'fill' },
                 refill: { enabled: true, miniSize: 3, miniName: '{"text":"minicore","color":"green"}' }
             },
             logger
@@ -3836,6 +3838,56 @@ async function main() {
         assert.strictEqual(asked.length, 2, 'a rescan asks even though the cache has an answer');
 
         versions.destroy();
+    });
+
+    await check('ping reads a player latency from /ms', async () => {
+        const { parsePing, PingLookup } = require('../src/ping');
+
+        assert.strictEqual(parsePing('VojtaV12 has 42ms ping'), 42);
+        assert.strictEqual(parsePing('Ping: 74 ms'), 74);
+        assert.strictEqual(parsePing('32ms - 44ms'), 44, 'the last value is the current one');
+        assert.strictEqual(parsePing('ping 91'), 91);
+        assert.strictEqual(parsePing('no numbers here'), null);
+
+        const asked = [];
+        const pingBot = {
+            core: {
+                ready: true,
+                runTracked: async command => (asked.push(command), "VojtaV12's ping is 55ms.")
+            }
+        };
+        const lookup = new PingLookup({ bot: pingBot, config: { gapMs: 5 }, logger });
+
+        const found = await lookup.lookup('VojtaV12', { force: true });
+        assert.deepStrictEqual(asked, ['ms VojtaV12'], 'the command form is /ms <player>');
+        assert.strictEqual(found.ms, 55);
+        assert.strictEqual(lookup.msFor('VojtaV12').ms, 55, 'the answer is kept for a hover');
+        assert.strictEqual(await lookup.lookup('bad name!'), null, 'only a real name is asked for');
+        lookup.destroy();
+    });
+
+    await check('ping <player> asks the server every time it runs', async () => {
+        const { PingLookup } = require('../src/ping');
+        const asked = [];
+        const pingBot = {
+            client: { latency: 12, version: '1.21.4' },
+            core: {
+                ready: true,
+                runTracked: async command => (asked.push(command), "Steve's ping is 81ms.")
+            }
+        };
+        const lookup = new PingLookup({ bot: pingBot, config: { gapMs: 5 }, logger });
+
+        const line = await runWith('<VojtaV12> v:ping Steve', {}, { pingLookup: lookup });
+        assert.match(line, /Steve's ping is 81ms/);
+        assert.deepStrictEqual(asked, ['ms Steve']);
+
+        await runWith('<VojtaV12> v:ping Steve', {}, { pingLookup: lookup });
+        assert.strictEqual(asked.length, 2, 'a second ping re-reads it instead of the cache');
+        lookup.destroy();
+
+        const off = await runWith('<VojtaV12> v:ping Nick');
+        assert.match(off, /off in config/, 'a missing lookup says so');
     });
 
     await check('every online player is rescanned on an interval', async () => {
@@ -4307,7 +4359,7 @@ async function main() {
         const CMD_STATE = require('minecraft-data')('1.21.4').blocksByName.command_block.defaultState;
         const core = new Core({
             bot: miniBot,
-            config: { enabled: true, area: { size: 9, y: 64 }, refill: { enabled: true } },
+            config: { enabled: true, area: { size: 9, y: 64 }, minicore: { method: 'fill' }, refill: { enabled: true } },
             logger
         });
         // The area is beside the bot, not around it, so only the mini core is
@@ -4412,6 +4464,90 @@ async function main() {
         core.destroy();
     });
 
+    await check('a placed mini core is one block from the hand that reloads the fill', async () => {
+        const { MiniCore } = require('../src/minicore');
+        const writes = [];
+        const miniBot = {
+            client: { version: '1.21.4' },
+            position: { x: 10.7, y: 64, z: -3.2 },
+            write: (name, payload) => (writes.push({ name, payload }), true)
+        };
+        const mini = new MiniCore({ bot: miniBot, logger, config: { hotbarSlot: 3 } });
+
+        // Place is the default, and there is no cube to fill.
+        assert.strictEqual(mini.method, 'place', 'place is the default method');
+        assert.strictEqual(mini.side, 1, 'one block on a side');
+        assert.strictEqual(mini.count, 1, 'one block in all');
+        assert.strictEqual(mini.fillCommand(), null, 'place mode never fills a cube');
+
+        // The block goes down beside the bot, on the ground, out of the hotbar
+        // slot the config names: the only face that is always there is the top of
+        // the block under the bot's feet.
+        assert.strictEqual(mini.place(), true);
+        const slot = writes.find(entry => entry.name === 'held_item_slot');
+        assert.deepStrictEqual(slot.payload, { slotId: 3 }, 'the block comes out of its own hotbar slot');
+        const place = writes.find(entry => entry.name === 'block_place');
+        assert.deepStrictEqual(place.payload.location, { x: 11, y: 63, z: -4 },
+            'placed against the block under the cell it lands in');
+        assert.strictEqual(place.payload.direction, 1, 'the top face');
+        assert.ok(Number.isFinite(place.payload.sequence), 'the placement carries a sequence');
+
+        // The fill waits for the block to appear instead of being written into air.
+        const CELL = { x: 11, y: 64, z: -4 };
+        assert.deepStrictEqual(mini.run('fill 0 0 0 3 3 3 minecraft:air'), CELL);
+        assert.strictEqual(writes.filter(entry => entry.name === 'update_command_block').length, 0,
+            'nothing is written into a block the server has not shown');
+
+        // The server shows it: the fill goes in, impulse and automatic, so it runs
+        // once on the write and the command stays in the block.
+        const CMD_STATE = require('minecraft-data')('1.21.4').blocksByName.command_block.defaultState;
+        mini.noteBlockChange({ location: CELL, type: CMD_STATE });
+        const inBlock = writes.filter(entry => entry.name === 'update_command_block').pop();
+        assert.strictEqual(inBlock.payload.command, 'fill 0 0 0 3 3 3 minecraft:air',
+            'the waiting fill is the command in the block');
+        assert.strictEqual(inBlock.payload.mode, 2, 'impulse: one run per write');
+        assert.strictEqual(inBlock.payload.flags & 0b100, 0b100, 'automatic, so it runs without redstone');
+        assert.deepStrictEqual(inBlock.payload.location, CELL);
+        assert.strictEqual(mini.cells().length, 1, 'the block stands');
+
+        // A second command re-runs it, and the command is never cleared back out.
+        writes.length = 0;
+        assert.deepStrictEqual(mini.run('fill 0 0 0 3 3 3 minecraft:stone'), CELL);
+        assert.strictEqual(writes.filter(entry => entry.name === 'update_command_block').length, 1);
+        assert.strictEqual(mini.clearTimers.size, 0, 'a placed block keeps its command');
+
+        // Break and place again: the block is broken first, then put back once the
+        // break has had a moment to land.
+        writes.length = 0;
+        assert.strictEqual(mini.place(), true, 'a standing block is re-armed');
+        assert.strictEqual(writes.filter(entry => entry.name === 'block_dig').length, 2, 'it is broken first');
+        assert.strictEqual(writes.filter(entry => entry.name === 'block_place').length, 0,
+            'nothing is placed into a cell that still holds a block');
+        await new Promise(resolve => setTimeout(resolve, 250));
+        assert.strictEqual(writes.filter(entry => entry.name === 'block_place').length, 1, 'then it goes back down');
+
+        // The core uses it as its only block: it places, and the area fill waits
+        // for the block to show before it is written in.
+        const coreWrites = [];
+        const coreBot = {
+            client: { version: '1.21.4' },
+            position: { x: 0.5, y: 64, z: 0.5 },
+            write: (name, payload) => (coreWrites.push({ name, payload }), true),
+            chat: () => true,
+            sendChat: () => true
+        };
+        const core = new Core({
+            bot: coreBot,
+            config: { enabled: true, area: { size: 2, y: 64 }, refill: { enabled: true } },
+            logger
+        });
+        core.reset();
+        core.refill('test', { force: true });
+        assert.strictEqual(core.fillItem.method, 'place', 'the core keeps the place method');
+        assert.ok(coreWrites.some(entry => entry.name === 'block_place'), 'the core puts its block down');
+        assert.ok(core.fillItem.queued?.[0]?.startsWith('fill '), 'the area fill waits for the block');
+        core.destroy();
+    });
 
     await check('command loops persist and run through the core', async () => {
         const { Cloops } = require('../src/cloops');
