@@ -105,10 +105,7 @@ function keepTeleporting(ctx, target, key, stillOnline) {
 // `--method tp` (the default) is the nether teleport. The flag is taken out of
 // the line before the target is read, so a regex is still free to contain
 // spaces and a player is still free to be called "big" or "chat".
-const METHODS = {
-    tp: 'the nether teleport to y=-20000000 twenty times a second until they leave',
-    chat: 'the oversized system-chat packet, sized on the bot first, that connection only'
-};
+const METHODS = ['tp', 'chat'];
 const DEFAULT_METHOD = 'tp';
 
 function parseMethod(args) {
@@ -157,9 +154,7 @@ module.exports = {
     aliases: ['k'],
     description:
         'Disconnect one online player by name, IP, UUID, regex or selector. ' +
-        'Methods: `tp` (default) spams the nether teleport to y=-20000000 twenty times a second ' +
-        'until they leave; `chat` fires the oversized system-chat packet, sized on the bot first, ' +
-        'at that connection only. `kick stop` ends every kick that is still running',
+        'Methods: tp, chat. `kick stop` ends every kick that is still running',
     usage: 'kick <player|ip|uuid|re:pattern|/pattern/|@a|@p|@r> [--method tp|chat] | kick stop',
     level: 'trusted',
 
@@ -182,8 +177,8 @@ module.exports = {
         // `--method` is taken out first and never reaches the target parser.
         const { asked, rest } = parseMethod(ctx.args);
         const method = asked || DEFAULT_METHOD;
-        if (!METHODS[method]) {
-            return ctx.reply(`Unknown method "${asked}". Methods: ${Object.keys(METHODS).join(', ')}.`);
+        if (!METHODS.includes(method)) {
+            return ctx.reply(`Unknown method "${asked}". Methods: ${METHODS.join(', ')}.`);
         }
 
         const raw = rest.join(' ').trim();
