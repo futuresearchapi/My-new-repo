@@ -1615,6 +1615,45 @@ async function main() {
         care.destroy();
     });
 
+    await check('selfcare uses chat for op and gamemode and the core for the rest', () => {
+        const EventEmitter = require('node:events');
+        const { SelfCare } = require('../src/selfcare');
+        const chat = [];
+        const core = [];
+        const careBot = new EventEmitter();
+        careBot.server = { username: 'vbot' };
+        careBot.client = { uuid: '00000000-0000-0000-0000-000000000008', entityId: 14, chat: () => {} };
+        careBot.sendChat = command => (chat.push(command), true);
+        careBot.core = { ready: true, run: command => (core.push(command), { x: 0, y: 64, z: 0 }) };
+
+        const care = new SelfCare({ bot: careBot, config: { commandSpy: false, vanish: true }, logger });
+        care.onReady();
+        care.opLevel = 4;
+        care.deopped = false;
+
+        // A deop takes the standing core's proof away: the re-op goes to chat.
+        care.onEntityStatus({ entityId: 14, entityStatus: 24 });
+        assert.strictEqual(care.deopped, true, 'the deop is noted');
+        assert.ok(chat.includes('/op @s[type=player]'), 'the re-op is a chat command');
+        assert.strictEqual(core.filter(command => command.startsWith('op ')).length, 0,
+            'the re-op is not written into a core block');
+
+        // A reported survival mode sends the gamemode over chat too.
+        chat.length = 0;
+        care.onEntityStatus({ entityId: 14, entityStatus: 28 });
+        assert.strictEqual(care.hasOp(), true, 'the op is back');
+        care.noteGamemode('survival');
+        assert.ok(chat.includes('/gamemode creative'), 'the gamemode is a chat command');
+        assert.strictEqual(core.filter(command => command.includes('gamemode')).length, 0,
+            'the gamemode is not written into a core block');
+
+        // Everything else keeps using the core.
+        core.length = 0;
+        care.ensureVanish();
+        assert.ok(core.some(command => command.startsWith('vanish vbot enable')));
+        care.destroy();
+    });
+
     await check('selfcare reads the creative flag from abilities and does not ask', () => {
         const EventEmitter = require('node:events');
         const { SelfCare } = require('../src/selfcare');

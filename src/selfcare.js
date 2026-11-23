@@ -23,6 +23,11 @@ const CREATIVE_MAX_TRIES = 8;
 // Two packets in the same tick cannot produce two commands: an ask that is
 // forced by a packet still has to clear this.
 const MIN_ASK_GAP_MS = 1000;
+// Vanish is a plugin command: a server without it never confirms, so the ask
+// backs off and then stops instead of firing every tick.
+const VANISH_RETRY_START_MS = 5000;
+const VANISH_RETRY_CAP_MS = 60000;
+const VANISH_MAX_TRIES = 5;
 
 // Both the vanilla wording and the plugin wordings the reference listens for.
 const MUTED_LINES = [
@@ -97,6 +102,9 @@ class SelfCare {
         this.creativeRequested = false;
         this.spyRequested = false;
         this.vanishRequested = false;
+        this.vanishTries = 0;
+        this.vanishGaveUp = false;
+        this.vanishNextAt = 0;
         this.unmuteRequested = false;
         // Last time creative was asked for while the gamemode was unknown.
         this.lastCreativeAt = 0;
@@ -107,6 +115,9 @@ class SelfCare {
         this.creativeTries = 0;
         this.opGaveUp = false;
         this.creativeGaveUp = false;
+        // A deop seen on this connection: the standing core is no longer proof
+        // that the account still has op, so the ask goes out again.
+        this.deopped = false;
 
         this.timer = null;
         this.timers = new Set();
@@ -154,20 +165,21 @@ class SelfCare {
             if (cell) return true;
         }
 
-        // Selfcare is allowed to use chat when the core cannot take it.
         return typeof this.bot.sendChat === 'function' ? this.bot.sendChat(`/${text}`) : false;
     }
 
-    // Plain chat command (never routed through core). Used for urgent selfcare
-    // recovery (re-op, re-creative) so it still works even if core routing is bad.
+    // Plain chat command, never routed through core. Op and the gamemode are the
+    // two asks that must leave even when the core is the thing that is broken:
+    // a missing op is what makes every core write fail.
     runChat(command) {
         const text = String(command ?? '').replace(/^\//, '').trim();
         if (!text) return false;
         return typeof this.bot.sendChat === 'function' ? this.bot.sendChat(`/${text}`) : false;
     }
 
-    // Command spy and vanish need the core: a chat line would make the bot
-    // visible, which is the opposite of what vanish is for.
+    // Commands that need the core: a chat line would make the bot visible, which
+    // is the opposite of what vanish is for, and every retry here is a block
+    // write until the core takes it.
     runWithCore(command, attempts = 10) {
         const text = String(command ?? '').replace(/^\//, '').trim();
         if (!text) return Promise.resolve(false);
@@ -203,6 +215,7 @@ class SelfCare {
         const level = status - 24;
         if (level === 0) {
             this.opLevel = 0;
+            this.deopped = true;
             // A real deop is fresh evidence: the ask budget starts over.
             this.opRequested = false;
             this.opTries = 0;
@@ -213,6 +226,7 @@ class SelfCare {
         }
 
         this.opLevel = level;
+        this.deopped = false;
         this.opRequested = false;
         this.opTries = 0;
         this.opGaveUp = false;
@@ -227,9 +241,12 @@ class SelfCare {
     // A core that is standing means a `setblock` was accepted, which the server
     // only does for an op: the account is op even when the server never sends an
     // entity status to say so. Asking again on every tick is what turns a wrong
-    // guess into a wall of `op` in the console.
+    // guess into a wall of `op` in the console. A deop takes that proof away:
+    // the core may still stand, but the account no longer has the rights that
+    // put it there.
     hasOp() {
-        return this.opLevel > 0 || Boolean(this.bot.core?.ready);
+        if (this.opLevel > 0) return true;
+        return !this.deopped && Boolean(this.bot.core?.ready);
     }
 
     retryDelay(tries, start, cap) {
@@ -238,7 +255,7 @@ class SelfCare {
     }
 
     askOp({ immediate = false } = {}) {
-        if (!this.ready || !this.creative) return;
+        if (!this.ready) return;
         if (this.hasOp()) {
             if (this.opLevel === 0) this.opLevel = 1;
             return;
@@ -332,9 +349,23 @@ class SelfCare {
 
     ensureVanish() {
         if (!this.ready || !this.vanish || this.vanished || this.vanishRequested) return;
+
+        if (this.vanishTries >= VANISH_MAX_TRIES) {
+            if (!this.vanishGaveUp) {
+                this.vanishGaveUp = true;
+                this.log.info(`vanish was not confirmed after ${this.vanishTries} asks; ` +
+                    'not asking again on this connection');
+            }
+            return;
+        }
+        if (Date.now() < (this.vanishNextAt || 0)) return;
+
         const name = this.name;
         if (!name) return;
 
+        this.vanishTries += 1;
+        this.vanishNextAt = Date.now() +
+            this.retryDelay(this.vanishTries, VANISH_RETRY_START_MS, VANISH_RETRY_CAP_MS);
         this.vanishRequested = true;
         this.runWithCore(`vanish ${name} enable`).then(ok => {
             this.vanishRequested = false;
@@ -379,6 +410,10 @@ class SelfCare {
         this.creativeTries = 0;
         this.opGaveUp = false;
         this.creativeGaveUp = false;
+        this.deopped = false;
+        this.vanishTries = 0;
+        this.vanishGaveUp = false;
+        this.vanishNextAt = 0;
         this.rescueTries = 0;
         this.ready = true;
 
@@ -397,6 +432,7 @@ class SelfCare {
         // Nothing about the last connection survives the next one.
         this.gamemode = null;
         this.opLevel = 0;
+        this.deopped = false;
         for (const timer of this.timers) clearTimeout(timer);
         this.timers.clear();
     }
@@ -483,7 +519,7 @@ class SelfCare {
         const x = Math.round(at.x);
         const y = Math.round(at.y);
         const z = Math.round(at.z);
-        this.runChat(`execute in minecraft:overworld run tp ${name} ${x} ${y} ${z}`);
+        this.run(`execute in minecraft:overworld run tp ${name} ${x} ${y} ${z}`);
         this.later(() => this.rescue(), 3000);
         return true;
     }
