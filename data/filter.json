@@ -89,5 +89,13 @@
         "ips": [],
         "regex": null,
         "mutes": []
+    },
+    "kaboom": {
+        "enabled": true,
+        "players": [],
+        "uuids": [],
+        "ips": [],
+        "regex": null,
+        "mutes": []
     }
 }
