@@ -155,7 +155,7 @@
   "core": {
     "enabled": true,
     "minicore": {
-      "method": "place",
+      "method": "fill",
       "hotbarSlot": 0
     },
     "name": "{\"text\":\"\u00a7lstone.png\",\"color\":\"dark_gray\"}",
