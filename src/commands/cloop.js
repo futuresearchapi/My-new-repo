@@ -2,7 +2,7 @@
 
 module.exports = {
     name: 'cloop',
-    aliases: ['commandloop'],
+    aliases: ['commandloop', 'cl'],
     description: 'Persistent command loops, run through the core',
     usage: 'cloop <add|remove|list|clear> ...',
     level: 'trusted',

@@ -7,6 +7,7 @@ const HEIGHT = 100;
 
 module.exports = {
     name: 'rtp',
+    aliases: ['r'],
     description: 'Teleport yourself to a random spot far away',
     usage: 'rtp',
     level: 'public',

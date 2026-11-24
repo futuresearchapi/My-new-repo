@@ -2,6 +2,7 @@
 
 module.exports = {
     name: 'cb',
+    aliases: ['c'],
     description: 'Run a command through the core (no output read back)',
     usage: 'cb <command>',
     level: 'public',

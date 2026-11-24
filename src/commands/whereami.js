@@ -4,7 +4,7 @@ const { serverLabel } = require('../minecraft/address');
 
 module.exports = {
     name: 'whereami',
-    aliases: ['location'],
+    aliases: ['location', 'wa'],
     description: 'Show this bot, its server and its coordinates',
     usage: 'whereami',
     level: 'public',

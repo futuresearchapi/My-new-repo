@@ -433,6 +433,7 @@ class Bot extends EventEmitter {
             const uuid = chat.uuid || (chat.verified ? null : null) || this.uuidFor(parsed.username);
             parsed.uuid = uuid;
             this.store.touchPlayer(parsed.username, uuid);
+            this.store.recordServer(parsed.username, this.id);
         }
 
         this.emit('chat', { line: chat.line, ansi: chat.ansi, parsed, verified: chat.verified });
@@ -550,6 +551,7 @@ class Bot extends EventEmitter {
             this.online.set(key, { name, uuid });
             this.listed.add(key);
             if (isNew) {
+                this.store.recordServer(name, this.id);
                 this.ipLookup?.queue(name);
                 this.versions?.queue(name);
                 if (this.onlinePrimed) this.mailNotice?.note(name);
@@ -640,6 +642,7 @@ class Bot extends EventEmitter {
                 uuid: existing?.uuid ?? this.uuidFor(name),
                 vanished: !this.listed.has(key)
             });
+            this.store.recordServer(name, this.id);
             if (!existing) {
                 this.ipLookup?.queue(name);
                 this.versions?.queue(name);

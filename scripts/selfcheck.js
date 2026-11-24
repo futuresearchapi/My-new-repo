@@ -2637,7 +2637,18 @@ async function main() {
             .all()
             .map(row => row.name)
             .filter(name => !name.startsWith('sqlite_'));
-        assert.deepStrictEqual(tables.sort(), ['mails', 'player_ips', 'players', 'users'], `unexpected tables: ${tables}`);
+        // The server a player was last seen on is its own table: one row per
+        // player and server, so `find` and the alts hover can answer.
+        assert.deepStrictEqual(
+            columns('player_servers'),
+            ['name_key', 'server_id', 'first_seen', 'last_seen']
+        );
+
+        assert.deepStrictEqual(
+            tables.sort(),
+            ['mails', 'player_ips', 'player_servers', 'players', 'users'],
+            `unexpected tables: ${tables}`
+        );
         scratch.close();
     });
 
@@ -2955,7 +2966,9 @@ async function main() {
         const crash = async line => {
             sent.length = 0;
             await registry.dispatch({ bot: crashBot, parsed: parseChatLine(line) });
-            return decodeReply(sent[0]);
+            // The last reply carries the result; the first one is the notice the
+            // build sends before it starts pacing commands.
+            return decodeReply(sent.at(-1));
         };
 
         const built = await crash('<Steve> v:crashchest 2');
@@ -3043,7 +3056,7 @@ async function main() {
         assert.strictEqual(sent[sent.length - 1], 'setblock -32 -9 64 minecraft:air destroy',
             'the chest is broken with destroy, not replaced');
         assert.ok(!sent.some(command => command.startsWith('tellraw')), 'the break goes out as a command');
-        assert.match(replies[0], /Crash chest at -32 -9 64/);
+        assert.match(replies[0], /Building the crash chest at -32 -9 64/, 'the build is acknowledged at once');
         assert.match(replies[replies.length - 1], /Breaking it/);
         assert.deepStrictEqual(ctx.bot.crashChest, { x: -32, y: -9, z: 64 }, 'the chest is remembered');
     });
@@ -3191,6 +3204,33 @@ async function main() {
         assert.ok(registry.commands.size >= 5, `expected commands, got ${registry.commands.size}`);
         assert.ok(registry.find('whois'), 'identity alias missing');
         assert.strictEqual(registry.find('whoami').name, 'whoami');
+
+        // Every command has a short way in, so a player does not have to type
+        // the whole name for the common ones.
+        assert.strictEqual(registry.find('a').name, 'alts');
+        assert.strictEqual(registry.find('h').name, 'help');
+        assert.strictEqual(registry.find('l').name, 'list');
+        assert.strictEqual(registry.find('s').name, 'seen');
+        assert.strictEqual(registry.find('fi').name, 'find');
+        assert.strictEqual(registry.find('sc').name, 'serverchat');
+
+        // No alias may steal another command's name or another command's alias:
+        // the registry resolves aliases first, so either one silently breaks the
+        // command it overwrote.
+        const owners = new Map();
+        for (const command of registry.commands.values()) {
+            for (const alias of command.aliases) {
+                const previous = owners.get(alias);
+                assert.ok(!previous || previous === command.name,
+                    `alias ${alias} is claimed by both ${previous} and ${command.name}`);
+                owners.set(alias, command.name);
+                const shadowed = registry.commands.get(alias);
+                assert.ok(!shadowed || shadowed.name === command.name,
+                    `alias ${alias} would shadow the command ${alias}`);
+                assert.strictEqual(registry.find(alias).name, command.name,
+                    `${alias} does not resolve to ${command.name}`);
+            }
+        }
     });
 
     await check('the degree prefix is a real prefix', () => {
@@ -3993,6 +4033,7 @@ async function main() {
         store.recordIp('VersionAlt', '10.9.9.9');
         store.recordVersion('VersionGuy', '26.3');
         store.recordVersion('VersionAlt', '1.21.4');
+        store.recordServer('VersionGuy', 'kaboom');
 
         let parts = null;
         const ctx = {
@@ -4002,6 +4043,7 @@ async function main() {
             reply: value => { parts = value; },
             bot: {
                 online: new Map(),
+                store,
                 ipLookup: { usable: false, historyFor: name => store.ipsFor(name) },
                 versions: {
                     versionFor: name => {
@@ -4016,9 +4058,114 @@ async function main() {
 
         const guy = parts.find(part => part && part.text === 'VersionGuy');
         assert.match(guy.hover.text, /last known version: 26\.3/);
+        assert.match(guy.hover.text, /last seen on: kaboom/, 'and where they were last seen');
         const alt = parts.find(part => part && part.text === 'VersionAlt');
         assert.match(alt.hover.text, /last known version: 1\.21\.4/, 'the other account shows its own');
         assert.doesNotMatch(alt.hover.text, /26\.3/);
+        assert.doesNotMatch(alt.hover.text, /last seen on/, 'and not the other account\'s server');
+    });
+
+    await check('find answers with the live server, then the last one seen', async () => {
+        const find = require('../src/commands/find');
+
+        store.recordServer('FindGuy', 'kaboom');
+        store.recordServer('FindGuy', 'norat');
+        // The newest row is the server they were last seen on.
+        store.db
+            .prepare('UPDATE player_servers SET last_seen = ? WHERE name_key = ? AND server_id = ?')
+            .run(Date.now() - 3600000, 'findguy', 'kaboom');
+        assert.deepStrictEqual(
+            store.serversFor('FindGuy').map(row => row.server_id),
+            ['norat', 'kaboom']
+        );
+
+        const replies = [];
+        const run = async (argString, bots) => {
+            replies.length = 0;
+            await find.execute({
+                argString,
+                prefix: 'v\\',
+                store,
+                bots: new Map(bots),
+                reply: value => replies.push(value)
+            });
+            const last = replies.at(-1);
+                return typeof last === 'string' ? last : JSON.stringify(last);
+        };
+
+        const online = await run('FindGuy', [[
+            'kaboom', { id: 'kaboom', online: new Map([['findguy', { name: 'FindGuy' }]]) }
+        ]]);
+        assert.match(online, /is online on /, 'a live player answers with where they are');
+        assert.match(online, /kaboom/);
+        assert.doesNotMatch(online, /norat/, 'the live answer is the only server named');
+
+        const offline = await run('FindGuy', [['norat', { id: 'norat', online: new Map() }]]);
+        assert.match(offline, /was last seen on /, 'otherwise the newest recorded server');
+        assert.match(offline, /norat/);
+        assert.match(offline, /also seen on /, 'with the other servers behind it');
+        assert.match(offline, /kaboom/);
+
+        assert.match(await run('NobodyAtAll', []), /No record of NobodyAtAll/);
+        assert.match(await run('', []), /Usage: v\\find <player>/);
+    });
+
+    await check('seen is cross server, and names the server it last saw', async () => {
+        const seen = require('../src/commands/seen');
+
+        store.recordServer('SeenGuy', 'kaboom');
+
+        const replies = [];
+        const run = async (argString, bots) => {
+            replies.length = 0;
+            await seen.execute({
+                argString,
+                prefix: 'v\\',
+                store,
+                bots: new Map(bots),
+                reply: value => replies.push(value)
+            });
+            return String(replies.at(-1));
+        };
+
+        // Online somewhere other than the bot the command was typed on.
+        const live = await run('SeenGuy', [
+            ['norat', { id: 'norat', online: new Map([['seenguy', { name: 'SeenGuy' }]]) }]
+        ]);
+        assert.match(live, /is online on norat/, 'another server still counts as online');
+
+        const stored = await run('SeenGuy', []);
+        assert.match(stored, /was last seen on kaboom/, 'the stored record names its server');
+
+        assert.match(await run('NobodyAtAll2', []), /No record of NobodyAtAll2/);
+        assert.match(await run('', []), /Usage: v\\seen <player>/);
+    });
+
+    await check('slow work says it is running before the answer arrives', async () => {
+        const { withNotice } = require('../src/notice');
+        const replies = [];
+        const ctx = { reply: value => replies.push(String(value)) };
+
+        const slow = await withNotice(ctx, 'working...', async () => {
+            await new Promise(resolve => setTimeout(resolve, 30));
+            return 'done';
+        }, 5);
+        assert.strictEqual(slow, 'done', 'the work still returns its own result');
+        assert.deepStrictEqual(replies, ['working...'], 'the notice lands while the work is still running');
+
+        replies.length = 0;
+        const fast = await withNotice(ctx, 'working...', async () => 'fast', 5);
+        assert.strictEqual(fast, 'fast');
+        assert.deepStrictEqual(replies, [], 'fast work stays one message');
+
+        // A failure clears the timer too, so an error is never followed by a
+        // stale notice.
+        replies.length = 0;
+        await assert.rejects(withNotice(ctx, 'working...', async () => {
+            await new Promise(resolve => setTimeout(resolve, 20));
+            throw new Error('nope');
+        }, 5));
+        assert.deepStrictEqual(replies, ['working...']);
     });
 
     await check('the tab list tracks who is online, not just who was seen', () => {
@@ -5167,6 +5314,11 @@ async function main() {
         assert.strictEqual(shots.length, 3, 'three shots at the target');
         assert.deepStrictEqual(shots.map(refCount), [CEILING, CEILING, CEILING],
             'the size the probe found is the size fired');
+
+        const ack = sent.findIndex(line => /^\[reply\] Kicking 1 with method chat/.test(line));
+        assert.ok(ack >= 0, 'the caller is told the target and method before the probe runs');
+        assert.ok(ack < sent.findIndex(line => line.startsWith('title vbot ')),
+            'and the acknowledgement goes out before the first probe');
 
         const reply = sent[sent.length - 1];
         assert.match(reply, /Kicking 1: oversized silent title, 250 refs/);

@@ -9,6 +9,13 @@ function usageOf(prefix, command) {
     return `${prefix}${command.usage || command.name}`;
 }
 
+// The other names a command answers to, so a short one is discoverable from the
+// list instead of only from the source.
+function aliasesOf(prefix, command) {
+    if (!command.aliases?.length) return '';
+    return `\naliases: ${command.aliases.map(alias => `${prefix}${alias}`).join(', ')}`;
+}
+
 // Clicking a command name opens its help instead of running it: nothing fires
 // by accident, and the entry is a real button (the registry turns every
 // suggestion into one).
@@ -17,7 +24,7 @@ function clickable(prefix, command) {
         text: command.name,
         color: COMMAND_COLOR,
         click: { action: 'suggest_command', value: `${prefix}help ${command.name}` },
-        hover: { text: `${usageOf(prefix, command)}\n${command.description || 'no description'}${detailsOf(command)}\nclick to open its help` }
+        hover: { text: `${usageOf(prefix, command)}\n${command.description || 'no description'}${detailsOf(command)}${aliasesOf(prefix, command)}\nclick to open its help` }
     };
 }
 
@@ -37,7 +44,7 @@ function detailsOf(command) {
 
 module.exports = {
     name: 'help',
-    aliases: ['commands'],
+    aliases: ['commands', 'h'],
     description: 'List the commands you can use',
     usage: 'help [command]',
     level: 'public',
@@ -76,6 +83,9 @@ module.exports = {
 
             // The same variants the list's hover names, so opening the help is
             // not a step backwards from hovering it.
+            const aliases = aliasesOf(ctx.prefix, command);
+            if (aliases) parts.push({ text: aliases, color: 'dark_gray' });
+
             const details = detailsLines(command);
             if (details.length) parts.push({ text: `\n${details.join('\n')}`, color: 'dark_gray' });
 

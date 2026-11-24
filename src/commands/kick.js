@@ -151,6 +151,14 @@ function chatReply(done) {
         `delivers, that connection only: ${names}`;
 }
 
+// Sent before the probe starts: sizing takes a probe per binary-search step and
+// a miss waits out its timeout, so the caller hears the target and the method
+// at once instead of sitting through the search.
+function chatAck(method, targets) {
+    return `Kicking ${targets.length} with method ${method}: sizing the oversized silent title ` +
+        `on this connection, then firing it at ${targets.join(', ')}...`;
+}
+
 module.exports = {
     name: 'kick',
     aliases: ['k'],
@@ -204,6 +212,7 @@ module.exports = {
             if (!everyone.length) return ctx.reply(`Nobody online matches ${spec.value}.`);
 
             if (CHAT_METHODS.has(method)) {
+                ctx.reply(chatAck(method, [spec.value]));
                 const result = await runChatKick(ctx, [spec.value]);
                 if (!result.ok) return ctx.reply(result.error);
                 return ctx.reply(chatReply(result.done));
@@ -235,7 +244,9 @@ module.exports = {
         if (!hits.length) return ctx.reply(`Nobody online matches ${raw}.`);
 
         if (CHAT_METHODS.has(method)) {
-            const result = await runChatKick(ctx, hits.map(player => player.name));
+            const names = hits.map(player => player.name);
+            ctx.reply(chatAck(method, names));
+            const result = await runChatKick(ctx, names);
             if (!result.ok) return ctx.reply(result.error);
             return ctx.reply(chatReply(result.done));
         }

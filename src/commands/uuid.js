@@ -4,6 +4,7 @@ const { normalizeUuid, offlineUuid } = require('../minecraft/uuid');
 
 module.exports = {
     name: 'uuid',
+    aliases: ['u'],
     description: 'Resolve a player name to its known and offline-mode UUIDs',
     usage: 'uuid [name]',
     level: 'public',

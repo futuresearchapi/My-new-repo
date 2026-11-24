@@ -9,7 +9,7 @@
 
 module.exports = {
     name: 'refill',
-    aliases: ['spamrefill'],
+    aliases: ['spamrefill', 'rf'],
     description: 'Toggle continuous core refills through its blocks',
     usage: 'refill [on|off|status]',
     level: 'admin',

@@ -71,6 +71,10 @@ const METHODS = {
             const display = `scoreboard players display name ${SCOREBOARD_HOLDER} ${SCOREBOARD_OBJECTIVE} ` +
                 JSON.stringify({ text: '', extra: refs });
 
+            // Acknowledged before the paced setup, so the caller sees the spot
+            // as soon as the command runs.
+            ctx.reply(`Scoreboard crash on ${at}: setting it up, then sending the payload.`);
+
             // remove and add cannot share a tick: block order decides which runs
             // first, and an add that lands before the remove is deleted again.
             ctx.run(`scoreboard objectives remove ${SCOREBOARD_OBJECTIVE}`);
@@ -81,7 +85,6 @@ const METHODS = {
             ctx.run(`scoreboard players set ${SCOREBOARD_HOLDER} ${SCOREBOARD_OBJECTIVE} 1`);
             await sleep(STEP_MS);
 
-            ctx.reply(`Scoreboard crash on ${at}; sending the payload.`);
             // The trigger goes last: once the name is read the packet is built.
             ctx.run(display);
             return true;
@@ -114,6 +117,10 @@ const METHODS = {
             const display = `scoreboard players display name ${SCOREBOARD_HOLDER} ${SCOREBOARD_OBJECTIVE} ` +
                 JSON.stringify({ text: '', extra: refs });
 
+            // Acknowledged before the paced setup, so the caller sees the spot
+            // as soon as the command runs.
+            ctx.reply(`Scoreboard broadcast on ${at}: setting it up, then sending the payload.`);
+
             ctx.run(`scoreboard objectives remove ${SCOREBOARD_OBJECTIVE}`);
             await sleep(STEP_MS);
             ctx.run(`scoreboard objectives add ${SCOREBOARD_OBJECTIVE} dummy`);
@@ -122,7 +129,6 @@ const METHODS = {
             ctx.run(`scoreboard players set ${SCOREBOARD_HOLDER} ${SCOREBOARD_OBJECTIVE} 1`);
             await sleep(STEP_MS);
 
-            ctx.reply(`Scoreboard broadcast on ${at}; sending the payload.`);
             ctx.run(display);
             return true;
         }
@@ -158,6 +164,7 @@ const METHODS = {
             const asked = parseInt(ctx.args[2], 10);
             const startRefs = Number.isFinite(asked) && asked > 0 ? asked : undefined;
 
+            ctx.reply(`Kick aimed at ${name} by oversized chat: sizing the payload on this connection...`);
             const result = await chatKick(ctx, name, startRefs ? { startRefs } : {});
             if (!result.ok) return ctx.reply(result.error);
 
@@ -193,6 +200,8 @@ const METHODS = {
             }
 
             const doublings = clampDoublings(parsed.rest[0]);
+            ctx.reply(`Building the crash chest at ${position.x} ${position.y} ${position.z} (x2^${doublings})...`);
+
             const built = await buildCrashChest(ctx, position, doublings);
             if (!built.ok) return ctx.reply(built.error);
 
@@ -235,7 +244,7 @@ function fitCount(method, requested) {
 
 module.exports = {
     name: 'servercrash',
-    aliases: ['crash'],
+    aliases: ['crash', 'scr'],
     description: 'Run a server crash method (admin only)',
     usage: 'servercrash <method|list> [count]',
     level: 'admin',

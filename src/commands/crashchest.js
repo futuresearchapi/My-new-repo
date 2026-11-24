@@ -11,6 +11,7 @@ const {
 
 module.exports = {
     name: 'crashchest',
+    aliases: ['cc'],
     description: 'Build the crash chest that servercrash scoreboard points at (admin only)',
     usage: 'crashchest [x y z] [doublings]',
     level: 'admin',
@@ -27,6 +28,10 @@ module.exports = {
         const doublings = clampDoublings(parsed.rest[0]);
         const position = parsed.position || chestPosition(ctx.bot);
         if (!position) return ctx.reply('No position yet: the bot has not seen a spawn packet.');
+
+        // The build paces one command per tick, so the spot and the size are
+        // acknowledged before the first one goes out.
+        ctx.reply(`Building the crash chest at ${position.x} ${position.y} ${position.z} (x2^${doublings})...`);
 
         const built = await buildCrashChest(ctx, position, doublings);
         if (!built.ok) return ctx.reply(built.error);

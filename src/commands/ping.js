@@ -4,9 +4,11 @@
 // player's ping, read from `/ms <player>` at the moment the command runs — the
 // same output a player sees when they type it themselves.
 
+const { withNotice } = require('../notice');
+
 module.exports = {
     name: 'ping',
-    aliases: ['pong'],
+    aliases: ['pong', 'p'],
     description: 'Show the bot\'s latency, or a player\'s ping',
     usage: 'ping [player]',
     level: 'public',
@@ -20,7 +22,11 @@ module.exports = {
                 return;
             }
 
-            const found = await lookup.lookup(target, { force: true });
+            const found = await withNotice(
+                ctx,
+                `Asking the server for ${target}'s ping...`,
+                () => lookup.lookup(target, { force: true })
+            );
             if (!found) {
                 ctx.reply(`Could not read ${target}'s ping.`);
                 return;

@@ -9,6 +9,7 @@ function megabytes(bytes) {
 
 module.exports = {
     name: 'info',
+    aliases: ['i'],
     description: 'Show bot and host system information',
     usage: 'info',
     level: 'trusted',

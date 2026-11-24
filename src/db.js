@@ -26,6 +26,14 @@ CREATE TABLE IF NOT EXISTS player_ips (
     PRIMARY KEY (name_key, ip)
 );
 
+CREATE TABLE IF NOT EXISTS player_servers (
+    name_key   TEXT NOT NULL,
+    server_id  TEXT NOT NULL,
+    first_seen INTEGER NOT NULL,
+    last_seen  INTEGER NOT NULL,
+    PRIMARY KEY (name_key, server_id)
+);
+
 CREATE TABLE IF NOT EXISTS mails (
     id        INTEGER PRIMARY KEY AUTOINCREMENT,
     to_key    TEXT NOT NULL,
@@ -53,6 +61,10 @@ CREATE INDEX IF NOT EXISTS idx_mails_to ON mails(to_key);
 `;
 
 const PLAYERS_COLUMNS = 'name_key, name, uuid, first_seen, last_seen';
+
+// A server record is refreshed by the player scan, so it is only written again
+// once a minute has passed: the scan itself runs far more often than that.
+const SERVER_TOUCH_MS = 60000;
 
 class Store {
     constructor(file) {
@@ -208,6 +220,36 @@ class Store {
                 last_seen = excluded.last_seen
         `).run(key, address, uuid, now, now);
         return { name_key: key, ip: address };
+    }
+
+    // Which servers a player has been seen on. The pair is the key, so a player
+    // is remembered on every server they visit; the newest row is where they
+    // were last seen.
+    recordServer(name, serverId) {
+        const key = Store.key(name);
+        const server = String(serverId || '').trim();
+        if (!key || !server) return null;
+
+        if (!this.getPlayer(name)) this.touchPlayer(name);
+
+        const now = Date.now();
+        this.db.prepare(`
+            INSERT INTO player_servers (name_key, server_id, first_seen, last_seen)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(name_key, server_id) DO UPDATE SET
+                last_seen = excluded.last_seen
+            WHERE excluded.last_seen - player_servers.last_seen >= ?
+        `).run(key, server, now, now, SERVER_TOUCH_MS);
+        return { name_key: key, server_id: server };
+    }
+
+    serversFor(name) {
+        const key = Store.key(name);
+        if (!key) return [];
+        return this.db.prepare(`
+            SELECT server_id, first_seen, last_seen FROM player_servers
+            WHERE name_key = ? ORDER BY last_seen DESC
+        `).all(key);
     }
 
     ipsFor(name) {

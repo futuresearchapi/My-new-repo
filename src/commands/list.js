@@ -24,7 +24,7 @@ module.exports = {
     description: 'List online players with clickable UUIDs',
     usage: 'list [page]',
     level: 'public',
-    aliases: ['players'],
+    aliases: ['players', 'l'],
 
     async execute(ctx) {
         const online = playersOf(ctx.bot);

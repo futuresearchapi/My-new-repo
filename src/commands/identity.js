@@ -2,6 +2,7 @@
 
 const { normalizeUuid } = require('../minecraft/uuid');
 const { levelName } = require('../permissions');
+const { withNotice } = require('../notice');
 
 // What the bot knows, then what the server says right now. The live half comes
 // from the detail command (alts.detailCommand, whois by default), which prints
@@ -40,7 +41,7 @@ function isoDay(ms) {
 
 module.exports = {
     name: 'identity',
-    aliases: ['whois'],
+    aliases: ['whois', 'id'],
     description: 'Show what the bot knows about a player, plus their live state',
     usage: 'identity [name]',
     level: 'trusted',
@@ -53,7 +54,7 @@ module.exports = {
         // Ask the server while the stored facts are being gathered.
         const pending = lookup?.usable ? lookup.details(name).catch(() => null) : Promise.resolve(null);
 
-        const live = await pending;
+        const live = await withNotice(ctx, `Looking up ${name}...`, () => pending);
         const stored = normalizeUuid(player?.uuid) || (live?.fields?.uuid ?? null);
         const uuid = stored || (typeof ctx.bot.uuidFor === 'function' ? ctx.bot.uuidFor(name) : null);
 

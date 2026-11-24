@@ -8,9 +8,11 @@
 // clicking an account opens its addresses, so you can walk a cluster.
 
 const { looksLikeIp } = require('../ip');
+const { withNotice } = require('../notice');
 
 const MAX_IPS = 8;
 const MAX_ALTS = 10;
+const MAX_SERVERS = 3;
 const ONLINE_COLOUR = 'green';
 const IP_COLOUR = 'aqua';
 
@@ -37,6 +39,18 @@ function onlineNames(bot) {
 function nameHover(bot, name, hint) {
     const known = bot?.versions?.versionFor?.(name);
     const lines = [hint];
+    // Where the bots last saw the account online, newest server first.
+    const servers = bot?.store?.serversFor?.(name) || [];
+    if (servers.length) {
+        const [latest, ...others] = servers;
+        lines.push(`last seen on: ${latest.server_id} (${timeAgo(latest.last_seen)})`);
+        if (others.length) {
+            lines.push(`also on: ${others
+                .slice(0, MAX_SERVERS)
+                .map(row => `${row.server_id} (${timeAgo(row.last_seen)})`)
+                .join(', ')}`);
+        }
+    }
     if (known?.version) {
         lines.push(known.at
             ? `last known version: ${known.version} (${timeAgo(known.at)})`
@@ -149,6 +163,7 @@ function byIp(ctx, ip) {
 
 module.exports = {
     name: 'alts',
+    aliases: ['a'],
     description: 'Show the addresses behind a player, or the accounts behind an address',
     usage: 'alts <player|ip>',
     level: 'public',
@@ -173,7 +188,11 @@ module.exports = {
 
         if (lookup.usable) {
             // A named lookup is the moment to ask the server, not before.
-            await lookup.lookup(target, { force: true });
+            await withNotice(
+                ctx,
+                `Looking up the addresses of ${target}...`,
+                () => lookup.lookup(target, { force: true })
+            );
         }
 
         await byPlayer(ctx, target);

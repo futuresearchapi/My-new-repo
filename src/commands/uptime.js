@@ -15,6 +15,7 @@ function formatDuration(seconds) {
 
 module.exports = {
     name: 'uptime',
+    aliases: ['up'],
     description: 'Show how long this bot has been connected',
     usage: 'uptime',
     level: 'public',

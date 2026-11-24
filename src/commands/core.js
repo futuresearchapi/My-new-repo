@@ -4,6 +4,7 @@ const { levelName } = require('../permissions');
 
 module.exports = {
     name: 'core',
+    aliases: ['co'],
     description: 'Run a command through the core command blocks, or manage it',
     usage: 'core [status|reset|refill|<command>]',
     level: 'public',

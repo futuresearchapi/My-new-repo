@@ -14,7 +14,7 @@ function onlinePlayers(bot) {
 
 module.exports = {
     name: 'servers',
-    aliases: ['ss'],
+    aliases: ['ss', 'sv'],
     description: 'List servers with their online player count (hover for names)',
     usage: 'servers',
     level: 'public',

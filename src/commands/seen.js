@@ -1,5 +1,7 @@
 'use strict';
 
+const { onlineOn } = require('../presence');
+
 function timeAgo(ms) {
     const diff = Math.max(0, Date.now() - ms);
     const units = [
@@ -25,7 +27,8 @@ function timeAgo(ms) {
 
 module.exports = {
     name: 'seen',
-    description: 'Show when a player was last seen',
+    aliases: ['s'],
+    description: 'Show when and on which server a player was last seen',
     usage: 'seen <player>',
     level: 'public',
 
@@ -33,16 +36,24 @@ module.exports = {
         const name = ctx.argString.trim();
         if (!name) return ctx.reply(`Usage: ${ctx.prefix}seen <player>`);
 
-        const key = name.toLowerCase();
-        const online = ctx.bot.online instanceof Map ? ctx.bot.online.get(key) : null;
-        if (online) return ctx.reply(`${online.name} is online on ${ctx.bot.id}.`);
-
-        const player = ctx.store.getPlayer(name);
-        if (player?.last_seen) {
-            const date = new Date(player.last_seen).toISOString().replace('T', ' ').slice(0, 16);
-            return ctx.reply(`${player.name} was last seen ${timeAgo(player.last_seen)} (${date} UTC).`);
+        // Every bot is asked, not just the one this was typed on: a player is
+        // online wherever any of them holds them, and on several at once.
+        const bots = ctx.bots instanceof Map ? ctx.bots : new Map([[ctx.bot?.id, ctx.bot]]);
+        const live = onlineOn(bots, name);
+        if (live.length) {
+            const places = live
+                .map(entry => (entry.vanished ? `${entry.id} (vanished)` : entry.id))
+                .join(', ');
+            return ctx.reply(`${live[0].name} is online on ${places}.`);
         }
 
-        return ctx.reply(`No record of ${name}.`);
+        const player = ctx.store.getPlayer(name);
+        const [latest] = ctx.store.serversFor(name);
+        const seenAt = latest?.last_seen ?? player?.last_seen ?? null;
+        if (!seenAt) return ctx.reply(`No record of ${name}.`);
+
+        const date = new Date(seenAt).toISOString().replace('T', ' ').slice(0, 16);
+        const where = latest ? ` on ${latest.server_id}` : '';
+        return ctx.reply(`${player?.name || name} was last seen${where} ${timeAgo(seenAt)} (${date} UTC).`);
     }
 };

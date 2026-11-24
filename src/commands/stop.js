@@ -11,6 +11,7 @@ const EXIT_DELAY_MS = 1500;
 
 module.exports = {
     name: 'stop',
+    aliases: ['st'],
     description: 'Clear the cores and end the bot process',
     usage: 'stop',
     level: 'owner',

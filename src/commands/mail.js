@@ -20,6 +20,7 @@ function line(mail, index) {
 
 module.exports = {
     name: 'mail',
+    aliases: ['m'],
     description: 'Offline messages: send, read, list or clear them',
     usage: 'mail <send <player> <message>|read|list|clear [all]>',
     level: 'public',

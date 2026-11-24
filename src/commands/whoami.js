@@ -4,7 +4,7 @@ const { shortUuid } = require('../minecraft/uuid');
 
 module.exports = {
     name: 'whoami',
-    aliases: ['rank'],
+    aliases: ['rank', 'me'],
     description: 'Show your rank, UUID and first seen date',
     level: 'public',
 
