@@ -2644,9 +2644,22 @@ async function main() {
             ['name_key', 'server_id', 'first_seen', 'last_seen']
         );
 
+        // The biggest payload a server took is kept per server and version, so a
+        // repeat kick does not search for it again.
+        assert.deepStrictEqual(
+            columns('payload_sizes'),
+            ['server_id', 'size_key', 'refs', 'updated_at']
+        );
+        scratch.setPayloadSize('chomens', 'chat_title:1.21.4', 250);
+        assert.strictEqual(scratch.getPayloadSize('chomens', 'chat_title:1.21.4'), 250);
+        scratch.setPayloadSize('chomens', 'chat_title:1.21.4', 300);
+        assert.strictEqual(scratch.getPayloadSize('chomens', 'chat_title:1.21.4'), 300,
+            'a newer measurement replaces the old one');
+        assert.strictEqual(scratch.getPayloadSize('chomens', 'other'), 0);
+
         assert.deepStrictEqual(
             tables.sort(),
-            ['mails', 'player_ips', 'player_servers', 'players', 'users'],
+            ['mails', 'payload_sizes', 'player_ips', 'player_servers', 'players', 'users'],
             `unexpected tables: ${tables}`
         );
         scratch.close();
@@ -3116,6 +3129,61 @@ async function main() {
         assert.strictEqual(result.ok, false);
         assert.match(result.error, /drops the payload at every size/);
         assert.ok(!sent.some(command => command.startsWith('tellraw Vojta ')), 'nothing is fired blind');
+    });
+
+    await check('a kick remembers the payload size this server delivered', async () => {
+        const { chatKick, rememberedChatRefs, chatRefKey } = require(path.join(ROOT, 'src', 'crash.js'));
+        const EventEmitter = require('node:events');
+        const client = new EventEmitter();
+        client.version = '1.21.4';
+        const sent = [];
+        const CEILING = 250;
+        const refCount = command => command.split('{"nbt":"blob"').length - 1;
+        const memory = new Map();
+        const store = {
+            getPayloadSize: (server, key) => memory.get(`${server}:${key}`) || 0,
+            setPayloadSize: (server, key, refs) => memory.set(`${server}:${key}`, refs)
+        };
+
+        const bot = { id: 'bench', core: { ready: true }, client, server: { username: 'Bench' } };
+        const ctx = {
+            bot,
+            store,
+            run: command => {
+                sent.push(String(command));
+                if (command.startsWith('title Bench ') && refCount(command) <= CEILING) {
+                    client.emit('set_title_text', { content: 'x'.repeat(200000) });
+                }
+                return true;
+            }
+        };
+
+        assert.strictEqual(rememberedChatRefs(ctx), 0, 'nothing is remembered yet');
+
+        const first = await chatKick(ctx, 'Vojta', { probeMs: 5, shots: 1 });
+        assert.strictEqual(first.ok, true, first.error);
+        assert.strictEqual(first.refs, CEILING);
+        assert.strictEqual(first.cached, false, 'the first kick searched for the size');
+        assert.strictEqual(rememberedChatRefs(ctx), CEILING, 'the size is kept for the next kick');
+
+        const before = sent.length;
+        const second = await chatKick(ctx, 'Vojta', { probeMs: 5, shots: 1 });
+        assert.strictEqual(second.ok, true, second.error);
+        assert.strictEqual(second.refs, CEILING);
+        assert.strictEqual(second.cached, true, 'the remembered size is reused');
+        const reused = sent.slice(before)
+            .filter(command => command.startsWith('title Bench '))
+            .map(refCount);
+        assert.deepStrictEqual(reused, [CEILING], 'one delivery check instead of a binary search');
+
+        // A size the server no longer takes is not trusted: the search runs
+        // again and the fresh answer replaces the old one.
+        store.setPayloadSize('bench', chatRefKey(bot), CEILING + 300);
+        const stale = await chatKick(ctx, 'Vojta', { probeMs: 2, shots: 1 });
+        assert.strictEqual(stale.ok, true, stale.error);
+        assert.strictEqual(stale.cached, false, 'a stale size is not reported as reused');
+        assert.strictEqual(stale.refs, CEILING);
+        assert.strictEqual(rememberedChatRefs(ctx), CEILING, 'the new measurement replaces it');
     });
 
     await check('servercrash names its methods on hover', () => {

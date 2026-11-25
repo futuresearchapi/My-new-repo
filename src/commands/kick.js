@@ -1,6 +1,11 @@
 'use strict';
 
-const { TELEPORT_INTERVAL_MS, targetedTeleport, chatKick } = require('../crash');
+const {
+    TELEPORT_INTERVAL_MS,
+    targetedTeleport,
+    chatKick,
+    rememberedChatRefs
+} = require('../crash');
 const { cleanName, isUuid, isIp } = require('../filter');
 
 // One target, five shapes. `@a`, `@p` and `@r` are selectors, handed to the
@@ -138,7 +143,13 @@ async function runChatKick(ctx, targets) {
     for (const target of targets) {
         const result = await chatKick(ctx, target);
         if (!result.ok) return { ok: false, error: result.error, done };
-        done.push({ target, refs: result.refs, chars: result.chars, bytes: result.bytes });
+        done.push({
+            target,
+            refs: result.refs,
+            chars: result.chars,
+            bytes: result.bytes,
+            cached: result.cached
+        });
     }
     return { ok: true, done };
 }
@@ -146,8 +157,9 @@ async function runChatKick(ctx, targets) {
 function chatReply(done) {
     const first = done[0];
     const names = done.map(entry => entry.target).join(', ');
+    const remembered = done.every(entry => entry.cached) ? ' (remembered)' : '';
     return `Kicking ${done.length}: oversized silent title, ${first.refs} refs ` +
-        `(~${(first.bytes / 1048576).toFixed(1)} MB) at the biggest size this server ` +
+        `(~${(first.bytes / 1048576).toFixed(1)} MB)${remembered} at the biggest size this server ` +
         `delivers, that connection only: ${names}`;
 }
 
@@ -157,6 +169,15 @@ function chatReply(done) {
 function chatAck(method, targets) {
     return `Kicking ${targets.length} with method ${method}: sizing the oversized silent title ` +
         `on this connection, then firing it at ${targets.join(', ')}...`;
+}
+
+// A size found by an earlier kick is checked, not searched for, so the greeting
+// says which of the two is about to happen.
+function chatAckFor(ctx, method, targets) {
+    const remembered = rememberedChatRefs(ctx);
+    if (!remembered) return chatAck(method, targets);
+    return `Kicking ${targets.length} with method ${method}: reusing the ${remembered}-ref size ` +
+        `this server delivered last time, then firing it at ${targets.join(', ')}...`;
 }
 
 module.exports = {
@@ -212,7 +233,7 @@ module.exports = {
             if (!everyone.length) return ctx.reply(`Nobody online matches ${spec.value}.`);
 
             if (CHAT_METHODS.has(method)) {
-                ctx.reply(chatAck(method, [spec.value]));
+                ctx.reply(chatAckFor(ctx, method, [spec.value]));
                 const result = await runChatKick(ctx, [spec.value]);
                 if (!result.ok) return ctx.reply(result.error);
                 return ctx.reply(chatReply(result.done));
@@ -245,7 +266,7 @@ module.exports = {
 
         if (CHAT_METHODS.has(method)) {
             const names = hits.map(player => player.name);
-            ctx.reply(chatAck(method, names));
+            ctx.reply(chatAckFor(ctx, method, names));
             const result = await runChatKick(ctx, names);
             if (!result.ok) return ctx.reply(result.error);
             return ctx.reply(chatReply(result.done));

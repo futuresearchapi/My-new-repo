@@ -6,6 +6,7 @@ const {
     clampDoublings,
     buildCrashChest,
     chatKick,
+    rememberedChatRefs,
     CHAT_SHOTS,
     targetedKick,
     SEED_LENGTH,
@@ -164,14 +165,19 @@ const METHODS = {
             const asked = parseInt(ctx.args[2], 10);
             const startRefs = Number.isFinite(asked) && asked > 0 ? asked : undefined;
 
-            ctx.reply(`Kick aimed at ${name} by oversized chat: sizing the payload on this connection...`);
-            const result = await chatKick(ctx, name, startRefs ? { startRefs } : {});
+            // An explicit start size means the caller wants the search from
+            // there; otherwise a size an earlier kick found is checked first.
+            const remembered = startRefs ? 0 : rememberedChatRefs(ctx);
+            ctx.reply(remembered
+                ? `Kick aimed at ${name} by oversized chat: reusing the ${remembered}-ref size from the last kick...`
+                : `Kick aimed at ${name} by oversized chat: sizing the payload on this connection...`);
+            const result = await chatKick(ctx, name, startRefs ? { startRefs, knownRefs: 0 } : {});
             if (!result.ok) return ctx.reply(result.error);
 
             return ctx.reply(
                 `Kick aimed at ${name}: ${result.refs} refs, ` +
                 `~${(result.bytes / 1048576).toFixed(1)} MB component, ` +
-                `${CHAT_SHOTS} shots, that connection only.`
+                `${CHAT_SHOTS} shots${result.cached ? ' (remembered size)' : ''}, that connection only.`
             );
         }
     },

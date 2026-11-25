@@ -34,6 +34,14 @@ CREATE TABLE IF NOT EXISTS player_servers (
     PRIMARY KEY (name_key, server_id)
 );
 
+CREATE TABLE IF NOT EXISTS payload_sizes (
+    server_id  TEXT NOT NULL,
+    size_key   TEXT NOT NULL,
+    refs       INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (server_id, size_key)
+);
+
 CREATE TABLE IF NOT EXISTS mails (
     id        INTEGER PRIMARY KEY AUTOINCREMENT,
     to_key    TEXT NOT NULL,
@@ -250,6 +258,34 @@ class Store {
             SELECT server_id, first_seen, last_seen FROM player_servers
             WHERE name_key = ? ORDER BY last_seen DESC
         `).all(key);
+    }
+
+    // A measured payload size is worth keeping: finding it costs a binary search
+    // of probes on a live connection, and the same server will take the same size
+    // next time. It is a hint, not a promise - the caller verifies it again.
+    getPayloadSize(serverId, sizeKey) {
+        const server = String(serverId || '').trim();
+        const key = String(sizeKey || '').trim();
+        if (!server || !key) return 0;
+        const row = this.db.prepare(
+            'SELECT refs FROM payload_sizes WHERE server_id = ? AND size_key = ?'
+        ).get(server, key);
+        return Number(row?.refs || 0);
+    }
+
+    setPayloadSize(serverId, sizeKey, refs) {
+        const server = String(serverId || '').trim();
+        const key = String(sizeKey || '').trim();
+        const value = Math.floor(Number(refs));
+        if (!server || !key || !Number.isFinite(value) || value <= 0) return null;
+        this.db.prepare(`
+            INSERT INTO payload_sizes (server_id, size_key, refs, updated_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(server_id, size_key) DO UPDATE SET
+                refs       = excluded.refs,
+                updated_at = excluded.updated_at
+        `).run(server, key, value, Date.now());
+        return { server_id: server, size_key: key, refs: value };
     }
 
     ipsFor(name) {
