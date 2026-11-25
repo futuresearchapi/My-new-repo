@@ -15,7 +15,7 @@ class Cloops {
         this.storePath = storePath;
         this.log = logger;
         this.enabled = config.enabled !== false;
-        this.minIntervalMs = Math.max(50, Number(config.minIntervalMs) || DEFAULT_MIN_INTERVAL_MS);
+        this.minIntervalMs = DEFAULT_MIN_INTERVAL_MS;
         this.timers = new Map();
     }
 
