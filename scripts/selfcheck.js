@@ -988,6 +988,289 @@ async function main() {
         assert.strictEqual(id.insertion, uuid, 'shift-clicking puts it in the chat box');
     });
 
+    await check('list reads another server and every server at once', async () => {
+        const list = require('../src/commands/list');
+        const makeBot = (id, names) => ({
+            id,
+            online: new Map(names.map(name => [name, { name, uuid: `uuid-${name}` }])),
+            ipLookup: { ipFor: () => '10.0.0.1' },
+            versions: { versionFor: () => ({ version: '26.3', at: Date.now() }) }
+        });
+        const bots = new Map([
+            ['alpha', makeBot('alpha', ['steve'])],
+            ['beta', makeBot('beta', ['alex', 'notch'])]
+        ]);
+        const ctx = {
+            args: ['all'],
+            prefix: 'v\\',
+            bots,
+            bot: bots.get('alpha'),
+            reply: value => { ctx.parts = value; }
+        };
+
+        await list.execute(ctx);
+        const text = ctx.parts.map(part => part.text || '').join('');
+        assert.match(text, /Online across 2 servers/);
+        assert.match(text, /steve \[alpha\]/);
+        assert.match(text, /alex \[beta\]/);
+
+        ctx.args = ['beta'];
+        await list.execute(ctx);
+        const beta = ctx.parts.map(part => part.text || '').join('');
+        assert.match(beta, /Online on beta/);
+        assert.match(beta, /alex/);
+        assert.doesNotMatch(beta, /steve/, 'another server is not mixed in');
+
+        ctx.args = ['nope'];
+        await list.execute(ctx);
+        assert.match(ctx.parts, /No server "nope"/);
+    });
+
+    await check('reconnect restarts one bot or every bot', async () => {
+        const reconnect = require('../src/commands/reconnect');
+        const events = [];
+        const makeBot = id => ({
+            id,
+            stop: reason => events.push(`stop:${id}:${reason}`),
+            start: () => events.push(`start:${id}`)
+        });
+        const bots = new Map([['alpha', makeBot('alpha')], ['beta', makeBot('beta')]]);
+        const replies = [];
+        const ctx = {
+            args: ['alpha'],
+            bots,
+            bot: bots.get('alpha'),
+            level: 1,
+            prefix: 'v\\',
+            reply: text => replies.push(String(text))
+        };
+
+        await reconnect.execute(ctx);
+        await new Promise(resolve => setTimeout(resolve, 250));
+        assert.deepStrictEqual(events, ['stop:alpha:reconnect command', 'start:alpha']);
+
+        events.length = 0;
+        replies.length = 0;
+        ctx.args = ['all'];
+        await reconnect.execute(ctx);
+        assert.match(replies[0], /needs admin/, 'all is an admin action');
+        assert.deepStrictEqual(events, [], 'nothing restarts without the rank');
+
+        ctx.level = 2;
+        await reconnect.execute(ctx);
+        await new Promise(resolve => setTimeout(resolve, 800));
+        assert.deepStrictEqual(
+            events.slice().sort(),
+            ['start:alpha', 'start:beta', 'stop:alpha:reconnect command', 'stop:beta:reconnect command']
+        );
+        assert.match(replies.at(-1), /Reconnecting 2 server/);
+    });
+
+    await check('echo says text in chat and can reach every server', async () => {
+        const echo = require('../src/commands/echo');
+        const said = [];
+        const replies = [];
+        const makeBot = id => ({
+            id,
+            state: 'ready',
+            sendChat: text => (said.push(`${id}:${text}`), true)
+        });
+        const bots = new Map([['alpha', makeBot('alpha')], ['beta', makeBot('beta')]]);
+        const ctx = {
+            args: ['--all', 'hello', 'there'],
+            bots,
+            bot: bots.get('alpha'),
+            prefix: 'v\\',
+            reply: text => replies.push(String(text))
+        };
+
+        await echo.execute(ctx);
+        assert.deepStrictEqual(said, ['alpha:hello there', 'beta:hello there']);
+        assert.match(replies[0], /Said on alpha, beta/);
+
+        said.length = 0;
+        ctx.args = ['/op steve'];
+        await echo.execute(ctx);
+        assert.deepStrictEqual(said, [], 'echo never runs a command');
+        assert.match(replies.at(-1), /use cb/);
+
+        ctx.args = ['hi'];
+        ctx.bot = { ...makeBot('gamma'), state: 'offline' };
+        await echo.execute(ctx);
+        assert.match(replies.at(-1), /not connected/);
+    });
+
+    await check('probe parses an address and summarises a status reply', () => {
+        const probe = require('../src/commands/probe');
+        assert.deepStrictEqual(probe.parseAddress('play.example.com'),
+            { host: 'play.example.com', port: 25565 });
+        assert.deepStrictEqual(probe.parseAddress('minecraft://play.example.com:25566/'),
+            { host: 'play.example.com', port: 25566 });
+        assert.strictEqual(probe.parseAddress('not a host'), null);
+        assert.strictEqual(probe.parseAddress('host:99999'), null);
+
+        const text = probe.summary(
+            { host: 'play.example.com', port: 25565 },
+            {
+                players: { online: 2, max: 20, sample: [{ name: 'steve' }] },
+                version: { name: '1.21.4', protocol: 769 },
+                latency: 12,
+                description: { text: 'a quiet server' }
+            },
+            99
+        );
+        assert.match(text, /2\/20 players/);
+        assert.match(text, /1\.21\.4 \(protocol 769\)/);
+        assert.match(text, /12ms/);
+        assert.match(text, /a quiet server/);
+        assert.match(text, /online: steve/);
+    });
+
+    await check('eval runs JavaScript with a console and no ambient globals', async () => {
+        const evalCommand = require('../src/commands/eval');
+        const replies = [];
+        const ctx = {
+            argString: '6 * 7',
+            args: ['6', '*', '7'],
+            bot: {},
+            reply: text => replies.push(String(text))
+        };
+
+        await evalCommand.execute(ctx);
+        assert.match(replies.at(-1), /=> 42/);
+
+        ctx.argString = 'console.log("hello")';
+        await evalCommand.execute(ctx);
+        assert.strictEqual(replies.at(-1), 'hello', 'console output is the reply');
+
+        ctx.argString = 'process.version';
+        await evalCommand.execute(ctx);
+        assert.match(replies.at(-1), /eval: process is not defined/, 'no process in the context');
+    });
+
+    await check('netcmd runs a command on another server and returns its reply', async () => {
+        const netcmd = require('../src/commands/netcmd');
+        const sent = [];
+        const target = {
+            id: 'beta',
+            client: {},
+            clickTokens: null,
+            registry: {
+                find: label => (label === 'hello' ? {
+                    name: 'hello',
+                    level: 0,
+                    execute: async sub => {
+                        sub.reply(`hi from ${sub.bot.id}`);
+                        sub.run('say hi');
+                    }
+                } : null),
+                runCommand: (bot, text) => (sent.push(`${bot.id}:${text}`), true)
+            }
+        };
+        const current = { id: 'alpha', registry: target.registry };
+        const replies = [];
+        const ctx = {
+            args: ['beta', 'hello'],
+            argString: 'beta hello',
+            bots: new Map([['alpha', current], ['beta', target]]),
+            bot: current,
+            username: 'Steve',
+            level: 2,
+            levelName: 'admin',
+            prefix: 'v\\',
+            store: {},
+            permissions: {},
+            config: {},
+            logger,
+            reply: text => replies.push(text),
+            run: () => true
+        };
+
+        await netcmd.execute(ctx);
+        assert.deepStrictEqual(sent, ['beta:say hi'], 'run goes through the target core');
+        assert.match(replies.at(-1), /hi from beta/, 'and its reply comes back');
+
+        ctx.args = ['nope', 'hello'];
+        await netcmd.execute(ctx);
+        assert.match(replies.at(-1), /No server "nope"/);
+
+        target.registry.find = label => (label === 'secret'
+            ? { name: 'secret', level: 3, execute: async () => {} }
+            : null);
+        ctx.args = ['beta', 'secret'];
+        await netcmd.execute(ctx);
+        assert.match(replies.at(-1), /needs owner/, 'the caller cannot borrow a higher rank');
+    });
+
+
+
+    await check('sit and crawl send the pose commands and clean up', async () => {
+        const sit = require('../src/commands/sit');
+        const crawl = require('../src/commands/crawl');
+        const sent = [];
+        const replies = [];
+        const ctx = {
+            args: ['Steve'],
+            username: 'Alex',
+            prefix: 'v\\',
+            run: text => (sent.push(text), true),
+            reply: text => replies.push(String(text))
+        };
+
+        await sit.execute(ctx);
+        assert.match(sent[0], /summon minecraft:interaction .*Tags:\["vbot_sit_steve"\]/);
+        assert.match(sent[1], /ride Steve mount @e\[type=minecraft:interaction,tag=vbot_sit_steve/);
+
+        ctx.args = ['stop', 'Steve'];
+        await sit.execute(ctx);
+        assert.ok(sent.includes('ride Steve dismount'));
+        assert.ok(sent.some(command => command.includes('kill @e[type=minecraft:interaction,tag=vbot_sit_steve')));
+
+        sent.length = 0;
+        ctx.args = [];
+        await crawl.execute(ctx);
+        assert.match(sent[0], /execute at Alex run setblock ~ ~1 ~ minecraft:barrier keep/);
+
+        ctx.args = ['stop'];
+        await crawl.execute(ctx);
+        assert.match(
+            sent[1],
+            /if block ~ ~1 ~ minecraft:barrier run setblock ~ ~1 ~ minecraft:air/,
+            'only a barrier is cleared, never a real block'
+        );
+    });
+
+    await check('translate and wikipedia parse without touching the network', () => {
+        const translate = require('../src/commands/translate');
+        const wikipedia = require('../src/commands/wikipedia');
+
+        assert.deepStrictEqual(
+            translate.parseInvocation(['cs', 'hello', 'there']),
+            { to: 'cs', text: 'hello there' }
+        );
+        assert.strictEqual(translate.parseInvocation(['cs']), null, 'text is required');
+        assert.strictEqual(translate.parseInvocation(['not a language', 'hi']), null);
+
+        assert.match(wikipedia.searchUrl('hello world'), /gsrsearch=hello%20world/);
+        assert.deepStrictEqual(wikipedia.pageFrom({
+            query: {
+                pages: {
+                    1: {
+                        title: 'Hello',
+                        extract: 'Hello   world',
+                        fullurl: 'https://en.wikipedia.org/wiki/Hello'
+                    }
+                }
+            }
+        }), {
+            title: 'Hello',
+            extract: 'Hello world',
+            url: 'https://en.wikipedia.org/wiki/Hello'
+        });
+        assert.strictEqual(wikipedia.pageFrom({}), null);
+        assert.strictEqual(wikipedia.pageFrom({ query: { pages: { 1: { missing: '' } } } }), null);
+    });
+
     await check('a punished player keeps a full screen title saying why', async () => {
         const { Filter } = require('../src/filter');
         const { Whitelist } = require('../src/whitelist');

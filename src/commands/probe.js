@@ -1,0 +1,104 @@
+'use strict';
+
+// Server status, the same thing NitoriBot's mcserver shows: the MOTD, version,
+// protocol and player count a server answers before anyone logs in. It is a
+// status ping, not a session - no name is used and nothing joins.
+//
+// Trusted rather than public: this opens an outbound connection to whatever
+// address it is given, so it is not a tool for every player in chat.
+
+const mc = require('minecraft-protocol');
+const { flatten } = require('../minecraft/text');
+const { withNotice } = require('../notice');
+
+const HOST = /^[a-z0-9.-]+$/i;
+const MAX_MOTD = 200;
+const MAX_SAMPLE = 6;
+const CLOSE_TIMEOUT_MS = 8000;
+const PONG_TIMEOUT_MS = 3000;
+
+function parseAddress(raw) {
+    const text = String(raw || '').trim()
+        .replace(/^minecraft:\/\//i, '')
+        .replace(/^\/+|\/+$/g, '');
+    if (!text) return null;
+
+    let host = text;
+    let port = 25565;
+    const match = /^([^:]+):(\d{1,5})$/.exec(text);
+    if (match) {
+        host = match[1];
+        port = Number(match[2]);
+    }
+
+    if (!host || host.length > 253 || !HOST.test(host)) return null;
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
+    return { host, port };
+}
+
+function motdOf(info) {
+    if (!info?.description) return '';
+    const text = typeof info.description === 'string'
+        ? info.description
+        : flatten(info.description);
+    return String(text).replace(/\s+/g, ' ').trim().slice(0, MAX_MOTD);
+}
+
+// Plain lines, like `info`: the command is one block of facts, not a table.
+function summary(address, info, elapsedMs) {
+    const players = info?.players || {};
+    const version = info?.version?.name || 'unknown';
+    const protocol = info?.version?.protocol ?? '?';
+    const latency = Number.isFinite(info?.latency) ? info.latency : elapsedMs;
+    const sample = Array.isArray(players.sample)
+        ? players.sample.map(entry => entry?.name).filter(Boolean).slice(0, MAX_SAMPLE)
+        : [];
+
+    const where = `${address.host}${address.port === 25565 ? '' : `:${address.port}`}`;
+    const lines = [
+        `${where} — ${players.online ?? 0}/${players.max ?? 0} players, ` +
+        `${version} (protocol ${protocol}), ${latency}ms`
+    ];
+
+    const motd = motdOf(info);
+    if (motd) lines.push(motd);
+    if (sample.length) lines.push(`online: ${sample.join(', ')}`);
+    return lines.join('\n');
+}
+
+module.exports = {
+    name: 'probe',
+    aliases: ['mcserver', 'srvping'],
+    description: 'Ping a Minecraft server for its MOTD, version and player count',
+    usage: 'probe <host[:port]>',
+    level: 'trusted',
+
+    async execute(ctx) {
+        const address = parseAddress(ctx.args[0]);
+        if (!address) return ctx.reply(`Usage: ${ctx.prefix}${this.usage}`);
+
+        const started = Date.now();
+        let info;
+        try {
+            info = await withNotice(
+                ctx,
+                `Pinging ${address.host}:${address.port}...`,
+                () => mc.ping({
+                    host: address.host,
+                    port: address.port,
+                    closeTimeout: CLOSE_TIMEOUT_MS,
+                    noPongTimeout: PONG_TIMEOUT_MS
+                })
+            );
+        } catch (error) {
+            const reason = error?.message || String(error);
+            return ctx.reply(`Could not ping ${address.host}:${address.port}: ${reason}`);
+        }
+
+        ctx.reply(summary(address, info, Date.now() - started));
+    }
+};
+
+module.exports.parseAddress = parseAddress;
+module.exports.summary = summary;
+module.exports.motdOf = motdOf;

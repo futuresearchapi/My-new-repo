@@ -752,7 +752,8 @@ class Bot extends EventEmitter {
 
     // Plain chat, never routed through the core. Reserved for the paths that
     // cannot use a block: core refills (the fill has to reach the server even
-    // when the core is the broken thing) and the prefix.
+    // when the core is the broken thing), the prefix, and `echo`, which is
+    // deliberately the bot talking in chat.
     sendChat(message) {
         const text = String(message ?? '');
         if (!text) return false;
