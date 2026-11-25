@@ -56,6 +56,8 @@ function snbt(component) {
     if (c.bold) parts.push('bold:1b');
     if (c.italic) parts.push('italic:1b');
     if (c.underlined) parts.push('underlined:1b');
+    if (c.strikethrough) parts.push('strikethrough:1b');
+    if (c.obfuscated) parts.push('obfuscated:1b');
 
     if (c.insertion) parts.push(`insertion:${quote(c.insertion)}`);
 
@@ -84,6 +86,8 @@ function json(component) {
     if (c.bold) out.bold = true;
     if (c.italic) out.italic = true;
     if (c.underlined) out.underlined = true;
+    if (c.strikethrough) out.strikethrough = true;
+    if (c.obfuscated) out.obfuscated = true;
 
     // Shift-clicking a chat line inserts this into the chat box.
     if (c.insertion) out.insertion = String(c.insertion);

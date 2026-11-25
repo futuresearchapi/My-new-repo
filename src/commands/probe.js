@@ -8,7 +8,7 @@
 // address it is given, so it is not a tool for every player in chat.
 
 const mc = require('minecraft-protocol');
-const { flatten } = require('../minecraft/text');
+const { flatten, toParts } = require('../minecraft/text');
 const { withNotice } = require('../notice');
 
 const HOST = /^[a-z0-9.-]+$/i;
@@ -44,8 +44,38 @@ function motdOf(info) {
     return String(text).replace(/\s+/g, ' ').trim().slice(0, MAX_MOTD);
 }
 
+// The MOTD keeps the colours the server sent: the ping answer is the same chat
+// component a client draws on the server list. Whitespace is squashed and the
+// line is capped, cutting at a character rather than dropping a whole run.
+function motdParts(info, max = MAX_MOTD) {
+    if (!info?.description) return [];
+
+    const parts = [];
+    let left = max;
+    let started = false;
+
+    for (const part of toParts(info.description)) {
+        let text = part.text.replace(/\s+/g, ' ');
+        if (!started) {
+            text = text.replace(/^ /, '');
+            if (!text) continue;
+            started = true;
+        }
+        if (text.length > left) text = text.slice(0, left);
+        if (!text) break;
+
+        left -= text.length;
+        parts.push({ ...part, text });
+        if (left <= 0) break;
+    }
+
+    const last = parts[parts.length - 1];
+    if (last) last.text = last.text.replace(/ $/, '');
+    return parts.filter(part => part.text);
+}
+
 // Plain lines, like `info`: the command is one block of facts, not a table.
-function summary(address, info, elapsedMs) {
+function summaryParts(address, info, elapsedMs) {
     const players = info?.players || {};
     const version = info?.version?.name || 'unknown';
     const protocol = info?.version?.protocol ?? '?';
@@ -55,15 +85,19 @@ function summary(address, info, elapsedMs) {
         : [];
 
     const where = `${address.host}${address.port === 25565 ? '' : `:${address.port}`}`;
-    const lines = [
-        `${where} — ${players.online ?? 0}/${players.max ?? 0} players, ` +
-        `${version} (protocol ${protocol}), ${latency}ms`
-    ];
+    const parts = [{
+        text: `${where} — ${players.online ?? 0}/${players.max ?? 0} players, ` +
+            `${version} (protocol ${protocol}), ${latency}ms`
+    }];
 
-    const motd = motdOf(info);
-    if (motd) lines.push(motd);
-    if (sample.length) lines.push(`online: ${sample.join(', ')}`);
-    return lines.join('\n');
+    const motd = motdParts(info);
+    if (motd.length) parts.push({ text: '\n' }, ...motd);
+    if (sample.length) parts.push({ text: `\nonline: ${sample.join(', ')}` });
+    return parts;
+}
+
+function summary(address, info, elapsedMs) {
+    return summaryParts(address, info, elapsedMs).map(part => part.text).join('');
 }
 
 module.exports = {
@@ -95,10 +129,12 @@ module.exports = {
             return ctx.reply(`Could not ping ${address.host}:${address.port}: ${reason}`);
         }
 
-        ctx.reply(summary(address, info, Date.now() - started));
+        ctx.reply(summaryParts(address, info, Date.now() - started));
     }
 };
 
 module.exports.parseAddress = parseAddress;
 module.exports.summary = summary;
+module.exports.summaryParts = summaryParts;
 module.exports.motdOf = motdOf;
+module.exports.motdParts = motdParts;

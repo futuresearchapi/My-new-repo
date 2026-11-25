@@ -252,4 +252,114 @@ function toAnsi(component, lang = null) {
     return parts.map(([text, prefix]) => `${prefix}${text}`).join('') + (styled ? '\x1b[0m' : '');
 }
 
-module.exports = { flatten, stripColors, toAnsi, unwrapNbt };
+// Tellraw wants the colour name or hex as written, not the ANSI escapes the
+// relay uses, so parts keep the component's own value and its own inheritance.
+const PART_FLAGS = ['bold', 'italic', 'underlined', 'strikethrough', 'obfuscated'];
+
+const LEGACY_COLOR_NAMES = {
+    '0': 'black', '1': 'dark_blue', '2': 'dark_green', '3': 'dark_aqua', '4': 'dark_red',
+    '5': 'dark_purple', '6': 'gold', '7': 'gray', '8': 'dark_gray', '9': 'blue',
+    a: 'green', b: 'aqua', c: 'red', d: 'light_purple', e: 'yellow', f: 'white'
+};
+
+const LEGACY_FLAGS = { k: 'obfuscated', l: 'bold', m: 'strikethrough', n: 'underlined', o: 'italic' };
+
+function partStyle(component, inherited) {
+    const style = { ...inherited };
+    const color = component.color;
+
+    if (typeof color === 'string') {
+        const key = color.toLowerCase();
+        if (key === 'reset') Object.assign(style, PLAIN_STYLE);
+        else if (NAMED_COLORS[key] || /^#[0-9a-f]{6}$/i.test(key)) style.color = color;
+    }
+
+    for (const flag of PART_FLAGS) {
+        if (typeof component[flag] === 'boolean') style[flag] = component[flag];
+    }
+
+    return style;
+}
+
+// A colour code clears formatting, a formatting code adds to it, exactly as the
+// client reads a legacy MOTD ("§a§lHi §rplain").
+function legacyParts(text, base, out) {
+    const source = String(text ?? '');
+    let style = { ...base };
+    let buffer = '';
+
+    const flush = () => {
+        if (buffer) out.push({ text: buffer, style });
+        buffer = '';
+    };
+
+    for (let index = 0; index < source.length; index++) {
+        const code = source[index] === '\u00a7' ? source[index + 1]?.toLowerCase() : null;
+
+        if (code && (code === 'r' || LEGACY_COLOR_NAMES[code] || LEGACY_FLAGS[code])) {
+            flush();
+            if (code === 'r') style = { ...base };
+            else if (LEGACY_COLOR_NAMES[code]) style = { ...base, color: LEGACY_COLOR_NAMES[code] };
+            else style = { ...style, [LEGACY_FLAGS[code]]: true };
+            index++;
+            continue;
+        }
+
+        buffer += source[index];
+    }
+
+    flush();
+}
+
+function collectParts(component, inherited, out, lang = null) {
+    component = unwrapNbt(decode(component));
+    if (component === null || component === undefined) return;
+
+    if (Array.isArray(component)) {
+        for (const child of component) collectParts(child, inherited, out, lang);
+        return;
+    }
+
+    if (typeof component !== 'object') {
+        legacyParts(flatten(component, lang), inherited, out);
+        return;
+    }
+
+    const style = partStyle(component, inherited);
+
+    if (Array.isArray(component.extra) && component.extra.length) {
+        const base = { ...component };
+        delete base.extra;
+        legacyParts(flatten(base, lang), style, out);
+        for (const child of component.extra) collectParts(child, style, out, lang);
+        return;
+    }
+
+    legacyParts(flatten(component, lang), style, out);
+}
+
+// The component as tellraw parts: the same colours and styles a client draws,
+// with runs of identical styling merged so the command stays short.
+function toParts(component, lang = null) {
+    const collected = [];
+    collectParts(component, PLAIN_STYLE, collected, lang);
+
+    const parts = [];
+    for (const { text, style } of collected) {
+        if (!text) continue;
+
+        const part = { text };
+        if (style.color) part.color = style.color;
+        for (const flag of PART_FLAGS) if (style[flag]) part[flag] = true;
+
+        const last = parts[parts.length - 1];
+        const same = last && Object.keys(part).every(key => key === 'text' || last[key] === part[key]) &&
+            Object.keys(last).length === Object.keys(part).length;
+        if (same) last.text += text;
+        else parts.push(part);
+    }
+
+    return parts;
+}
+
+module.exports = { flatten, stripColors, toAnsi, toParts, unwrapNbt };

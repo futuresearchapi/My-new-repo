@@ -1126,6 +1126,59 @@ async function main() {
         assert.match(text, /online: steve/);
     });
 
+    await check('probe keeps the MOTD colours it was sent', () => {
+        const probe = require('../src/commands/probe');
+
+        // Legacy § codes: a colour clears formatting, a format code adds to it.
+        assert.deepStrictEqual(
+            probe.motdParts({ description: '§6Gold §lBold §rplain §cred' }),
+            [
+                { text: 'Gold ', color: 'gold' },
+                { text: 'Bold ', color: 'gold', bold: true },
+                { text: 'plain ' },
+                { text: 'red', color: 'red' }
+            ]);
+
+        // Components: hex colours stay as written and children inherit styles.
+        assert.deepStrictEqual(
+            probe.motdParts({
+                description: {
+                    text: 'hi ',
+                    color: '#ff8800',
+                    extra: [
+                        { text: 'there', color: 'aqua', italic: true },
+                        { text: ' friend' }
+                    ]
+                }
+            }),
+            [
+                { text: 'hi ', color: '#ff8800' },
+                { text: 'there', color: 'aqua', italic: true },
+                { text: ' friend', color: '#ff8800' }
+            ]);
+
+        // The cap cuts the line rather than dropping the coloured runs.
+        assert.deepStrictEqual(
+            probe.motdParts({ description: { text: 'abcdef', color: 'red' } }, 3),
+            [{ text: 'abc', color: 'red' }]);
+
+        // The reply carries those parts, with the plain facts around them.
+        const parts = probe.summaryParts(
+            { host: 'play.example.com', port: 25565 },
+            {
+                players: { online: 1, max: 10 },
+                version: { name: '1.21.4', protocol: 769 },
+                description: { text: 'welcome', color: 'green' }
+            },
+            7
+        );
+        assert.match(parts[0].text, /1\/10 players/);
+        assert.deepStrictEqual(parts.slice(1), [
+            { text: '\n' },
+            { text: 'welcome', color: 'green' }
+        ]);
+    });
+
     await check('eval runs JavaScript with a console and no ambient globals', async () => {
         const evalCommand = require('../src/commands/eval');
         const replies = [];
@@ -1269,6 +1322,42 @@ async function main() {
         });
         assert.strictEqual(wikipedia.pageFrom({}), null);
         assert.strictEqual(wikipedia.pageFrom({ query: { pages: { 1: { missing: '' } } } }), null);
+    });
+
+    await check('translate waits out a rate limit and asks again', async () => {
+        const { requestTranslation, retryDelayMs } = require('../src/commands/translate');
+        const realFetch = global.fetch;
+        const waits = [];
+        let calls = 0;
+        try {
+            global.fetch = async () => {
+                calls += 1;
+                if (calls === 1) {
+                    return new Response('rate limited', {
+                        status: 429,
+                        headers: { 'retry-after': '2' }
+                    });
+                }
+                return new Response(JSON.stringify([[['ahoj', 'hello']]]), {
+                    status: 200,
+                    headers: { 'content-type': 'application/json' }
+                });
+            };
+
+            const data = await requestTranslation('https://example.test/translate', {
+                sleep: ms => { waits.push(ms); }
+            });
+            assert.deepStrictEqual(waits, [2000], 'the Retry-After delay is honoured');
+            assert.strictEqual(calls, 2, 'the rate limit is retried once');
+            assert.strictEqual(data[0][0][0], 'ahoj', 'the retried answer is returned');
+        } finally {
+            global.fetch = realFetch;
+        }
+
+        // Without a Retry-After hint the wait grows, but never past the cap.
+        assert.strictEqual(retryDelayMs({ retryAfterMs: 0 }, 0), 1000);
+        assert.strictEqual(retryDelayMs({ retryAfterMs: 0 }, 1), 3000);
+        assert.strictEqual(retryDelayMs({ retryAfterMs: 60000 }, 0), 10000);
     });
 
     await check('a punished player keeps a full screen title saying why', async () => {
