@@ -3,7 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-const DEFAULT_MIN_INTERVAL_MS = 100;
+const DEFAULT_MIN_INTERVAL_MS = 0;
 const MAX_COMMAND = 32000;
 
 // Persistent per-server command loops: `cloop add 5000 say hi` keeps running
