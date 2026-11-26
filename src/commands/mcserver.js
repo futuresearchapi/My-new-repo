@@ -108,10 +108,10 @@ function summary(address, info, elapsedMs) {
 }
 
 module.exports = {
-    name: 'probe',
-    aliases: ['mcserver', 'srvping'],
+    name: 'mcserver',
+    aliases: ['srvping'],
     description: 'Ping a Minecraft server for its MOTD, version and player count',
-    usage: 'probe <host[:port]>',
+    usage: 'mcserver <host[:port]>',
     level: 'trusted',
 
     async execute(ctx) {
