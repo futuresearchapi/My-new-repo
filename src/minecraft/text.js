@@ -76,6 +76,12 @@ function flatten(component, lang = null) {
         out += component.keybind;
     } else if (typeof component.selector === 'string') {
         out += component.selector;
+    } else if (component[''] !== undefined) {
+        // A plugin can write literal text under an empty key, and the client
+        // draws it as if it were `text`. Essentials' `/sudo <player> c:<msg>`
+        // puts the message there, so without this the line stops at the rank
+        // prefix and the name.
+        out += flatten(component[''], lang);
     }
 
     const args = Array.isArray(component.with) ? component.with : [];
@@ -249,7 +255,26 @@ function toAnsi(component, lang = null) {
     if (!parts.length) return '';
 
     const styled = parts.some(([text, prefix]) => prefix || text.includes('\x1b['));
-    return parts.map(([text, prefix]) => `${prefix}${text}`).join('') + (styled ? '\x1b[0m' : '');
+
+    // A part with no style of its own is drawn in the client's default colour,
+    // not in whatever the part before it left behind. Without a reset the
+    // message after a coloured name comes out in the name's colour.
+    let out = '';
+    let styledRun = false;
+    for (const [text, prefix] of parts) {
+        if (prefix) {
+            out += prefix;
+            styledRun = true;
+        } else if (styledRun) {
+            out += '\x1b[0m';
+            styledRun = false;
+        }
+
+        out += text;
+        if (text.includes('\x1b[')) styledRun = true;
+    }
+
+    return out + (styled ? '\x1b[0m' : '');
 }
 
 // Tellraw wants the colour name or hex as written, not the ANSI escapes the

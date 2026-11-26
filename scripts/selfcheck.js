@@ -5547,6 +5547,39 @@ async function main() {
         assert.match(event.ansi, /hello there/);
     });
 
+    await check('a message written under an empty key is still spoken', () => {
+        const { chatEventFromPacket } = require('../src/minecraft/chat');
+        const { toAnsi } = require('../src/minecraft/text');
+
+        // Essentials' `/sudo <player> c:<message>` writes what was said under an
+        // empty key, which the client draws like `text`. The relay stopped at
+        // the rank prefix and the name, so the message never reached Discord.
+        const event = chatEventFromPacket('profileless_chat', {
+            message: {
+                text: '',
+                extra: [
+                    {
+                        text: '',
+                        extra: [
+                            { text: '[', color: 'dark_red', bold: true },
+                            { text: 'OP', color: 'red', bold: true },
+                            { text: '] ', color: 'dark_red', bold: true }
+                        ]
+                    },
+                    { text: '', extra: [{ text: 'VojtaV12', color: 'red' }] },
+                    { '': ':' },
+                    { '': ' ' },
+                    { '': 'hello there from schizo' }
+                ]
+            }
+        });
+
+        assert.strictEqual(event.line, '[OP] VojtaV12: hello there from schizo');
+        // The message is drawn in the default colour, not in the name's red.
+        assert.ok(event.ansi.endsWith('\x1b[0m: hello there from schizo\x1b[0m'), event.ansi);
+        assert.strictEqual(toAnsi({ '': 'plain' }), 'plain');
+    });
+
     await check('a server line keeps the sender the packet names', () => {
         const { chatEventFromPacket } = require('../src/minecraft/chat');
 
@@ -5676,6 +5709,41 @@ async function main() {
             plainMessage: 'yo'
         });
         assert.match(hexed.ansi, /\x1b\[38;2;85;170;255m\[VIP\] VojtaV12/);
+    });
+
+    await check("player chat keeps the server's own decoration", () => {
+        const { chatEventFromPacket } = require('../src/minecraft/chat');
+
+        // A real packet from a Kaboom (Paper) server: the whole decorated line -
+        // rank prefix, name, separator and message - is unsignedChatContent, and
+        // plainMessage is only what was said. Relaying the fallback dropped the
+        // prefix and printed '<VojtaV12> normal chat test' instead.
+        const event = chatEventFromPacket('player_chat', {
+            plainMessage: 'normal chat test',
+            networkName: { text: '', extra: [{ text: 'VojtaV12', color: 'red' }] },
+            unsignedChatContent: {
+                text: '',
+                extra: [
+                    {
+                        text: '',
+                        extra: [
+                            { text: '[', color: 'dark_red', bold: true },
+                            { text: 'OP', color: 'red', bold: true },
+                            { text: '] ', color: 'dark_red', bold: true }
+                        ]
+                    },
+                    { text: '', extra: [{ text: 'VojtaV12', color: 'red' }] },
+                    { '': ':' },
+                    { '': ' ' },
+                    { '': 'normal chat test' }
+                ]
+            }
+        });
+
+        assert.strictEqual(event.username, 'VojtaV12');
+        assert.ok(!event.ansi.includes('<VojtaV12>'), 'the fallback framing is not used');
+        assert.ok(event.ansi.includes('\x1b[38;2;255;85;85m\x1b[1mOP'), 'the rank prefix is drawn');
+        assert.ok(event.ansi.endsWith('\x1b[0m: normal chat test\x1b[0m'), event.ansi);
     });
 
     await check('discord /auth never escalates', () => {

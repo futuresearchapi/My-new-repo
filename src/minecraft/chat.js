@@ -79,6 +79,13 @@ function playerAnsi(packet, lang, username, message) {
     const full = toAnsi(packet.formattedMessage, lang);
     if (full && stripColors(full).includes(message)) return full;
 
+    // The same line usually arrives as unsignedChatContent, decoration and all:
+    // rank prefix, coloured name, separator and the message. It is only the
+    // message alone on some servers, which is why the body is compared first.
+    const unsigned = toAnsi(packet.unsignedChatContent, lang);
+    const unsignedPlain = stripColors(unsigned).trim();
+    if (unsigned && unsignedPlain !== message && unsignedPlain.includes(message)) return unsigned;
+
     const body = messageAnsi(packet, message, lang);
     const name = decoratedName(packet, lang, username);
     if (name) return `${name} ${body}`;
