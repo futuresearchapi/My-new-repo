@@ -3032,9 +3032,15 @@ async function main() {
             'a newer measurement replaces the old one');
         assert.strictEqual(scratch.getPayloadSize('chomens', 'other'), 0);
 
+        // Pastes are named notes, so the name is the row's identity.
+        assert.deepStrictEqual(
+            columns('pastes'),
+            ['name_key', 'name', 'content', 'author', 'created_at', 'updated_at']
+        );
+
         assert.deepStrictEqual(
             tables.sort(),
-            ['mails', 'payload_sizes', 'player_ips', 'player_servers', 'players', 'users'],
+            ['mails', 'pastes', 'payload_sizes', 'player_ips', 'player_servers', 'players', 'users'],
             `unexpected tables: ${tables}`
         );
         scratch.close();
@@ -3120,6 +3126,149 @@ async function main() {
         await mail.execute(ctxFor('Alex', []));
         assert.match(replies.at(-1), /No unread messages/);
         scratch.close();
+    });
+
+    await check('pastes replace by name and only the author may delete one', async () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vbot-paste-'));
+        const scratch = new Store(path.join(dir, 'vbot.sqlite')).open();
+        const paste = require('../src/commands/paste');
+
+        const replies = [];
+        const ctxFor = (who, args, level = 1) => ({
+            args,
+            prefix: 'v\\',
+            username: who,
+            level,
+            store: scratch,
+            reply: value => (replies.push(value), value)
+        });
+
+        await paste.execute(ctxFor('Steve', ['shop', 'warp', 'shop']));
+        assert.match(replies.at(-1), /Created shop/);
+        assert.strictEqual(scratch.getPaste('shop').content, 'warp shop');
+
+        await paste.execute(ctxFor('Steve', ['shop', 'warp', 'market']));
+        assert.match(replies.at(-1), /Replaced shop/);
+        assert.strictEqual(scratch.getPaste('shop').content, 'warp market', 'the name replaces the note');
+
+        await paste.execute(ctxFor('Steve', []));
+        assert.match(replies.at(-1), /shop/);
+        await paste.execute(ctxFor('Alex', ['shop']));
+        assert.match(replies.at(-1), /warp market/, 'anyone may read one');
+
+        await paste.execute(ctxFor('Alex', ['shop', 'hijacked']));
+        assert.match(replies.at(-1), /Replaced shop/, 'a trusted name may replace it');
+
+        await paste.execute(ctxFor('Steve', ['del', 'shop'], 0));
+        assert.match(replies.at(-1), /only an admin can delete/);
+        await paste.execute(ctxFor('Alex', ['del', 'shop'], 2));
+        assert.match(replies.at(-1), /Deleted shop/);
+        assert.strictEqual(scratch.getPaste('shop'), null);
+
+        await paste.execute(ctxFor('Alex', ['note', 'x'.repeat(401)]));
+        assert.match(replies.at(-1), /under 400 characters/);
+
+        await paste.execute(ctxFor('Alex', ['note', 'hello'], 0));
+        assert.match(replies.at(-1), /trusted rank/);
+        scratch.close();
+    });
+
+    await check('core answers with what the block printed', async () => {
+        const coreCommand = require('../src/commands/core');
+        const replies = [];
+        const runs = [];
+        const core = {
+            ready: true,
+            runTracked: async command => (runs.push(command), 'There are 2 of a max of 20 players online: Steve, Alex'),
+            miniStatusParts: () => ['status'],
+            statusParts: () => ['status']
+        };
+        const ctx = {
+            args: ['list'],
+            argString: 'list',
+            prefix: 'v\\',
+            level: 0,
+            logger: { debug() {} },
+            bot: { core },
+            reply: value => (replies.push(value), value)
+        };
+
+        await coreCommand.execute(ctx);
+        assert.deepStrictEqual(runs, ['list'], 'the command goes through the tracked path');
+        assert.match(replies.at(-1), /Ran in a core block as public/);
+        assert.match(replies.at(-1), /output: .*2 of a max of 20 players/);
+
+        core.runTracked = async () => '';
+        await coreCommand.execute(ctx);
+        assert.match(replies.at(-1), /printed nothing/);
+
+        // A block that never answers says so instead of pretending it printed.
+        core.runTracked = async () => null;
+        await coreCommand.execute(ctx);
+        assert.match(replies.at(-1), /did not answer/);
+    });
+
+    await check('attestation verifies a signed line against the key manifest', async () => {
+        const crypto = require('node:crypto');
+        const zlib = require('node:zlib');
+        const { Attestation, CHANNEL, hash16 } = require('../src/attest');
+
+        const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
+        const raw = publicKey.export({ type: 'spki', format: 'der' }).subarray(12);
+
+        const attest = new Attestation({
+            bot: { write: () => true },
+            config: { chat: { attestation: { enabled: true, manifestUrls: [] } } },
+            logger
+        });
+        attest.applyManifests([{ key_to_claims: { [raw.toString('base64')]: ['Steve'] } }]);
+        assert.strictEqual(attest.keys.size, 1);
+
+        const message = Buffer.from('<Steve> v:cb say hi', 'utf8');
+        const nonce = Buffer.from([1, 2]);
+        const expiry = Date.now() + 10000;
+        const expiryBytes = Buffer.alloc(8);
+        expiryBytes.writeBigUInt64BE(BigInt(expiry), 0);
+        const signature = crypto.sign(null, Buffer.concat([nonce, expiryBytes, message]), privateKey);
+
+        const compressed = zlib.zstdCompressSync(message);
+        const payload = Buffer.concat([
+            Buffer.from([compressed.length]),
+            compressed,
+            signature,
+            hash16(raw),
+            nonce,
+            expiryBytes
+        ]);
+
+        attest.onPayload({ channel: CHANNEL, data: Buffer.concat([hash16(message), payload]) });
+        assert.strictEqual(attest.summary().payloads, 1);
+        assert.strictEqual(attest.summary().verified, 1, 'a signed line from a claimed key verifies');
+        assert.strictEqual(attest.recentFor('steve').length, 1, 'and it is filed under the claimed name');
+
+        // The same payload again is a replay, not a second verified line.
+        attest.onPayload({ channel: CHANNEL, data: Buffer.concat([hash16(message), payload]) });
+        assert.strictEqual(attest.summary().verified, 1, 'a replayed signature does not verify twice');
+
+        // A key that claims nobody is valid but unclaimed.
+        const other = crypto.generateKeyPairSync('ed25519');
+        const otherRaw = other.publicKey.export({ type: 'spki', format: 'der' }).subarray(12);
+        attest.applyManifests([{ key_to_claims: { [otherRaw.toString('base64')]: [] } }]);
+        const otherExpiry = Buffer.alloc(8);
+        otherExpiry.writeBigUInt64BE(BigInt(expiry), 0);
+        const otherSig = crypto.sign(null, Buffer.concat([nonce, otherExpiry, message]), other.privateKey);
+        const otherPayload = Buffer.concat([
+            Buffer.from([compressed.length]),
+            compressed,
+            otherSig,
+            hash16(otherRaw),
+            nonce,
+            otherExpiry
+        ]);
+        attest.onPayload({ channel: CHANNEL, data: Buffer.concat([hash16(message), otherPayload]) });
+        assert.strictEqual(attest.summary().unclaimed, 1, 'a valid signature nobody claims is not verified');
+
+        attest.destroy();
     });
 
     await check('a join with mail waiting is told privately how much', async () => {

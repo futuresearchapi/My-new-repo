@@ -178,7 +178,15 @@ function defaults() {
         chat: {
             // "auto" trusts unsigned chat until the server proves it signs
             // player chat; true always trusts it; false never does.
-            trustUnsigned: 'auto'
+            trustUnsigned: 'auto',
+            // Signed chat payloads relayed on a plugin channel (the chipmunk
+            // scheme). Off means no payloads are read; the manifest maps a
+            // signing key to the names it is allowed to claim.
+            attestation: {
+                enabled: true,
+                manifestUrls: ['https://optmstc.dev/key-manifest-v1.json'],
+                manifestFile: null
+            }
         },
         // A server that filters bots deops them in a loop instead of kicking
         // them. That many deops in a minute is the filter: the bot leaves, the

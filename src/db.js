@@ -51,6 +51,15 @@ CREATE TABLE IF NOT EXISTS mails (
     read_at   INTEGER
 );
 
+CREATE TABLE IF NOT EXISTS pastes (
+    name_key   TEXT PRIMARY KEY,
+    name       TEXT NOT NULL,
+    content    TEXT NOT NULL,
+    author     TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS users (
     name_key   TEXT PRIMARY KEY,
     name       TEXT NOT NULL,
@@ -367,6 +376,43 @@ class Store {
             ? this.db.prepare('DELETE FROM mails WHERE to_key = ?').run(key)
             : this.db.prepare('DELETE FROM mails WHERE to_key = ? AND read_at IS NOT NULL').run(key);
         return Number(info.changes || 0);
+    }
+
+    // Pastes are named notes, so the name is the identity: writing the same
+    // name again replaces the note instead of adding a second one.
+    pasteNames() {
+        return this.db.prepare(`
+            SELECT name, author, updated_at, length(content) AS size FROM pastes
+            ORDER BY name_key
+        `).all();
+    }
+
+    getPaste(name) {
+        const key = Store.key(name);
+        if (!key) return null;
+        return this.db.prepare('SELECT * FROM pastes WHERE name_key = ?').get(key) || null;
+    }
+
+    putPaste(name, content, author) {
+        const key = Store.key(name);
+        if (!key) return null;
+        const now = Date.now();
+        this.db.prepare(`
+            INSERT INTO pastes (name_key, name, content, author, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(name_key) DO UPDATE SET
+                name       = excluded.name,
+                content    = excluded.content,
+                author     = excluded.author,
+                updated_at = excluded.updated_at
+        `).run(key, name, String(content), String(author || 'unknown'), now, now);
+        return this.getPaste(name);
+    }
+
+    deletePaste(name) {
+        const key = Store.key(name);
+        if (!key) return 0;
+        return Number(this.db.prepare('DELETE FROM pastes WHERE name_key = ?').run(key).changes || 0);
     }
 
     getUser(name) {
