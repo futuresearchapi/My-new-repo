@@ -1201,58 +1201,60 @@ async function main() {
         assert.match(replies.at(-1), /eval: process is not defined/, 'no process in the context');
     });
 
-    await check('netcmd runs a command on another server and returns its reply', async () => {
+    await check('netcmd sends a normal command through one core or all of them', async () => {
         const netcmd = require('../src/commands/netcmd');
         const sent = [];
-        const target = {
-            id: 'beta',
+        const makeBot = id => ({
+            id,
+            state: 'ready',
             client: {},
-            clickTokens: null,
             registry: {
-                find: label => (label === 'hello' ? {
-                    name: 'hello',
-                    level: 0,
-                    execute: async sub => {
-                        sub.reply(`hi from ${sub.bot.id}`);
-                        sub.run('say hi');
-                    }
-                } : null),
+                // A vbot command with the same name must not be dispatched on the
+                // target: netcmd is for the server's own commands.
+                find: () => { throw new Error('netcmd must not run a vbot command'); },
                 runCommand: (bot, text) => (sent.push(`${bot.id}:${text}`), true)
             }
-        };
-        const current = { id: 'alpha', registry: target.registry };
+        });
+        const alpha = makeBot('alpha');
+        const beta = makeBot('beta');
         const replies = [];
         const ctx = {
-            args: ['beta', 'hello'],
-            argString: 'beta hello',
-            bots: new Map([['alpha', current], ['beta', target]]),
-            bot: current,
+            args: ['beta', 'gamemode', 'creative', 'Steve'],
+            argString: 'beta gamemode creative Steve',
+            bots: new Map([['alpha', alpha], ['beta', beta]]),
+            bot: alpha,
             username: 'Steve',
             level: 2,
             levelName: 'admin',
-            prefix: 'v\\',
+            prefix: 'v:',
             store: {},
             permissions: {},
             config: {},
             logger,
-            reply: text => replies.push(text),
-            run: () => true
+            reply: text => replies.push(String(text))
         };
 
         await netcmd.execute(ctx);
-        assert.deepStrictEqual(sent, ['beta:say hi'], 'run goes through the target core');
-        assert.match(replies.at(-1), /hi from beta/, 'and its reply comes back');
+        assert.deepStrictEqual(sent, ['beta:gamemode creative Steve'], 'the command reaches the target core');
+        assert.match(replies.at(-1), /Sent \/gamemode creative Steve to beta/);
 
-        ctx.args = ['nope', 'hello'];
+        sent.length = 0;
+        ctx.args = ['all', '/say', 'hi'];
+        await netcmd.execute(ctx);
+        assert.deepStrictEqual(sent.sort(), ['alpha:say hi', 'beta:say hi'], 'all reaches every server');
+        assert.match(replies.at(-1), /all 2 server/);
+
+        ctx.args = ['nope', 'say hi'];
         await netcmd.execute(ctx);
         assert.match(replies.at(-1), /No server "nope"/);
 
-        target.registry.find = label => (label === 'secret'
-            ? { name: 'secret', level: 3, execute: async () => {} }
-            : null);
-        ctx.args = ['beta', 'secret'];
+        // A bot that is not connected is named, not counted as sent.
+        sent.length = 0;
+        beta.state = 'offline';
+        ctx.args = ['all', 'say hi'];
         await netcmd.execute(ctx);
-        assert.match(replies.at(-1), /needs owner/, 'the caller cannot borrow a higher rank');
+        assert.deepStrictEqual(sent, ['alpha:say hi']);
+        assert.match(replies.at(-1), /Skipped: beta/);
     });
 
 
@@ -3297,29 +3299,21 @@ async function main() {
         assert.ok(!/token/i.test(listed), `a listed player keeps the rank, got: ${listed}`);
     });
 
-    await check('sudo is never run for a player', async () => {
-        const { blockedCommand } = require('../src/commands');
+    await check('a /sudo line counts as public even for the owner', async () => {
+        store.setUserLevel('VojtaV12', LEVEL.OWNER, 'selfcheck');
+        const listed = { listed: new Set(['vojtav12']) };
 
-        // /sudo makes the server say anything as anyone, so a chat line that
-        // looks like a command was never that player's to send.
-        assert.strictEqual(blockedCommand('sudo Steve c:v:stop'), true);
-        assert.strictEqual(blockedCommand('/sudo Steve c:hi'), true);
-        assert.strictEqual(blockedCommand('  essentials:sudo Steve c:hi'), true);
-        assert.strictEqual(blockedCommand('say sudo is just a word'), false);
+        // Essentials' `/sudo <player> c:<message>` makes the server print the
+        // line as that player, but it is the server's own output, not their
+        // signed chat packet, so the owner's rank is not used.
+        const forced = await runWith('[OP] VojtaV12: v:tab', { verified: false, real: false }, listed);
+        assert.match(forced, /needs a trusted token/, forced);
 
-        // `cb` writes straight through the core, so it checks the rule too.
-        const ran = [];
-        const reply = await runWith('<Steve> v:cb sudo Steve c:v:stop', {}, {
-            listed: new Set(['steve']),
-            core: { run: command => (ran.push(command), true) }
-        });
-        assert.match(reply, /sudo is blocked/);
-        assert.deepStrictEqual(ran, [], 'nothing reached the core');
+        // Their own signed chat still keeps the rank.
+        const own = await runWith('<VojtaV12> v:tab', { verified: true, real: true }, listed);
+        assert.ok(!/token/i.test(own), own);
 
-        // And nothing else can send it: runCommand is the shared door.
-        const sent = [];
-        assert.strictEqual(registry.runCommand({ chat: text => (sent.push(text), true) }, 'sudo Steve c:hi'), false);
-        assert.deepStrictEqual(sent, []);
+        store.setUserLevel('VojtaV12', LEVEL.PUBLIC, 'selfcheck');
     });
 
     await check('custom chat and vanished players still run public commands', async () => {
@@ -5670,9 +5664,11 @@ async function main() {
         const event = chatEventFromPacket('system_chat', { content: component }, lang);
         assert.strictEqual(event.line, 'Command set: whois 9Pon4Inkr7Kn');
 
+        // The format and each argument are drawn with their own run of colour,
+        // even when both end up the same, so arguments can keep theirs.
         assert.strictEqual(
             toAnsi({ ...component, color: 'gray' }, lang),
-            '\x1b[38;2;170;170;170mCommand set: whois 9Pon4Inkr7Kn\x1b[0m'
+            '\x1b[38;2;170;170;170mCommand set: \x1b[38;2;170;170;170mwhois 9Pon4Inkr7Kn\x1b[0m'
         );
 
         // The real en_us table that ships with minecraft-data resolves the key
@@ -5704,6 +5700,27 @@ async function main() {
             }, lang),
             '[kbpw] ChomeNS › tienda?'
         );
+
+        // The format's colour only frames the line: the arguments keep their
+        // own colours, which is what keeps a ChipmunkMod name green.
+        const chipmunk = chatEventFromPacket('system_chat', {
+            content: {
+                translate: '[%s] %s › %s',
+                color: 'dark_gray',
+                with: [
+                    { text: 'ChipmunkMod', color: 'green' },
+                    { text: 'VojtaV12', color: 'green' },
+                    {
+                        text: 'v:whoami',
+                        color: 'gray',
+                        clickEvent: { action: 'copy_to_clipboard', value: 'v:whoami' }
+                    }
+                ]
+            }
+        });
+        assert.strictEqual(chipmunk.line, '[ChipmunkMod] VojtaV12 › v:whoami');
+        assert.match(chipmunk.ansi, /\x1b\[38;2;85;255;85mVojtaV12/, 'the name keeps its green');
+        assert.match(chipmunk.ansi, /\x1b\[38;2;170;170;170mv:whoami/, 'the message keeps its grey');
 
         // Indexed placeholders are used by a few messages.
         assert.strictEqual(

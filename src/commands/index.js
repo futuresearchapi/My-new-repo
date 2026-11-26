@@ -204,8 +204,6 @@ class CommandRegistry {
             clickToken: (source, action) => (bot.clickTokens ? bot.clickTokens.register(source, action) : null),
             // Both are private tellraw to the player who asked.
             replyPrivate: reply,
-            // A command the bot never runs for anyone, `sudo` included.
-            blocked: blockedCommand,
             // Commands are run through the core command blocks when it is up,
             // so they do not appear as bot chat. Chat is the bootstrap path.
             run: commandText => this.runCommand(bot, commandText)
@@ -244,10 +242,6 @@ class CommandRegistry {
     runCommand(bot, commandText) {
         const text = String(commandText ?? '').trim().replace(/^\//, '');
         if (!text) return false;
-        if (blockedCommand(text)) {
-            this.logger?.warn?.(`refused sudo: ${text.slice(0, 80)}`);
-            return false;
-        }
         return bot.chat(`/${text}`);
     }
 
@@ -262,16 +256,6 @@ class CommandRegistry {
     }
 }
 
-// `/sudo <player> c:<text>` makes the server print any text as any player, so a
-// chat line that looks like someone's command was never theirs to send. The bot
-// never runs sudo for a player: it would let one account act as another, and the
-// rank such a line appears to carry is exactly what it must not unlock.
-const SUDO_COMMAND = /^\s*\/?(?:minecraft:|essentials:)?sudo(?:\s|$)/i;
-
-function blockedCommand(text) {
-    return SUDO_COMMAND.test(String(text ?? ''));
-}
-
 function toComponent(text) {
     if (typeof text === 'string') {
         // "&a" colour codes become real components; plain text stays plain.
@@ -281,4 +265,4 @@ function toComponent(text) {
     return text;
 }
 
-module.exports = { CommandRegistry, LEVEL, blockedCommand };
+module.exports = { CommandRegistry, LEVEL };

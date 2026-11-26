@@ -104,6 +104,51 @@ function interpolate(template, args, lang = null) {
     });
 }
 
+// A translate component is a format string, and each argument is drawn with the
+// colours it carries. Flattening first would paint the whole line in the
+// format's own style, which is how a ChipmunkMod line lost its green name: the
+// format is "[%s] %s › %s" in dark grey, with a green name argument.
+function translateRuns(component, lang = null) {
+    if (typeof component.translate !== 'string') return null;
+
+    const args = Array.isArray(component.with) ? component.with : [];
+    if (!args.length) return null;
+
+    const template = lang ? lang[component.translate] : null;
+    const format = typeof template === 'string' ? template : component.translate;
+    if (!/%%|%(?:\d+\$)?[sd]/.test(format)) return null;
+
+    const runs = [];
+    let index = 0;
+    let literal = '';
+    const flush = () => {
+        if (!literal) return;
+        runs.push({ text: literal });
+        literal = '';
+    };
+
+    for (const token of format.split(/(%%|%(?:\d+\$)?[sd])/)) {
+        if (!token) continue;
+        if (token === '%%') {
+            literal += '%';
+            continue;
+        }
+
+        const placeholder = /^%(?:(\d+)\$)?[sd]$/.exec(token);
+        if (!placeholder) {
+            literal += token;
+            continue;
+        }
+
+        flush();
+        const at = placeholder[1] ? Number(placeholder[1]) - 1 : index++;
+        if (at < args.length) runs.push({ arg: args[at] });
+    }
+    flush();
+
+    return runs;
+}
+
 function stripColors(text) {
     return String(text ?? '').replace(/\u00a7./g, '').replace(/\x1b\[[0-9;]*m/g, '');
 }
@@ -236,6 +281,18 @@ function collectAnsi(component, inherited, out, lang = null) {
 
     const style = styleOf(component, inherited);
 
+    const runs = translateRuns(component, lang);
+    if (runs) {
+        for (const run of runs) {
+            if ('text' in run) pushAnsi(run.text, styleAnsi(style), out);
+            else collectAnsi(run.arg, style, out, lang);
+        }
+        for (const child of Array.isArray(component.extra) ? component.extra : []) {
+            collectAnsi(child, style, out, lang);
+        }
+        return;
+    }
+
     if (Array.isArray(component.extra) && component.extra.length) {
         const base = { ...component };
         delete base.extra;
@@ -351,6 +408,18 @@ function collectParts(component, inherited, out, lang = null) {
     }
 
     const style = partStyle(component, inherited);
+
+    const runs = translateRuns(component, lang);
+    if (runs) {
+        for (const run of runs) {
+            if ('text' in run) legacyParts(run.text, style, out);
+            else collectParts(run.arg, style, out, lang);
+        }
+        for (const child of Array.isArray(component.extra) ? component.extra : []) {
+            collectParts(child, style, out, lang);
+        }
+        return;
+    }
 
     if (Array.isArray(component.extra) && component.extra.length) {
         const base = { ...component };
