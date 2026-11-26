@@ -112,7 +112,7 @@ module.exports = {
     aliases: ['srvping'],
     description: 'Ping a Minecraft server for its MOTD, version and player count',
     usage: 'mcserver <host[:port]>',
-    level: 'trusted',
+    level: 'public',
 
     async execute(ctx) {
         const address = parseAddress(ctx.args[0]);
