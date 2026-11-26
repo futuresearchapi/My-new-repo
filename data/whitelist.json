@@ -70,5 +70,23 @@
         "players": [],
         "uuids": [],
         "ips": []
+    },
+    "yesrat": {
+        "enabled": false,
+        "players": [],
+        "uuids": [],
+        "ips": []
+    },
+    "noratalt": {
+        "enabled": false,
+        "players": [],
+        "uuids": [],
+        "ips": []
+    },
+    "chayaboom": {
+        "enabled": false,
+        "players": [],
+        "uuids": [],
+        "ips": []
     }
 }
