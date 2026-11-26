@@ -1,10 +1,4 @@
 {
     "norat": [],
-    "chipmunk": [
-        {
-            "id": 1,
-            "interval": 1000,
-            "command": "stopsound VojtaV12"
-        }
-    ]
+    "chipmunk": []
 }
