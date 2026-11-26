@@ -1119,11 +1119,12 @@ async function main() {
             },
             99
         );
-        assert.match(text, /2\/20 players/);
-        assert.match(text, /1\.21\.4 \(protocol 769\)/);
-        assert.match(text, /12ms/);
-        assert.match(text, /a quiet server/);
+        assert.match(text, /^play\.example\.com\n/);
+        assert.match(text, /version: 1\.21\.4 \(protocol 769\)/);
+        assert.match(text, /players: 2\/20/);
+        assert.match(text, /latency: 12ms/);
         assert.match(text, /online: steve/);
+        assert.match(text, /motd: a quiet server/);
     });
 
     await check('probe keeps the MOTD colours it was sent', () => {
@@ -1172,9 +1173,9 @@ async function main() {
             },
             7
         );
-        assert.match(parts[0].text, /1\/10 players/);
+        assert.match(parts[0].text, /players: 1\/10/);
         assert.deepStrictEqual(parts.slice(1), [
-            { text: '\n' },
+            { text: '\nmotd: ' },
             { text: 'welcome', color: 'green' }
         ]);
     });

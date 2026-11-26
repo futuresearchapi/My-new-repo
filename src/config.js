@@ -69,9 +69,10 @@ function defaults() {
         },
         permissions: {
             keys: { owner: '', admin: '', trusted: '' },
-            // Names or uuids, one per entry. These are the only source of ranks
-            // besides the database, so the owner has to stay listed here.
-            owner: ['VojtaV12'],
+            // Names or uuids, one per entry. Nothing is ranked in code: a name
+            // gets a rank from one of these lists or from the database, so an
+            // empty list means nobody is ranked until one is filled in.
+            owner: [],
             admin: [],
             trusted: []
         },

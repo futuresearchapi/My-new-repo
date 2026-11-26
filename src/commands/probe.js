@@ -74,7 +74,8 @@ function motdParts(info, max = MAX_MOTD) {
     return parts.filter(part => part.text);
 }
 
-// Plain lines, like `info`: the command is one block of facts, not a table.
+// One labelled field per line, so each fact can be read on its own: the host
+// first, then what the server answered, then the MOTD with its own colours.
 function summaryParts(address, info, elapsedMs) {
     const players = info?.players || {};
     const version = info?.version?.name || 'unknown';
@@ -86,13 +87,19 @@ function summaryParts(address, info, elapsedMs) {
 
     const where = `${address.host}${address.port === 25565 ? '' : `:${address.port}`}`;
     const parts = [{
-        text: `${where} — ${players.online ?? 0}/${players.max ?? 0} players, ` +
-            `${version} (protocol ${protocol}), ${latency}ms`
+        text: [
+            where,
+            `version: ${version} (protocol ${protocol})`,
+            `players: ${players.online ?? 0}/${players.max ?? 0}`,
+            `latency: ${latency}ms`
+        ].join('\n')
     }];
 
-    const motd = motdParts(info);
-    if (motd.length) parts.push({ text: '\n' }, ...motd);
+    // The names a server chose to send; many send none even when players are on.
     if (sample.length) parts.push({ text: `\nonline: ${sample.join(', ')}` });
+
+    const motd = motdParts(info);
+    if (motd.length) parts.push({ text: '\nmotd: ' }, ...motd);
     return parts;
 }
 
