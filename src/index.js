@@ -10,6 +10,7 @@ const { CommandRegistry } = require('./commands');
 const { BotManager } = require('./bot/manager');
 const { attachConsole } = require('./console');
 const { createDiscordBridge } = require('./discord');
+const { discoverServers } = require('./discovery');
 
 async function main() {
     let config;
@@ -24,6 +25,12 @@ async function main() {
     }
 
     const logger = new Logger(config.logging);
+
+    // A server list can add servers the operator did not name; the ones they
+    // did name are kept as written, so nothing is joined twice. A list that
+    // cannot be read only costs the run those extra servers.
+    await discoverServers({ config, logger });
+
     const store = new Store(path.resolve(__dirname, '..', config.storage.path)).open();
     const permissions = new Permissions({ config, store, logger });
     const tokens = new Tokens({ keys: config.permissions.keys, logger });

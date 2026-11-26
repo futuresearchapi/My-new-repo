@@ -52,6 +52,16 @@ function channelFor(config, server) {
     return id || null;
 }
 
+// The channel a server's name becomes. Discord lowercases and dashes channel
+// names anyway, so the bot id is what is looked for again on the next run.
+function channelName(id) {
+    return String(id || '')
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 90);
+}
+
 function oneLine(text, limit) {
     return String(text ?? '')
         .replace(/\r?\n/g, ' ')
@@ -358,6 +368,8 @@ class DiscordBridge {
         this.channelBots = new Map(); // channel id -> bot
         this.outbound = new Map();    // bot id -> [{ component, at }]
         this.outboundTimers = new Map();
+        this.provisioned = false;
+        this.category = undefined; // resolved once: a category, or null for none
         this.onMinecraftChat = (bot, event) => this.handleMinecraftChat(bot, event);
         this.onBotDisconnect = bot => {
             const relay = this.relays.get(bot.id);
@@ -371,6 +383,12 @@ class DiscordBridge {
 
     get ready() {
         return Boolean(this.client?.isReady?.());
+    }
+
+    // On unless turned off: a server with no channel gets one, so a server the
+    // bot found by itself is bridged without an id being written anywhere.
+    get autoChannels() {
+        return this.config.autoChannels !== false;
     }
 
     start() {
@@ -408,6 +426,8 @@ class DiscordBridge {
         const onReady = () => {
             this.log?.info?.(`discord: logged in as ${client.user?.tag || client.user?.username || 'unknown'}`);
             void this.registerCommands();
+            void this.provisionChannels().catch(error =>
+                this.log?.warn?.(`discord: channel setup failed: ${error.message}`));
         };
         client.once('ready', onReady);
         client.once('clientReady', onReady);
@@ -440,32 +460,208 @@ class DiscordBridge {
         for (const bot of bots) {
             const channelId = channelFor(this.root, bot.server);
             if (!channelId) {
-                this.log?.info?.(`discord: ${bot.id} has no channelId; bridge skipped for it`);
+                // A missing channel is not a dead end when channels are made:
+                // provisionChannels looks one up by name once the client is up.
+                if (!this.autoChannels) {
+                    this.log?.info?.(`discord: ${bot.id} has no channelId; bridge skipped for it`);
+                }
                 continue;
             }
-            if (this.channelBots.has(channelId)) {
-                this.log?.warn?.(`discord: channel ${channelId} is already bridged; ${bot.id} skipped`);
-                continue;
-            }
-
-            this.relays.set(bot.id, {
-                bot,
-                channelId,
-                buffer: [],
-                timer: null,
-                flushing: false,
-                retries: 0,
-                recent: new Map(),
-                stopped: false
-            });
-            this.channelBots.set(channelId, bot);
+            this.addRelay(bot, channelId);
         }
     }
 
-    isCommand(text) {
-        const prefixes = this.root?.bot?.prefixes || [];
-        const value = String(text || '').toLowerCase();
-        return prefixes.some(prefix => value.startsWith(String(prefix).toLowerCase()));
+    addRelay(bot, channelId) {
+        const id = String(channelId || '').trim();
+        if (!id || this.relays.has(bot.id)) return null;
+        if (this.channelBots.has(id)) {
+            this.log?.warn?.(`discord: channel ${id} is already bridged; ${bot.id} skipped`);
+            return null;
+        }
+
+        const relay = {
+            bot,
+            channelId: id,
+            buffer: [],
+            timer: null,
+            flushing: false,
+            retries: 0,
+            recent: new Map(),
+            stopped: false
+        };
+        this.relays.set(bot.id, relay);
+        this.channelBots.set(id, bot);
+        bot.server.channelId = id;
+        return relay;
+    }
+
+    // Moves a relay onto another channel: the one it was pointed at is gone
+    // (deleted, or an id from a config that no longer exists).
+    setRelayChannel(bot, relay, channelId) {
+        const id = String(channelId || '').trim();
+        if (!id) return false;
+
+        const owner = this.channelBots.get(id);
+        if (owner && owner !== bot) {
+            this.log?.warn?.(`discord: channel ${id} is already bridged; ${bot.id} skipped`);
+            return false;
+        }
+
+        if (this.channelBots.get(relay.channelId) === bot) this.channelBots.delete(relay.channelId);
+        relay.channelId = id;
+        this.channelBots.set(id, bot);
+        bot.server.channelId = id;
+        return true;
+    }
+
+    // Every server's channel is resolved once the client is ready: the id it
+    // was given if that channel still exists, otherwise the channel that has
+    // the server's name, otherwise a new one in the configured guild. Nothing
+    // is written into config.json, so the name is what finds it again.
+    async provisionChannels() {
+        if (this.provisioned || !this.autoChannels || !this.ready) return [];
+        this.provisioned = true;
+
+        const bots = typeof this.manager.list === 'function' ? this.manager.list() : [];
+        if (!bots.length) return [];
+
+        const guild = await this.guildForChannels();
+        if (!guild) return [];
+
+        const channels = [];
+        for (const bot of bots) {
+            const relay = this.relays.get(bot.id) || null;
+            const current = relay?.channelId || channelFor(this.root, bot.server);
+            if (current && await this.fetchChannel(current)) continue;
+
+            const name = channelName(bot.server?.id || bot.id) || 'minecraft';
+            const channel = await this.findChannelByName(guild, name)
+                || await this.createChannel(guild, name, bot.id, await this.categoryFor(guild));
+            if (!channel) continue;
+
+            const moved = relay
+                ? this.setRelayChannel(bot, relay, channel.id)
+                : Boolean(this.addRelay(bot, channel.id));
+            if (moved) channels.push(channel);
+        }
+        return channels;
+    }
+
+    async guildForChannels() {
+        const id = String(this.config.guildId || '').trim();
+        if (id) {
+            const cached = this.client.guilds?.cache?.get?.(id);
+            if (cached) return cached;
+            try {
+                return await this.client.guilds.fetch(id);
+            } catch (error) {
+                this.log?.warn?.(`discord: could not read guild ${id}: ${error.message}`);
+                return null;
+            }
+        }
+
+        // With no guild named, only a bot that is in exactly one guild knows
+        // where to put a channel.
+        const guilds = this.client.guilds?.cache;
+        if (guilds?.size === 1) return [...guilds.values()][0];
+
+        this.log?.warn?.('discord: set discord.guildId so channels can be found and created');
+        return null;
+    }
+
+    isTextChannel(channel) {
+        return typeof channel?.isTextBased === 'function'
+            ? channel.isTextBased()
+            : channel?.type === (this.discord?.ChannelType?.GuildText ?? 0);
+    }
+
+    isCategory(channel) {
+        return channel?.type === (this.discord?.ChannelType?.GuildCategory ?? 4);
+    }
+
+    // The cache only holds what was already asked for, so a name that is not in
+    // it makes the whole guild's channel list be read before it is created.
+    async findChannelByName(guild, name, matches = channel => this.isTextChannel(channel)) {
+        const manager = guild?.channels;
+        if (!manager) return null;
+
+        const lookup = () => {
+            const cache = manager.cache;
+            if (!cache || typeof cache.values !== 'function') return null;
+            for (const channel of cache.values()) {
+                if (String(channel?.name || '').toLowerCase() !== name) continue;
+                if (matches(channel)) return channel;
+            }
+            return null;
+        };
+
+        const cached = lookup();
+        if (cached) return cached;
+
+        if (typeof manager.fetch === 'function') {
+            try { await manager.fetch(); } catch { /* permissions: use the cache */ }
+        }
+        return lookup();
+    }
+
+    // The category every channel this bridge makes is filed under: a channel id
+    // from config when it names one, otherwise the category with the configured
+    // name, made once when the guild has none.
+    async categoryFor(guild) {
+        if (this.category !== undefined) return this.category;
+        this.category = await this.resolveCategory(guild);
+        return this.category;
+    }
+
+    async resolveCategory(guild) {
+        const id = String(this.config.categoryId || '').trim();
+        if (id) {
+            const cached = guild.channels?.cache?.get?.(id);
+            if (cached && this.isCategory(cached)) return cached;
+            try {
+                const channel = await guild.channels.fetch(id);
+                if (channel && this.isCategory(channel)) return channel;
+            } catch { /* fall back to the name below */ }
+            this.log?.warn?.(`discord: category ${id} not found; looking for one by name`);
+        }
+
+        // An empty name turns the category off.
+        const name = channelName(this.config.category ?? 'minecraft');
+        if (!name) return null;
+
+        const existing = await this.findChannelByName(guild, name, channel => this.isCategory(channel));
+        if (existing) return existing;
+
+        try {
+            const category = await guild.channels.create({
+                name,
+                type: this.discord?.ChannelType?.GuildCategory ?? 4,
+                reason: 'vbot: category for Minecraft server channels'
+            });
+            this.log?.info?.(`discord: created category ${name}`);
+            return category;
+        } catch (error) {
+            this.log?.warn?.(`discord: could not create category ${name}: ${error.message}`);
+            return null;
+        }
+    }
+
+    async createChannel(guild, name, botId, category = null) {
+        const options = {
+            name,
+            type: this.discord?.ChannelType?.GuildText ?? 0,
+            reason: `vbot: chat bridge for ${botId}`
+        };
+        if (category?.id) options.parent = category.id;
+
+        try {
+            const channel = await guild.channels.create(options);
+            this.log?.info?.(`discord: created #${name} for ${botId}`);
+            return channel;
+        } catch (error) {
+            this.log?.warn?.(`discord: could not create #${name} for ${botId}: ${error.message}`);
+            return null;
+        }
     }
 
     // The server can repeat a line (system and player packets, a reload), so the
@@ -499,10 +695,11 @@ class DiscordBridge {
         if (!ansi.trim()) return;
 
         const plain = stripAnsiCodes(ansi).trim();
-        // Our own chat and command spam stay out; tellraw, command output and the
-        // relay's own in-game lines are part of the feed.
+        // Our own chat stays out; tellraw, command output and the relay's own
+        // in-game lines are part of the feed. A player typing a bot command is
+        // player chat like any other line, so the channel sees what they ran;
+        // only the bot's private tellraw reply stays between the two of them.
         if (parsed?.username && parsed.username.toLowerCase() === String(bot.server?.username || '').toLowerCase()) return;
-        if (parsed?.message && this.isCommand(parsed.message)) return;
         if (this.alreadySeen(relay, plain)) return;
 
         relay.buffer.push(toDiscordAnsi(ansi));

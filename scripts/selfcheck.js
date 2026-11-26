@@ -154,6 +154,184 @@ async function main() {
         assert.throws(() => loadConfig(file), ConfigError);
     });
 
+    // --- discovery ----------------------------------------------------------
+    await check('discovery only takes servers a bot can join', () => {
+        const { joinable, addressOf, addressKey } = require('../src/discovery');
+
+        const entry = (metadata, extra = {}) => ({
+            hostname: 'play.example.com.',
+            port: 25565,
+            metadata: { premium: false, down: false, auth_plugin: null, alternative_authenticator: null, ...metadata },
+            ...extra
+        });
+
+        assert.strictEqual(joinable(entry({})), true);
+        assert.strictEqual(joinable(entry({ premium: true })), false, 'a premium server refuses an offline name');
+        assert.strictEqual(joinable(entry({ auth_plugin: 'authmeow' })), false, 'a login plugin waits for /login');
+        assert.strictEqual(
+            joinable(entry({ alternative_authenticator: 'https://auth.example.com/authlib-injector' })),
+            false,
+            'another auth server needs a registration first'
+        );
+        assert.strictEqual(joinable(entry({ down: true })), false, 'a down server is not joined');
+        assert.strictEqual(joinable({ hostname: 'play.example.com', port: 25565, metadata: {} }), false,
+            'a server not marked offline mode is left alone');
+        assert.strictEqual(joinable(null), false);
+
+        // The list writes hostnames with a trailing dot; a dial without it is
+        // what a client would use.
+        assert.deepStrictEqual(addressOf(entry({})), { host: 'play.example.com', port: 25565 });
+        assert.strictEqual(addressOf(entry({}, { port: 0 })), null, 'port 0 is not a dialable server');
+        assert.strictEqual(addressOf(entry({}, { hostname: 'localhost.' })), null, 'a local list entry is not ours');
+        assert.strictEqual(addressOf(entry({}, { hostname: '127.0.0.1.' })), null, 'loopback is not dialled');
+        assert.strictEqual(addressKey('Play.Example.com.', 25565), 'play.example.com:25565');
+    });
+
+    await check('discovery adds only servers the config does not already have', async () => {
+        const { discoverServers } = require('../src/discovery');
+
+        const listed = (hostname, port, name, metadata = {}) => ({
+            hostname,
+            port,
+            metadata: { name, premium: false, down: false, auth_plugin: null, alternative_authenticator: null, ...metadata }
+        });
+
+        const list = [
+            listed('kbpw.de.', 45900, 'KBPW'),
+            // The list repeats the same address: it is joined once.
+            listed('kbpw.de.', 45900, 'KBPW mirror'),
+            // Already in the config at the same host and port: kept as written.
+            listed('kaboom.pw.', 25565, 'Kaboom'),
+            // The same server under the hostname it dials: the list registers
+            // it as kaboom.pw, which is what the config has.
+            { ...listed('play.kaboom.pw.', 25565, 'Kaboom mirror'), raw: { address: 'kaboom.pw' } },
+            listed('premium.kbm.optmstc.dev.', 56318, 'OptboomPremium', { premium: true }),
+            listed('kbm.optmstc.dev.', 56318, 'Optboom', { auth_plugin: 'authmeow' }),
+            listed('localhost.', 0, 'Qwertyboom')
+        ];
+
+        const config = loadConfig(tmpConfig({
+            minecraft: {
+                servers: [
+                    { id: 'kbpw', host: 'kbpw.de', port: 25565, randomName: true },
+                    { id: 'kaboom', host: 'kaboom.pw', port: 25565, randomName: true }
+                ],
+                discovery: { enabled: true, prune: false }
+            }
+        }));
+
+        assert.strictEqual(config.minecraft.discovery.enabled, true);
+        assert.strictEqual(config.minecraft.discovery.url, 'https://api.optmstc.dev/server-list/v1/servers');
+
+        const calls = [];
+        const fetchImpl = async (url, options) => {
+            calls.push({ url, options });
+            return { ok: true, status: 200, text: async () => JSON.stringify(list) };
+        };
+
+        const added = await discoverServers({ config, fetchImpl });
+        assert.strictEqual(calls.length, 1, 'the list is read once');
+        assert.strictEqual(calls[0].url, 'https://api.optmstc.dev/server-list/v1/servers');
+        assert.ok(calls[0].options.signal, 'the read can be timed out');
+
+        assert.deepStrictEqual(added.map(server => server.id), ['kbpw-2'], 'only the new server is added');
+        assert.strictEqual(added[0].host, 'kbpw.de', 'the trailing dot is dropped');
+        assert.strictEqual(added[0].port, 45900);
+        assert.strictEqual(added[0].auth, 'offline');
+        assert.strictEqual(added[0].randomName, true);
+        assert.match(added[0].username, /^[A-Za-z0-9]{8}$/, 'discovered servers get a throwaway name');
+        assert.strictEqual(config.minecraft.servers.length, 3, 'the configured servers are still there');
+
+        // A list that cannot be read only costs the run those servers.
+        const broken = loadConfig(tmpConfig({
+            minecraft: { servers: [{ id: 'one', host: 'a.example', randomName: true }], discovery: { enabled: true } }
+        }));
+        assert.deepStrictEqual(await discoverServers({ config: broken, fetchImpl: async () => { throw new Error('offline'); } }), []);
+        assert.strictEqual(broken.minecraft.servers.length, 1);
+
+        // A body that is not a list is a failed read, not a crash.
+        const wrong = loadConfig(tmpConfig({
+            minecraft: { servers: [{ id: 'one', host: 'a.example', randomName: true }], discovery: { enabled: true } }
+        }));
+        assert.deepStrictEqual(await discoverServers({
+            config: wrong,
+            fetchImpl: async () => ({ ok: true, status: 200, text: async () => '{"servers":[]}' })
+        }), []);
+        assert.strictEqual(wrong.minecraft.servers.length, 1);
+
+        // Disabled means the list is never read at all.
+        let read = false;
+        const off = loadConfig(tmpConfig({ minecraft: { servers: [{ id: 'one', host: 'a.example', randomName: true }] } }));
+        assert.deepStrictEqual(await discoverServers({ config: off, fetchImpl: async () => { read = true; } }), []);
+        assert.strictEqual(read, false);
+    });
+
+    await check('discovery drops configured servers the list no longer has', async () => {
+        const { discoverServers } = require('../src/discovery');
+
+        const listed = (hostname, port, name, metadata = {}) => ({
+            hostname,
+            port,
+            metadata: { name, premium: false, down: false, auth_plugin: null, alternative_authenticator: null, ...metadata },
+            raw: { address: hostname.replace(/\.$/, '') }
+        });
+
+        const list = [
+            listed('kbpw.de.', 45900, 'KBPW'),
+            // Down, but still on the list: its config entry stays.
+            listed('down.example.com.', 25565, 'Down', { down: true }),
+            // Registered as kaboom.pw, dialled at play.kaboom.pw.
+            { ...listed('play.kaboom.pw.', 25565, 'Kaboom'), raw: { address: 'kaboom.pw' } }
+        ];
+        const fetchImpl = async () => ({ ok: true, status: 200, text: async () => JSON.stringify(list) });
+
+        const config = loadConfig(tmpConfig({
+            minecraft: {
+                servers: [
+                    { id: 'kbpw', host: 'kbpw.de', port: 45900, randomName: true },
+                    { id: 'down', host: 'down.example.com', port: 25565, randomName: true },
+                    { id: 'kaboom', host: 'kaboom.pw', port: 25565, randomName: true },
+                    { id: 'gone', host: 'gone.example.com', port: 25565, randomName: true }
+                ],
+                discovery: { enabled: true }
+            }
+        }));
+
+        assert.strictEqual(config.minecraft.discovery.prune, true, 'dropping is on by default');
+        await discoverServers({ config, fetchImpl });
+        assert.deepStrictEqual(
+            config.minecraft.servers.map(server => server.id),
+            ['kbpw', 'down', 'kaboom'],
+            'only the server the list does not have is dropped'
+        );
+
+        // Off keeps every configured server.
+        const kept = loadConfig(tmpConfig({
+            minecraft: {
+                servers: [{ id: 'gone', host: 'gone.example.com', port: 25565, randomName: true }],
+                discovery: { enabled: true, prune: false }
+            }
+        }));
+        await discoverServers({ config: kept, fetchImpl });
+        assert.ok(
+            kept.minecraft.servers.some(server => server.id === 'gone'),
+            'a configured server is kept when dropping is off'
+        );
+
+        // An empty list says nothing, so it does not drop everything.
+        const empty = loadConfig(tmpConfig({
+            minecraft: {
+                servers: [{ id: 'gone', host: 'gone.example.com', port: 25565, randomName: true }],
+                discovery: { enabled: true }
+            }
+        }));
+        await discoverServers({
+            config: empty,
+            fetchImpl: async () => ({ ok: true, status: 200, text: async () => '[]' })
+        });
+        assert.deepStrictEqual(empty.minecraft.servers.map(server => server.id), ['gone']);
+    });
+
     // --- uuid ---------------------------------------------------------------
     await check('offline uuids match minecraft-protocol (200 names)', () => {
         let reference;
@@ -5614,7 +5792,135 @@ async function main() {
         assert.strictEqual(posted.length, 3, 'the tellraw is relayed back');
         assert.match(posted[2].content, /\[Discord\] Alex: yo from discord/);
 
+        // A player who runs a bot command is still talking in chat, so the line
+        // reaches the channel; only the private reply stays between the bot and
+        // the player who asked.
+        const command = chatEventFromPacket('player_chat', {
+            senderName: { text: 'Alex' },
+            plainMessage: 'v\\help'
+        });
+        bridge.handleMinecraftChat(bot, {
+            ...command,
+            parsed: { username: command.username, message: command.message }
+        });
+        await bridge.flush(bridge.relays.get('kbpw'));
+        assert.strictEqual(posted.length, 4, 'a player command is relayed');
+        assert.match(posted[3].content, /<Alex> v\\help/);
+
         bridge.destroy();
+    });
+
+    await check('discord finds a server\'s channel by name and creates it in a category when missing', async () => {
+        const { DiscordBridge } = require('../src/discord');
+
+        const channel = (id, name, type = 0) => ({
+            id,
+            name,
+            type,
+            isTextBased: () => type === 0,
+            send: async () => {}
+        });
+
+        const cache = new Map([['111', channel('111', 'welcome')], ['222', channel('222', 'norat-2')]]);
+        const created = [];
+        const guild = {
+            id: 'g1',
+            channels: {
+                cache,
+                fetch: async () => {},
+                create: async options => {
+                    created.push(options);
+                    const made = channel(`new-${created.length}`, options.name, options.type ?? 0);
+                    cache.set(made.id, made);
+                    return made;
+                }
+            }
+        };
+
+        const bots = [
+            { id: 'kbpw-2', state: 'ready', server: { id: 'kbpw-2', username: 'Bot', channelId: null }, online: new Map() },
+            { id: 'norat-2', state: 'ready', server: { id: 'norat-2', username: 'Bot', channelId: null }, online: new Map() },
+            { id: 'kaboom', state: 'ready', server: { id: 'kaboom', username: 'Bot', channelId: '404' }, online: new Map() }
+        ];
+
+        const bridge = new DiscordBridge({
+            config: {
+                bot: {},
+                discord: { enabled: true, token: 'x', guildId: 'g1', relay: { chat: true, discord: true } }
+            },
+            manager: { list: () => bots, on() {}, removeListener() {} },
+            logger
+        });
+        bridge.client = {
+            isReady: () => true,
+            guilds: { cache: new Map([['g1', guild]]), fetch: async () => guild },
+            channels: {
+                cache: new Map(),
+                fetch: async id => { throw new Error(`Unknown channel ${id}`); }
+            }
+        };
+        bridge.started = true;
+        bridge.buildRelays();
+
+        // A channel id in config is still the first choice, even before it is
+        // known to be gone.
+        assert.strictEqual(bridge.relays.get('kaboom').channelId, '404');
+
+        await bridge.provisionChannels();
+
+        assert.deepStrictEqual(created.map(options => options.name), ['minecraft', 'kbpw-2', 'kaboom']);
+        assert.strictEqual(created[0].type, 4, 'the channels get a category');
+        assert.strictEqual(created[1].type, 0, 'a text channel');
+        assert.strictEqual(created[1].parent, 'new-1', 'the channel is filed under the category');
+        assert.strictEqual(created[2].parent, 'new-1');
+        assert.strictEqual(bridge.relays.get('kbpw-2').channelId, 'new-2');
+        assert.strictEqual(bridge.relays.get('norat-2').channelId, '222', 'the channel with that name is reused');
+        assert.strictEqual(bridge.relays.get('kaboom').channelId, 'new-3', 'a dead channel id is replaced');
+        assert.ok(!bridge.channelBots.has('404'), 'the dead channel is no longer bridged');
+        assert.strictEqual(bridge.channelBots.get('new-2').id, 'kbpw-2');
+        assert.strictEqual(bridge.channelBots.get('new-3').id, 'kaboom');
+        assert.strictEqual(bots[0].server.channelId, 'new-2', 'the bot knows the channel it was given');
+
+        // Provisioning runs once: a second ready event does not create more.
+        assert.deepStrictEqual(await bridge.provisionChannels(), []);
+        assert.strictEqual(created.length, 3);
+
+        // A category named in config is used as it is, even before a name is
+        // looked up.
+        cache.set('cat-7', channel('cat-7', 'servers', 4));
+        const catBots = [{ id: 'one', state: 'ready', server: { id: 'one', username: 'Bot', channelId: null }, online: new Map() }];
+        const cat = new DiscordBridge({
+            config: {
+                bot: {},
+                discord: { enabled: true, token: 'x', guildId: 'g1', categoryId: 'cat-7', relay: { chat: true, discord: true } }
+            },
+            manager: { list: () => catBots, on() {}, removeListener() {} },
+            logger
+        });
+        cat.client = bridge.client;
+        cat.started = true;
+        cat.buildRelays();
+        await cat.provisionChannels();
+        assert.strictEqual(created.length, 4, 'no category was made');
+        assert.strictEqual(created[3].name, 'one');
+        assert.strictEqual(created[3].parent, 'cat-7');
+
+        // Off means no channel is looked up or made.
+        const offBots = bots.map(bot => ({ ...bot, server: { ...bot.server, channelId: null } }));
+        const off = new DiscordBridge({
+            config: {
+                bot: {},
+                discord: { enabled: true, token: 'x', guildId: 'g1', autoChannels: false, relay: { chat: true, discord: true } }
+            },
+            manager: { list: () => offBots, on() {}, removeListener() {} },
+            logger
+        });
+        off.client = bridge.client;
+        off.started = true;
+        off.buildRelays();
+        assert.deepStrictEqual(await off.provisionChannels(), []);
+        assert.strictEqual(off.relays.size, 0, 'nothing is bridged without a channel');
+        assert.strictEqual(created.length, 4, 'no channel is created');
     });
 
     await check('the relay keeps sending past a line longer than one message', async () => {

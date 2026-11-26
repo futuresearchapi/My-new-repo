@@ -120,6 +120,11 @@
         "hidden": true
       }
     ],
+    "discovery": {
+      "enabled": false,
+      "url": "https://api.optmstc.dev/server-list/v1/servers",
+      "prune": true
+    },
     "connection": {
       "autoReconnect": true
     }
@@ -148,6 +153,9 @@
     "enabled": true,
     "token": "",
     "guildId": "",
+    "autoChannels": true,
+    "categoryId": "",
+    "category": "minecraft",
     "trustedId": "1450509583360725002",
     "adminId": "1450487330409287832",
     "ownerId": "1450509314648178908"

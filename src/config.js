@@ -40,6 +40,19 @@ function defaults() {
         minecraft: {
             version: false,
             servers: [],
+            // Pull a live server list and join every server on it a bot can
+            // play on (offline mode, no login/register plugin, up). Servers
+            // already in `servers` above are never joined twice; see
+            // src/discovery.js for what counts as joinable.
+            discovery: {
+                enabled: false,
+                url: 'https://api.optmstc.dev/server-list/v1/servers',
+                timeoutMs: 10000,
+                // The list also decides what still exists: a configured server
+                // it no longer has is left out of the run. Only this run is
+                // affected - config.json is never rewritten.
+                prune: true
+            },
             connection: {
                 autoReconnect: true,
                 reconnectDelayMs: 3000,
@@ -161,6 +174,14 @@ function defaults() {
             guildId: '',
             commandPrefix: '!',
             channels: {},
+            // A server with no channel gets one: looked up by its name in the
+            // configured guild, and created there when there is none. Needs the
+            // bot to have Manage Channels, which an admin has.
+            autoChannels: true,
+            // Where those channels go. An id here wins; otherwise the category
+            // with this name is found or made. An empty name means no category.
+            categoryId: '',
+            category: 'minecraft',
             trustedId: '',
             adminId: '',
             ownerId: '',
@@ -357,6 +378,18 @@ function loadConfig(configPath = process.env.VBOT_CONFIG || path.join(ROOT, 'con
     if (config.bot.inGamePrefixes && !config.bot.prefixes.length) {
         throw new ConfigError('bot.prefixes must be a non-empty array (or set bot.inGamePrefixes: false)');
     }
+
+    if (!isObject(config.minecraft.discovery)) config.minecraft.discovery = {};
+    const discovery = config.minecraft.discovery;
+    discovery.enabled = discovery.enabled === true;
+    discovery.url = typeof discovery.url === 'string' && discovery.url.trim()
+        ? discovery.url.trim()
+        : 'https://api.optmstc.dev/server-list/v1/servers';
+    if (!/^https?:\/\//i.test(discovery.url)) {
+        throw new ConfigError('minecraft.discovery.url must be an http(s) URL');
+    }
+    discovery.timeoutMs = Math.max(1000, Number(discovery.timeoutMs) || 10000);
+    discovery.prune = discovery.prune !== false;
 
     const connection = config.minecraft.connection;
     connection.reconnectDelayMs = Math.max(250, Number(connection.reconnectDelayMs) || 3000);
