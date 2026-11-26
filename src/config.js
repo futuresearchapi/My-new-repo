@@ -333,6 +333,7 @@ function normalizeServer(entry, index) {
         randomName: Boolean(random),
         auth: entry.auth === 'microsoft' ? 'microsoft' : 'offline',
         version: entry.version ?? false,
+        fakeHost: entry.fakeHost ? String(entry.fakeHost).trim() : null,
         channelId: entry.channelId ? String(entry.channelId) : null,
         prefix: entry.prefix ?? null,
         // A hidden server never has its address written into a reply, a log line

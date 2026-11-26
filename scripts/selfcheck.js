@@ -1283,7 +1283,7 @@ async function main() {
     });
 
     await check('probe parses an address and summarises a status reply', () => {
-        const probe = require('../src/commands/probe');
+        const probe = require('../src/commands/mcserver');
         assert.deepStrictEqual(probe.parseAddress('play.example.com'),
             { host: 'play.example.com', port: 25565 });
         assert.deepStrictEqual(probe.parseAddress('minecraft://play.example.com:25566/'),
@@ -1310,7 +1310,7 @@ async function main() {
     });
 
     await check('probe keeps the MOTD colours it was sent', () => {
-        const probe = require('../src/commands/probe');
+        const probe = require('../src/commands/mcserver');
 
         // Legacy § codes: a colour clears formatting, a format code adds to it.
         assert.deepStrictEqual(

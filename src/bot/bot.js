@@ -223,7 +223,7 @@ class Bot extends EventEmitter {
             auth: server.auth,
             // Proxies route on the hostname in the handshake, and a vanilla client
             // always sends the one the player typed, never the SRV target.
-            fakeHost: server.host
+            fakeHost: server.fakeHost || server.host
         };
         // A pinned version is what the client speaks, not what the server
         // reports; see pickVersion for why the server's own number is the wrong

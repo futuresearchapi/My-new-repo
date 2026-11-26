@@ -105,6 +105,10 @@ function toServer(entry, address, takenIds) {
         enabled: true,
         host: address.host,
         port: address.port,
+        // The name the server is reached under on a proxy is not always the
+        // host that is dialled: the registered address is the canonical one,
+        // so it is what the handshake (and any virtual host routing) uses.
+        fakeHost: registeredHost(entry) || address.host,
         // These are not servers the operator picked, so they get a throwaway
         // name rather than an identity anything is tied to.
         username: randomName(),
