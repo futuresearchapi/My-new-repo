@@ -85,27 +85,30 @@ function playerAnsi(packet, lang, username, message) {
     return username ? `<${username}> ${body}` : body;
 }
 
-// Colours live in the component, and the plain line has already thrown them
-// away, so the same candidates are rendered again with their ANSI styling.
-function ansiFromPacket(packet, lang = null) {
-    if (!packet || typeof packet === 'string') return '';
+// A packet can carry the same line more than once: a plugin puts the rank
+// prefix in `message` and the whole line in another field. Taking whichever
+// field came first relayed a bare `[OP] Name` and dropped what was said, so the
+// field that renders the most text wins.
+function fullestCandidate(packet, lang = null) {
+    let best = null;
 
-    const candidates = [
-        packet.unsignedChatContent,
-        packet.message,
+    for (const candidate of [
         packet.content,
+        packet.message,
+        packet.unsignedChatContent,
         packet.signedChat,
         packet.formattedMessage,
         packet.body?.content
-    ];
-
-    for (const candidate of candidates) {
+    ]) {
         if (!candidate) continue;
         const ansi = toAnsi(candidate, lang);
-        if (ansi) return ansi;
+        if (!ansi) continue;
+        const plain = stripColors(ansi).trim();
+        if (!plain) continue;
+        if (!best || plain.length > best.plain.length) best = { ansi, plain };
     }
 
-    return '';
+    return best;
 }
 
 // Display names arrive decorated by rank plugins ("[ADMIN] Alex"), so reduce
@@ -184,7 +187,8 @@ function chatEventFromPacket(event, packet, lang = null) {
         };
     }
 
-    const text = stripColors(chatTextFromPacket(packet, lang)).trim();
+    const best = fullestCandidate(packet, lang);
+    const text = best ? best.plain : stripColors(chatTextFromPacket(packet, lang)).trim();
     if (!text) return null;
 
     // The sender is put back on the line when the packet carries one and the
@@ -192,7 +196,7 @@ function chatEventFromPacket(event, packet, lang = null) {
     // game: `[Server] hello` rather than `hello`.
     const sender = systemSender(packet, lang);
     const prefix = sender && !text.includes(sender) ? `[${sender}] ` : '';
-    const styled = ansiFromPacket(packet, lang) || text;
+    const styled = best ? best.ansi : text;
     return {
         line: `${prefix}${text}`,
         ansi: `${prefix}${styled}`,

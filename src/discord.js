@@ -26,10 +26,23 @@ const RELAY = Object.freeze({
     interval: 900,
     maxBuffer: 50,
     limit: 1900,
-    maxRetries: 3
+    maxRetries: 3,
+    // A long line is spread over several messages, but only this many per
+    // flush, so a wall of output cannot burst at Discord in one go.
+    maxSends: 4,
+    // A send that never settles (a shard that has gone away) must not leave the
+    // relay marked as flushing, or nothing after it is ever posted again.
+    sendTimeoutMs: 20000
 });
 const SEEN_TTL_MS = 3000;
 const MC_LIMIT = 500;
+// Discord -> Minecraft: a message the core cannot take right now is held and
+// retried instead of being dropped, which is what makes the bridge look dead.
+const OUTBOUND = Object.freeze({
+    retryMs: 1000,
+    maxAgeMs: 60000,
+    maxQueue: 100
+});
 
 function channelFor(config, server) {
     const channels = config?.discord?.channels || {};
@@ -227,6 +240,22 @@ function ansiBlock(text) {
     return `\`\`\`ansi\n${protectFences(text)}\n\`\`\``;
 }
 
+// A line longer than a whole message is cut in two rather than dropped: a batch
+// that takes nothing leaves the buffer untouched, so every line behind it waits
+// forever and the relay stops sending for good. The cut never falls inside an
+// escape sequence, or Discord would print the broken remainder as text.
+function splitLine(line, limit) {
+    const text = String(line ?? '');
+    if (text.length <= limit) return [text, ''];
+
+    let cut = limit;
+    const started = text.lastIndexOf('\x1b', cut - 1);
+    if (started > 0 && !/^\x1b\[[0-9;]*m/.test(text.slice(started))) cut = started;
+
+    const head = text.slice(0, cut) || text.slice(0, limit);
+    return [head, text.slice(head.length)];
+}
+
 function takeBatch(lines) {
     let content = '';
     let consumed = 0;
@@ -238,7 +267,11 @@ function takeBatch(lines) {
         consumed += 1;
     }
 
-    return { content, consumed };
+    if (consumed) return { content, consumed, rest: '' };
+
+    // The first line does not fit on its own.
+    const [head, rest] = splitLine(lines[0], RELAY.limit);
+    return { content: head, consumed: 1, rest };
 }
 
 function onlineNames(bot) {
@@ -323,6 +356,8 @@ class DiscordBridge {
         this.commandsRegistered = false;
         this.relays = new Map();      // server id -> relay
         this.channelBots = new Map(); // channel id -> bot
+        this.outbound = new Map();    // bot id -> [{ component, at }]
+        this.outboundTimers = new Map();
         this.onMinecraftChat = (bot, event) => this.handleMinecraftChat(bot, event);
         this.onBotDisconnect = bot => {
             const relay = this.relays.get(bot.id);
@@ -515,16 +550,18 @@ class DiscordBridge {
                 return;
             }
 
-            while (relay.buffer.length) {
-                const { content, consumed } = takeBatch(relay.buffer);
+            let sends = 0;
+            while (relay.buffer.length && sends < RELAY.maxSends) {
+                const { content, consumed, rest } = takeBatch(relay.buffer);
                 if (!content || !consumed) break;
 
-                await channel.send({
-                    content: ansiBlock(content),
-                    allowedMentions: { parse: [] }
-                });
+                await this.send(channel, ansiBlock(content));
+                sends += 1;
 
                 relay.buffer.splice(0, consumed);
+                // The rest of an over-long line stays at the front, so it goes
+                // out before anything that arrived after it.
+                if (rest) relay.buffer.unshift(rest);
             }
 
             relay.retries = 0;
@@ -542,6 +579,25 @@ class DiscordBridge {
             relay.flushing = false;
             if (relay.buffer.length && !relay.timer && !relay.stopped) this.schedule(relay);
         }
+    }
+
+    // discord.js queues REST calls itself, but a shard that has gone away can
+    // leave one pending until the socket times out. The wait is bounded here so
+    // a single stuck message cannot stop the relay for good.
+    send(channel, content) {
+        let timer;
+        const timeout = new Promise((resolve, reject) => {
+            timer = setTimeout(
+                () => reject(new Error(`send timed out after ${RELAY.sendTimeoutMs}ms`)),
+                RELAY.sendTimeoutMs
+            );
+            timer.unref?.();
+        });
+
+        return Promise.race([
+            channel.send({ content, allowedMentions: { parse: [] } }),
+            timeout
+        ]).finally(() => clearTimeout(timer));
     }
 
     flushAll() {
@@ -575,12 +631,86 @@ class DiscordBridge {
         }));
     }
 
+    // Chat is never used to say things, so a tellraw is the only path: it runs
+    // through the core like every other command. The core is paced, and a
+    // refill, a teleport or a reconnect makes it refuse for a moment; that is
+    // not a lost message, so it is held and retried instead of vanishing.
     sendToMinecraft(bot, component) {
-        if (!bot || bot.state !== 'ready') return false;
+        if (!bot) return false;
+        if (this.deliver(bot, component)) return true;
+        this.hold(bot, component);
+        return false;
+    }
 
-        // Chat is never used to say things, so a tellraw is the only path: it
-        // runs through the core like every other command.
-        return bot.chat(tellraw.command('@a', component, bot.client?.version || null)) !== false;
+    deliver(bot, component) {
+        if (!bot || bot.state !== 'ready' || typeof bot.chat !== 'function') return false;
+        try {
+            return bot.chat(tellraw.command('@a', component, bot.client?.version || null)) !== false;
+        } catch (error) {
+            this.log?.debug?.(`discord: tellraw for ${bot.id} failed: ${error.message}`);
+            return false;
+        }
+    }
+
+    hold(bot, component) {
+        const queue = this.outbound.get(bot.id) || [];
+        queue.push({ component, at: Date.now() });
+
+        while (queue.length > OUTBOUND.maxQueue) {
+            queue.shift();
+            this.log?.warn?.(`discord: ${bot.id} is not taking chat; dropped the oldest held message`);
+        }
+
+        this.outbound.set(bot.id, queue);
+        this.retryOutbound(bot.id);
+    }
+
+    retryOutbound(botId) {
+        if (this.outboundTimers.has(botId)) return;
+
+        const timer = setTimeout(() => {
+            this.outboundTimers.delete(botId);
+            this.drainOutbound(botId);
+        }, OUTBOUND.retryMs);
+        timer.unref?.();
+        this.outboundTimers.set(botId, timer);
+    }
+
+    // Held messages go out as soon as the core takes one again; whatever waited
+    // too long is reported instead of disappearing silently.
+    drainOutbound(botId) {
+        const queue = this.outbound.get(botId);
+        if (!queue) return;
+
+        const bot = this.bots().find(candidate => candidate.id === botId) || null;
+        let sent = 0;
+        let expired = 0;
+
+        while (queue.length) {
+            const item = queue[0];
+            if (Date.now() - item.at > OUTBOUND.maxAgeMs) {
+                queue.shift();
+                expired += 1;
+                continue;
+            }
+            if (!this.deliver(bot, item.component)) break;
+            queue.shift();
+            sent += 1;
+        }
+
+        if (sent) this.log?.info?.(`discord: ${botId} took ${sent} held message(s)`);
+        if (expired) {
+            this.log?.warn?.(
+                `discord: ${expired} message(s) could not be shown in game within ${OUTBOUND.maxAgeMs / 1000}s`
+            );
+        }
+
+        if (!queue.length) {
+            this.outbound.delete(botId);
+            return;
+        }
+
+        this.retryOutbound(botId);
     }
 
     async registerCommands() {
@@ -1242,6 +1372,10 @@ class DiscordBridge {
             relay.buffer.length = 0;
         }
 
+        for (const timer of this.outboundTimers.values()) clearTimeout(timer);
+        this.outboundTimers.clear();
+        this.outbound.clear();
+
         this.relays.clear();
         this.channelBots.clear();
         try { this.client?.destroy(); } catch { /* already gone */ }
@@ -1275,6 +1409,7 @@ module.exports = {
     linkParts,
     memberColor,
     stripMarkdown,
+    splitLine,
     takeBatch,
     toDiscordAnsi
 };

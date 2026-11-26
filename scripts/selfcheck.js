@@ -5206,7 +5206,7 @@ async function main() {
         assert.strictEqual(discordComponent({ author: 'Alex', message: 'hi' })[1].color, '#62d66b');
 
         assert.strictEqual(stripMarkdown('**bold** and `code`'), 'bold and code');
-        assert.deepStrictEqual(takeBatch(['a', 'b', 'c']), { content: 'a\nb\nc', consumed: 3 });
+        assert.deepStrictEqual(takeBatch(['a', 'b', 'c']), { content: 'a\nb\nc', consumed: 3, rest: '' });
         assert.strictEqual(
             channelFor({ discord: { channels: { kbpw: '123' } } }, { id: 'kbpw' }),
             '123'
@@ -5432,6 +5432,119 @@ async function main() {
         assert.match(posted[2].content, /\[Discord\] Alex: yo from discord/);
 
         bridge.destroy();
+    });
+
+    await check('the relay keeps sending past a line longer than one message', async () => {
+        const { DiscordBridge, splitLine, takeBatch } = require('../src/discord');
+
+        // A batch that takes nothing leaves the buffer untouched, so every line
+        // behind it waits forever: that is a relay that stops sending for good.
+        const long = 'x'.repeat(5000);
+        const batch = takeBatch([long]);
+        assert.strictEqual(batch.consumed, 1, 'a long line is taken, not skipped');
+        assert.ok(batch.content.length <= 1900);
+        assert.strictEqual(batch.content.length + batch.rest.length, long.length);
+
+        // A cut never lands in the middle of an escape sequence.
+        const [head, rest] = splitLine('\x1b[38;2;255;0;0m' + 'y'.repeat(4000), 1900);
+        assert.ok(!/\x1b(?:\[[0-9;]*)?$/.test(head), 'no half an escape at the end');
+        assert.match(rest, /^y/);
+
+        const posted = [];
+        const bot = {
+            id: 'kbpw',
+            state: 'ready',
+            server: { username: 'Bot', channelId: '111' },
+            online: new Map(),
+            client: {},
+            chat: () => true
+        };
+        const bridge = new DiscordBridge({
+            config: { bot: {}, discord: { enabled: true, token: 'x', relay: { chat: true, discord: true } } },
+            manager: { list: () => [bot], on() {}, removeListener() {} },
+            logger
+        });
+        bridge.client = {
+            isReady: () => true,
+            channels: { cache: new Map([['111', { send: async message => { posted.push(message.content); } }]]) }
+        };
+        bridge.started = true;
+        bridge.buildRelays();
+
+        bridge.handleMinecraftChat(bot, { ansi: long, line: long });
+        bridge.handleMinecraftChat(bot, { ansi: 'after the long line', line: 'after the long line' });
+
+        const relay = bridge.relays.get('kbpw');
+        for (let round = 0; round < 4 && relay.buffer.length; round++) await bridge.flush(relay);
+
+        assert.ok(posted.length >= 2, 'the long line went out in pieces');
+        assert.ok(posted.every(content => content.length <= 2000), 'every message fits Discord');
+        assert.ok(posted.join('\n').includes('after the long line'), 'the line behind it is still relayed');
+
+        bridge.destroy();
+    });
+
+    await check('a discord message waits for the core instead of vanishing', async () => {
+        const { DiscordBridge } = require('../src/discord');
+
+        const sent = [];
+        const bot = {
+            id: 'kbpw',
+            state: 'ready',
+            accepting: false,
+            server: { username: 'Bot', channelId: '111' },
+            online: new Map(),
+            client: { version: '1.20.1' },
+            // A paced core refuses for a moment, the way a refill does.
+            chat: text => (bot.accepting ? (sent.push(text), true) : false)
+        };
+        const bridge = new DiscordBridge({
+            config: { bot: {}, discord: { enabled: true, token: 'x', relay: { chat: true, discord: true } } },
+            manager: { list: () => [bot], on() {}, removeListener() {} },
+            logger
+        });
+        bridge.client = { isReady: () => true, channels: { cache: new Map() } };
+        bridge.started = true;
+        bridge.buildRelays();
+
+        await bridge.handleDiscordMessage({
+            guild: {},
+            author: { bot: false, username: 'Alex', id: '1' },
+            member: { displayName: 'Alex' },
+            channelId: '111',
+            content: 'held until the core is back'
+        });
+
+        assert.strictEqual(sent.length, 0, 'the core refused it');
+        assert.strictEqual(bridge.outbound.get('kbpw')?.length, 1, 'it is held, not lost');
+
+        bot.accepting = true;
+        bridge.drainOutbound('kbpw');
+
+        assert.strictEqual(sent.length, 1);
+        assert.match(sent[0], /held until the core is back/);
+        assert.strictEqual(bridge.outbound.has('kbpw'), false, 'nothing is left waiting');
+
+        bridge.destroy();
+    });
+
+    await check('a prefixed packet still relays what was said', () => {
+        const { chatEventFromPacket } = require('../src/minecraft/chat');
+
+        // The plugin puts the rank prefix and name in `message` and the rest of
+        // the line beside it; taking the first field posted the bare name.
+        const event = chatEventFromPacket('system_chat', {
+            message: { text: '[OP] NitoriBotJava', color: 'dark_red', bold: true },
+            content: {
+                text: '[OP] NitoriBotJava ',
+                color: 'dark_red',
+                bold: true,
+                extra: [{ text: 'hello there', color: 'red' }]
+            }
+        });
+
+        assert.match(event.line, /hello there/);
+        assert.match(event.ansi, /hello there/);
     });
 
     await check('a server line keeps the sender the packet names', () => {
