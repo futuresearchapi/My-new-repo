@@ -3281,6 +3281,45 @@ async function main() {
         const vanished = await runWith('<Steve> v:tab', { verified: true, real: true }, vanishedBot);
         assert.match(vanished, /needs a trusted token/);
         assert.match(vanished, /vanished/);
+
+        // Vanish drops the player from the tab list, and the bot then forgets
+        // them until its next selector scan. The tab list is what decides, so
+        // being absent from it is enough however the packet was shaped.
+        // The bot itself is always on the list it tracks; a list with nobody on
+        // it is a server hiding the tab list, which is no evidence either way.
+        const unlistedBot = { online: new Map([['steve', { name: 'Steve', uuid }]]), listed: new Set(['vbot']) };
+        const unlisted = await runWith('<Steve> v:tab', { verified: true, real: true }, unlistedBot);
+        assert.match(unlisted, /needs a trusted token/);
+
+        // A listed player keeps it.
+        const listedBot = { online: new Map([['steve', { name: 'Steve', uuid }]]), listed: new Set(['steve']) };
+        const listed = await runWith('<Steve> v:tab', { verified: true, real: true }, listedBot);
+        assert.ok(!/token/i.test(listed), `a listed player keeps the rank, got: ${listed}`);
+    });
+
+    await check('sudo is never run for a player', async () => {
+        const { blockedCommand } = require('../src/commands');
+
+        // /sudo makes the server say anything as anyone, so a chat line that
+        // looks like a command was never that player's to send.
+        assert.strictEqual(blockedCommand('sudo Steve c:v:stop'), true);
+        assert.strictEqual(blockedCommand('/sudo Steve c:hi'), true);
+        assert.strictEqual(blockedCommand('  essentials:sudo Steve c:hi'), true);
+        assert.strictEqual(blockedCommand('say sudo is just a word'), false);
+
+        // `cb` writes straight through the core, so it checks the rule too.
+        const ran = [];
+        const reply = await runWith('<Steve> v:cb sudo Steve c:v:stop', {}, {
+            listed: new Set(['steve']),
+            core: { run: command => (ran.push(command), true) }
+        });
+        assert.match(reply, /sudo is blocked/);
+        assert.deepStrictEqual(ran, [], 'nothing reached the core');
+
+        // And nothing else can send it: runCommand is the shared door.
+        const sent = [];
+        assert.strictEqual(registry.runCommand({ chat: text => (sent.push(text), true) }, 'sudo Steve c:hi'), false);
+        assert.deepStrictEqual(sent, []);
     });
 
     await check('custom chat and vanished players still run public commands', async () => {

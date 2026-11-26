@@ -135,13 +135,27 @@ class CommandRegistry {
         // does not carry a rank it could have borrowed from someone else's name.
         // The same goes for a vanished player: they are online by selector only,
         // so nothing they send can be taken as coming from a listed account.
-        const presence = bot.online?.get(String(parsed.username || '').toLowerCase());
-        const vanished = presence?.vanished === true;
+        const key = String(parsed.username || '').toLowerCase();
+        const presence = bot.online?.get(key);
+        // The tab list is the only list the server keeps for itself. A player the
+        // list does not carry is vanished - or already gone - so a line with
+        // their name on it cannot be taken as coming from a listed account, and
+        // their rank is never used. That holds whatever shape the packet had.
+        // A server that hides the tab list sends no entries at all, and then the
+        // list is no evidence either way; only a list with someone on it counts.
+        const tracksList = bot.listed instanceof Set && bot.listed.size > 0;
+        const vanished = presence?.vanished === true || (tracksList && !bot.listed.has(key));
         const rankUsable = !vanished && (trustedClicker || (real !== false && (verified || trustUnsigned)));
 
         let level = rankUsable
             ? this.permissions.levelFor({ name: parsed.username, uuid: parsed.uuid })
             : LEVEL.PUBLIC;
+
+        // Why a rank was or was not used is the one thing worth a line in the
+        // log: it is what a player reporting "my command did nothing" needs.
+        this.logger?.debug?.(`${command.name} from ${parsed.username || 'unknown'} as ${levelName(level)}` +
+            (vanished ? ' (vanished: not in the tab list)' : '') +
+            (real === false ? ' (not player chat)' : ''));
 
         let args = argv;
 
@@ -190,6 +204,8 @@ class CommandRegistry {
             clickToken: (source, action) => (bot.clickTokens ? bot.clickTokens.register(source, action) : null),
             // Both are private tellraw to the player who asked.
             replyPrivate: reply,
+            // A command the bot never runs for anyone, `sudo` included.
+            blocked: blockedCommand,
             // Commands are run through the core command blocks when it is up,
             // so they do not appear as bot chat. Chat is the bootstrap path.
             run: commandText => this.runCommand(bot, commandText)
@@ -228,6 +244,10 @@ class CommandRegistry {
     runCommand(bot, commandText) {
         const text = String(commandText ?? '').trim().replace(/^\//, '');
         if (!text) return false;
+        if (blockedCommand(text)) {
+            this.logger?.warn?.(`refused sudo: ${text.slice(0, 80)}`);
+            return false;
+        }
         return bot.chat(`/${text}`);
     }
 
@@ -242,6 +262,16 @@ class CommandRegistry {
     }
 }
 
+// `/sudo <player> c:<text>` makes the server print any text as any player, so a
+// chat line that looks like someone's command was never theirs to send. The bot
+// never runs sudo for a player: it would let one account act as another, and the
+// rank such a line appears to carry is exactly what it must not unlock.
+const SUDO_COMMAND = /^\s*\/?(?:minecraft:|essentials:)?sudo(?:\s|$)/i;
+
+function blockedCommand(text) {
+    return SUDO_COMMAND.test(String(text ?? ''));
+}
+
 function toComponent(text) {
     if (typeof text === 'string') {
         // "&a" colour codes become real components; plain text stays plain.
@@ -251,4 +281,4 @@ function toComponent(text) {
     return text;
 }
 
-module.exports = { CommandRegistry, LEVEL };
+module.exports = { CommandRegistry, LEVEL, blockedCommand };
