@@ -112,7 +112,7 @@
       }
     ],
     "discovery": {
-      "enabled": false,
+      "enabled": true,
       "url": "https://api.optmstc.dev/server-list/v1/servers",
       "prune": true
     },
