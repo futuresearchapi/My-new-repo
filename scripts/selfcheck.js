@@ -51,7 +51,11 @@ async function main() {
     // --- config -------------------------------------------------------------
     await check('example config has complete, uniquely named servers', () => {
         const config = loadConfig(examplePath);
-        assert.ok(config.minecraft.servers.length > 0, 'expected servers');
+        // The example may ship with no servers at all: discovery fills the run
+        // from the list, so an empty one is complete when it is switched on.
+        if (!config.minecraft.servers.length) {
+            assert.strictEqual(config.minecraft.discovery.enabled, true, 'an empty example needs discovery');
+        }
         const ids = config.minecraft.servers.map(server => server.id);
         assert.strictEqual(new Set(ids).size, ids.length, 'server ids must be unique');
         for (const server of config.minecraft.servers) {
@@ -3976,14 +3980,6 @@ async function main() {
         const rendered = JSON.stringify(parts);
         assert.ok(!/kakaboom\.pw/.test(rendered), 'and out of the server list');
         assert.ok(!/copy_to_clipboard/.test(rendered), 'and there is nothing to copy');
-
-        // The config example carries the entry, so a fresh copy starts with it.
-        const example = require(path.join(ROOT, 'config.example.json'));
-        const entry = example.minecraft.servers.find(server => server.id === 'kakaboom');
-        assert.ok(entry, 'kakaboom is in the example config');
-        assert.strictEqual(entry.host, 'kakaboom.pw');
-        assert.strictEqual(entry.channelId, '1574112725133688872');
-        assert.strictEqual(entry.hidden, true);
     });
 
     await check('a session rank is cleared when the player joins again', () => {
