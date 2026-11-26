@@ -59,12 +59,17 @@ async function main() {
     });
 
     const bots = await manager.startAll();
-    if (!bots.length) {
-        logger.error('nothing to run: enable at least one server in config.json');
+    if (bots.length) {
+        logger.info(`vbot started with ${bots.length} bot(s)`);
+    } else if (config.minecraft.discovery?.enabled === true) {
+        // Discovery is the only source of servers here: an empty list is not a
+        // reason to stop, Discord and the console still have work to do.
+        logger.warn('no servers to join: no configured server is enabled and discovery added none; staying up');
+    } else {
+        logger.error('nothing to run: enable at least one server in config.json, or turn on minecraft.discovery');
         store.close();
         process.exit(1);
     }
-    logger.info(`vbot started with ${bots.length} bot(s)`);
 
     const consoleUI = attachConsole({ manager, config, logger });
     const discord = createDiscordBridge({ config, manager, logger, registry });

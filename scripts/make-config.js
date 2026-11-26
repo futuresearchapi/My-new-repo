@@ -12,10 +12,13 @@ const ROOT = path.join(__dirname, '..');
 
 const config = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.example.json'), 'utf8'));
 const enabled = config.minecraft.servers.filter(server => server.enabled);
+const discovery = config.minecraft?.discovery?.enabled === true;
 
-if (!enabled.length) {
+// A run with nothing enabled is only a mistake when there is no list to join
+// from: discovery adds the servers itself at startup, so it is enough on its own.
+if (!enabled.length && !discovery) {
     console.error('no servers are enabled in config.example.json');
-    console.error('set "enabled": true on at least one server and push again');
+    console.error('set "enabled": true on at least one server, or turn on minecraft.discovery, and push again');
     process.exit(1);
 }
 
@@ -57,7 +60,10 @@ config.logging = { ...(config.logging || {}), chat: false, level: 'error' };
 
 fs.writeFileSync(path.join(ROOT, 'config.json'), `${JSON.stringify(config, null, 2)}\n`);
 
-console.log(`config.json written: ${enabled.length} server(s) enabled`);
+console.log(`config.json written: ${enabled.length} server(s) enabled${discovery ? ' (discovery on)' : ''}`);
+if (!enabled.length) {
+    console.log('no configured server is enabled; the servers come from the discovery list');
+}
 for (const server of enabled) {
     const who = server.username || (server.randomName ? 'a random name' : 'no name');
     console.log(`  ${server.id} -> ${server.host}:${server.port} as ${who}`);

@@ -55,7 +55,13 @@ class BotManager extends EventEmitter {
             if (delayMs) await new Promise(resolve => setTimeout(resolve, delayMs));
         }
 
-        if (!started.length) this.logger.warn('no enabled servers in config.json');
+        if (!started.length) {
+            this.logger.warn(
+                this.config.minecraft.discovery?.enabled === true
+                    ? 'no servers to join: no configured server is enabled and discovery added none'
+                    : 'no enabled servers in config.json'
+            );
+        }
         return started;
     }
 
