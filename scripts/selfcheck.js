@@ -1660,6 +1660,106 @@ async function main() {
         ]);
     });
 
+    await check('kabooms lists the server list, and pings one or all of them', async () => {
+        const kabooms = require('../src/commands/kabooms');
+        const mc = require('minecraft-protocol');
+
+        assert.deepStrictEqual(kabooms.aliases, ['kbm'], 'kbm is the short name');
+
+        const now = Date.now();
+        const list = [
+            {
+                hostname: 'kbpw.de.',
+                port: 45900,
+                metadata: {
+                    name: 'KBPW',
+                    premium: false,
+                    down: false,
+                    auth_plugin: null,
+                    ping: {
+                        last_success: now,
+                        last_latency: 33,
+                        data: {
+                            version: { name: 'Paper 26.3', protocol: 777 },
+                            players: { online: 5, max: 20 }
+                        }
+                    }
+                },
+                raw: { address: 'kbpw.de' }
+            },
+            {
+                hostname: 'paid.example.',
+                port: 25565,
+                metadata: { name: 'Paid', premium: true, down: true, auth_plugin: 'nLogin' },
+                raw: { address: 'paid.example' }
+            }
+        ];
+
+        const originalFetch = globalThis.fetch;
+        globalThis.fetch = async () => ({ ok: true, status: 200, text: async () => JSON.stringify(list) });
+        const replies = [];
+        const ctx = {
+            args: [],
+            prefix: 'v:',
+            config: { minecraft: { discovery: { url: 'https://list.example/servers' } } },
+            reply: value => replies.push(value)
+        };
+        const flat = value => (typeof value === 'string' ? value : value.map(part => part.text).join(''));
+        // Every mode reads the list again, so the stub stays for all of them.
+        await kabooms.execute(ctx);
+
+        const out = flat(replies.at(-1));
+        assert.match(out, /^Kabooms \(2\)/);
+        assert.match(out, /KBPW - kbpw\.de:45900 - offline - 5 online - Paper 26\.3/);
+        assert.match(out, /Paid - paid\.example - premium - auth nLogin - down/);
+
+        // The hover says what the list knows, one fact per line.
+        const detail = kabooms.detailOf(list[0]);
+        assert.match(detail, /^address: kbpw\.de:45900\n/);
+        assert.match(detail, /premium: no \(offline mode\)/);
+        assert.match(detail, /version: Paper 26\.3 \(protocol 777\)/);
+        assert.match(detail, /players: 5\/20/);
+        assert.match(detail, /last ping: \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC/);
+
+        // One server by name: it is asked itself, at the address the list dials.
+        const pinged = [];
+        const originalPing = mc.ping;
+        mc.ping = async options => {
+            pinged.push(`${options.host}:${options.port}`);
+            return {
+                players: { online: 7, max: 30 },
+                version: { name: 'Paper 26.3', protocol: 777 },
+                latency: 42,
+                description: { text: 'kaboom' }
+            };
+        };
+        replies.length = 0;
+        try {
+            await kabooms.execute({ ...ctx, args: ['kbpw'], argString: 'kbpw' });
+        } finally {
+            mc.ping = originalPing;
+        }
+        assert.deepStrictEqual(pinged, ['kbpw.de:45900'], 'the server is asked, not the list');
+        const one = flat(replies.at(-1));
+        assert.match(one, /^KBPW offline/);
+        assert.match(one, /players: 7\/30/);
+        assert.match(one, /latency: 42ms/);
+        assert.match(one, /motd: kaboom/);
+
+        // `ping` asks every listed server, or the ones a word narrows it to.
+        replies.length = 0;
+        mc.ping = async () => ({ players: { online: 1, max: 2 }, version: { name: 'Paper' }, latency: 10 });
+        try {
+            await kabooms.execute({ ...ctx, args: ['ping', 'paid'], argString: 'ping paid' });
+        } finally {
+            mc.ping = originalPing;
+        }
+        const mass = flat(replies.at(-1));
+        assert.match(mass, /^Kabooms ping \(1\)/);
+        assert.match(mass, /Paid - 1\/2 online - Paper - 10ms/);
+        globalThis.fetch = originalFetch;
+    });
+
     await check('eval runs JavaScript with a console and no ambient globals', async () => {
         const evalCommand = require('../src/commands/eval');
         const replies = [];
