@@ -88,5 +88,11 @@
         "players": [],
         "uuids": [],
         "ips": []
+    },
+    "onionboom": {
+        "enabled": false,
+        "players": [],
+        "uuids": [],
+        "ips": []
     }
 }
