@@ -1,8 +1,8 @@
 {
-  "name": "vbot",
+  "name": "potential-meme",
   "version": "0.1.0",
   "private": true,
-  "description": "Multi-server Minecraft utility and moderation bot",
+  "description": "A Minecraft bot that is, against all odds, also a meme.",
   "main": "src/index.js",
   "scripts": {
     "start": "node src/index.js",
