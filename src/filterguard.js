@@ -54,8 +54,12 @@ class FilterGuard {
         const status = Number(packet.entityStatus);
         if (!Number.isFinite(status) || status < 24 || status > 28) return false;
 
-        const myId = this.bot?.client?.entityId;
-        if (myId != null && Number(packet.entityId) !== Number(myId)) return false;
+        // Another player being deopped says nothing about this bot. Without an
+        // id of our own the change cannot be attributed, so it is not counted
+        // either - counting everyone else is what turns a busy server into a
+        // filter and makes the bot leave and rejoin the server by itself.
+        const myId = this.bot?.entityId ?? this.bot?.client?.entityId;
+        if (myId == null || Number(packet.entityId) !== Number(myId)) return false;
 
         const level = status - 24;
         const was = this.opLevel;

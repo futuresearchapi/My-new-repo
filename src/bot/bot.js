@@ -130,6 +130,10 @@ class Bot extends EventEmitter {
         attachTabComplete(this);
 
         this.client = null;
+        // The bot's own entity id, from the login and respawn packets. Packet
+        // handlers need it to tell our entity from every other one, and the
+        // library's client does not know it.
+        this.entityId = null;
         this.position = null;
         // Set while a crash payload is being sized on this connection: the
         // megabytes coming back are the probe, not chat, and must not be
@@ -348,6 +352,7 @@ class Bot extends EventEmitter {
 
         client.on('login', packet => {
             this.clearLoginWatchdog();
+            this.noteEntityId(packet?.entityId);
             this.attempts = 0;
             this.state = 'ready';
             this.connectedAt = Date.now();
@@ -410,7 +415,12 @@ class Bot extends EventEmitter {
         client.on('entity_status', packet => this.selfCare?.onEntityStatus(packet));
         client.on('entity_status', packet => this.filterGuard?.onEntityStatus(packet));
         client.on('game_state_change', packet => this.selfCare?.onGameStateChange(packet));
-        client.on('respawn', packet => this.selfCare?.onRespawn(packet));
+        client.on('respawn', packet => {
+            // A respawn can hand the bot a new entity id; the rest of the
+            // connection keys on the current one.
+            this.noteEntityId(packet?.entityId);
+            this.selfCare?.onRespawn(packet);
+        });
         client.on('abilities', packet => this.selfCare?.onAbilities(packet));
 
         for (const event of CHAT_PACKETS) {
@@ -436,6 +446,7 @@ class Bot extends EventEmitter {
             if (!isCurrent()) return;
             this.clearLoginWatchdog();
             this.client = null;
+            this.entityId = null;
             this.state = 'offline';
             this.connectedAt = null;
             this.log.warn(`disconnected (${this.disconnectReason || 'socket closed'})`);
@@ -457,6 +468,15 @@ class Bot extends EventEmitter {
             this.clickTokens?.clear();
             if (this.connection.autoReconnect && !this.destroyed) this.scheduleReconnect();
         });
+    }
+
+    // Which entity belongs to this bot. Every other id on the server is someone
+    // else, and their op level is not ours to react to.
+    noteEntityId(value) {
+        const id = Number(value);
+        if (Number.isFinite(id)) this.entityId = id;
+        if (this.client && this.entityId !== null) this.client.entityId = this.entityId;
+        return this.entityId;
     }
 
     handleChatEvent(event, packet) {

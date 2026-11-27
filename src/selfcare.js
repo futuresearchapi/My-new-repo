@@ -209,8 +209,11 @@ class SelfCare {
         const status = Number(packet.entityStatus);
         if (status < 24 || status > 28) return;
 
-        const myId = this.bot.client?.entityId;
-        if (myId != null && Number(packet.entityId) !== Number(myId)) return;
+        // Only the bot's own entity counts. Without an id of our own nothing can
+        // be attributed, and another player's op change must never be read as
+        // ours: that turns their deop into an `op` ask of ours.
+        const myId = this.bot.entityId ?? this.bot.client?.entityId;
+        if (myId == null || Number(packet.entityId) !== Number(myId)) return;
 
         const level = status - 24;
         if (level === 0) {
