@@ -80,6 +80,88 @@ function entryKeys(entry, address) {
     return keys.filter(Boolean);
 }
 
+// One list entry as both halves of a connection: the hostname and port its
+// ping reaches, and the address players type to get to it. `raw.address` is
+// what the operator registered, `raw.forced_hostname` what they force a
+// handshake to say, and either is what a proxy routes on.
+function entryRoute(entry) {
+    if (!isObject(entry)) return null;
+
+    const host = String(entry.hostname || '').trim().replace(/\.+$/, '').toLowerCase();
+    if (!host || host.length > 253 || !HOST.test(host)) return null;
+
+    const port = Number(entry.port);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
+
+    const raw = isObject(entry.raw) ? entry.raw : {};
+    const forced = String(raw.forced_hostname || '').trim().replace(/\.+$/, '').toLowerCase();
+    const registered = registeredHost(entry);
+    const ip = String(entry.ip_v4 || '').trim();
+
+    return {
+        host,
+        port,
+        hostname: host,
+        registered,
+        // Only v4 is dialled: a v6-only address is reachable or it is not, and
+        // guessing which is not worth a failed login.
+        ip: net.isIP(ip) === 4 ? ip : null,
+        fakeHost: (HOST.test(forced) && forced) || registered || host,
+        joinable: joinable(entry)
+    };
+}
+
+// The list as last read, kept so a connection can ask it the same question a
+// discovered server was answered with: what to dial, and what to handshake as.
+// Discovery is the only thing that knows both, so a server named in config gets
+// the same treatment as one the list added instead of needing its dialling
+// address and handshake name written out by hand.
+let directory = [];
+
+function rememberDirectory(list) {
+    directory = list.map(entryRoute).filter(Boolean);
+    return directory;
+}
+
+function pickEntry(matches) {
+    if (!matches.length) return null;
+    if (matches.length === 1) return matches[0];
+    // The list can repeat one server under the same address: any copy is it.
+    const same = matches.every(entry => entry.host === matches[0].host && entry.port === matches[0].port);
+    if (same) return matches[0];
+    // Otherwise only one a bot can actually join is worth guessing at.
+    const joinableMatches = matches.filter(entry => entry.joinable);
+    return joinableMatches.length === 1 ? joinableMatches[0] : null;
+}
+
+// Which listed server a name belongs to, if one does. The name can be a
+// hostname, the address it is registered under, or the domain that address
+// lives in (chipmunk.land is not a Minecraft address at all - it is where
+// kaboom.chipmunk.land is). A name that fits more than one server decides
+// nothing: the closest registration, then the one a bot can join, and no
+// answer rather than the wrong server.
+function listedRoute(host) {
+    const name = String(host || '').trim().replace(/\.+$/, '').toLowerCase();
+    if (!name || !directory.length) return null;
+
+    const exact = directory.filter(entry => entry.host === name || entry.registered === name);
+    if (exact.length) return pickEntry(exact);
+
+    const under = directory.filter(entry =>
+        entry.host.endsWith(`.${name}`) || (entry.registered || '').endsWith(`.${name}`)
+    );
+    if (!under.length) return null;
+
+    // A registration one label below the name (`kaboom.<domain>`) is that
+    // domain's own server; a deeper one belongs to a sub-domain.
+    const closest = under.filter(entry => [entry.registered, entry.host].some(candidate => {
+        if (!candidate || !candidate.endsWith(`.${name}`)) return false;
+        return !candidate.slice(0, -(name.length + 1)).includes('.');
+    }));
+
+    return pickEntry(closest) || pickEntry(under.filter(entry => entry.joinable));
+}
+
 // A bot id from the server's name: lowercase, words joined by dashes, and a
 // number added when the config (or an earlier entry) already took that id.
 // Ids are what a player's records are filed under, so they stay the same from
@@ -108,7 +190,7 @@ function toServer(entry, address, takenIds) {
         // The name the server is reached under on a proxy is not always the
         // host that is dialled: the registered address is the canonical one,
         // so it is what the handshake (and any virtual host routing) uses.
-        fakeHost: registeredHost(entry) || address.host,
+        fakeHost: entryRoute(entry)?.fakeHost || address.host,
         // These are not servers the operator picked, so they get a throwaway
         // name rather than an identity anything is tied to.
         username: randomName(),
@@ -167,6 +249,10 @@ async function discoverServers({ config, logger = null, fetchImpl = globalThis.f
         logger?.warn?.(`discovery: could not read ${url}: ${error.message}`);
         return [];
     }
+
+    // Kept even when nothing is added: it is also how a configured server finds
+    // out where to dial and what to handshake as.
+    rememberDirectory(list);
 
     if (!Array.isArray(config.minecraft.servers)) config.minecraft.servers = [];
 
@@ -235,8 +321,11 @@ module.exports = {
     addressKey,
     addressOf,
     discoverServers,
+    entryRoute,
     fetchList,
     idFor,
     joinable,
+    listedRoute,
+    rememberDirectory,
     toServer
 };

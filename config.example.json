@@ -1,17 +1,6 @@
 {
   "minecraft": {
-    "servers": [
-      {
-        "id": "chipmunk",
-        "enabled": true,
-        "host": "u0.chipmunk.land",
-        "port": 17891,
-        "channelId": "1450456420343480370",
-        "randomName": true,
-        "auth": "offline",
-        "fakeHost": "chipmunk.land"
-      }
-    ],
+    "servers": [],
     "discovery": {
       "enabled": true,
       "url": "https://api.optmstc.dev/server-list/v1/servers",

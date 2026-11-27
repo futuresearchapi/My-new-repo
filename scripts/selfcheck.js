@@ -336,6 +336,100 @@ async function main() {
         assert.deepStrictEqual(empty.minecraft.servers.map(server => server.id), ['gone']);
     });
 
+    await check('a listed server says both where to dial and what to handshake as', async () => {
+        const { discoverServers, listedRoute } = require('../src/discovery');
+        const { resolveRoute } = require('../src/minecraft/address');
+
+        const entry = (hostname, port, address, extra = {}) => ({
+            hostname,
+            port,
+            ip_v4: extra.ip ?? null,
+            metadata: {
+                name: address,
+                premium: false,
+                down: false,
+                auth_plugin: null,
+                alternative_authenticator: null,
+                ...(extra.metadata || {})
+            },
+            raw: { address, forced_hostname: extra.forced ?? null }
+        });
+
+        const list = [
+            // Registered as kaboom.chipmunk.land, reached at u0.chipmunk.land.
+            entry('u0.chipmunk.land.', 17891, 'kaboom.chipmunk.land'),
+            entry('kbpw.de.', 45900, 'kbpw.de'),
+            // An operator can force the handshake name.
+            entry('play.example.com.', 25565, 'example.com', { forced: 'forced.example.com' }),
+            // Two servers under one domain: the one registered a single label
+            // below it is the domain's own server.
+            entry('kaboom.example.org.', 25565, 'kaboom.example.org'),
+            entry('auth.kaboom.example.org.', 25565, 'auth.kaboom.example.org', { metadata: { premium: true } })
+        ];
+
+        const config = loadConfig(tmpConfig({
+            minecraft: { servers: [], discovery: { enabled: true, prune: false } }
+        }));
+        await discoverServers({ config, fetchImpl: async () => ({ ok: true, status: 200, text: async () => JSON.stringify(list) }) });
+
+        assert.deepStrictEqual(
+            listedRoute('u0.chipmunk.land'),
+            {
+                host: 'u0.chipmunk.land',
+                port: 17891,
+                hostname: 'u0.chipmunk.land',
+                registered: 'kaboom.chipmunk.land',
+                ip: null,
+                fakeHost: 'kaboom.chipmunk.land',
+                joinable: true
+            },
+            'a listed server is dialled at its hostname and joined as its registered address'
+        );
+
+        // A domain that is not a Minecraft address still finds the server in it.
+        assert.strictEqual(listedRoute('chipmunk.land')?.fakeHost, 'kaboom.chipmunk.land');
+        assert.strictEqual(listedRoute('example.com')?.fakeHost, 'forced.example.com', 'a forced name wins');
+        assert.strictEqual(listedRoute('example.org')?.fakeHost, 'kaboom.example.org', 'the closest registration wins');
+        assert.strictEqual(listedRoute('nothing.example'), null, 'an unknown name matches nothing');
+
+        const looked = [];
+        const route = await resolveRoute({
+            host: 'chipmunk.land',
+            port: 25565,
+            listed: listedRoute('chipmunk.land'),
+            lookupHost: async host => { looked.push(host); return true; }
+        });
+        assert.deepStrictEqual(route, {
+            host: 'u0.chipmunk.land',
+            port: 17891,
+            fakeHost: 'kaboom.chipmunk.land',
+            via: 'list'
+        }, 'the list decides both halves of the connection');
+        assert.deepStrictEqual(looked, ['u0.chipmunk.land'], 'the listed hostname is checked, not the typed one');
+
+        // A listed hostname whose domain has lapsed is dialled at the address
+        // the list last resolved it to.
+        assert.strictEqual(
+            (await resolveRoute({
+                host: 'gone.example',
+                listed: { host: 'gone.example', port: 25565, ip: '203.0.113.7', fakeHost: 'gone.example' },
+                lookupHost: async () => false
+            })).host,
+            '203.0.113.7'
+        );
+
+        // What the config writes as fakeHost is what gets said, listed or not.
+        assert.strictEqual(
+            (await resolveRoute({ host: 'kbpw.de', port: 25565, fakeHost: 'kbpw.de', listed: listedRoute('kbpw.de'), lookupHost: async () => true })).fakeHost,
+            'kbpw.de'
+        );
+        assert.strictEqual(
+            (await resolveRoute({ host: '203.0.113.9', port: 25565 })).fakeHost,
+            '203.0.113.9',
+            'an address with nothing listed is joined as itself'
+        );
+    });
+
     // --- uuid ---------------------------------------------------------------
     await check('offline uuids match minecraft-protocol (200 names)', () => {
         let reference;

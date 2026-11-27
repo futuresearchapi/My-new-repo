@@ -6,7 +6,8 @@ const mc = require('minecraft-protocol');
 const { chatTextFromPacket, chatEventFromPacket, languageFor, parseChatLine } = require('../minecraft/chat');
 const { normalizeUuid, offlineUuid } = require('../minecraft/uuid');
 const { playerInfoEntries } = require('../minecraft/players');
-const { resolveServerAddress, serverLabel } = require('../minecraft/address');
+const { resolveRoute, serverLabel } = require('../minecraft/address');
+const { listedRoute } = require('../discovery');
 const { pickVersion } = require('../minecraft/version');
 const { Core } = require('../core');
 const { ClickTokens } = require('../clicktokens');
@@ -204,16 +205,26 @@ class Bot extends EventEmitter {
     async open() {
         const { server } = this;
 
-        // The address a client dials is not always the name it types: play.norat.pw
-        // and alt.norat.pw have no A record at all, only a _minecraft._tcp SRV
-        // record. minecraft-protocol follows that on its own default path, but a
-        // custom connect (and anything that hands the name to the WARP tunnel)
-        // skips it, and then the lookup happens against a name with no address.
-        const target = await resolveServerAddress({ host: server.host, port: server.port });
+        // The address a client dials is not always the name it types, and the
+        // name it types is not always the one the server is filed under:
+        // play.norat.pw has no A record at all, only a _minecraft._tcp SRV
+        // record, and chipmunk.land has neither - it is reached at
+        // u0.chipmunk.land:17891 and answers to kaboom.chipmunk.land. The
+        // discovery list answers both questions when it knows the server, and
+        // the SRV record answers the dial one otherwise.
+        const target = await resolveRoute({
+            host: server.host,
+            port: server.port,
+            fakeHost: server.fakeHost,
+            listed: listedRoute(server.host)
+        });
         if (this.destroyed) return;
         const label = serverLabel(server);
         if (target.host !== server.host || target.port !== server.port) {
             this.log.info(`${label} answers on ${server.hidden ? label : `${target.host}:${target.port}`}`);
+        }
+        if (!server.hidden && target.fakeHost !== (server.fakeHost || server.host)) {
+            this.log.info(`${label} is joined as ${target.fakeHost}${target.via === 'list' ? ' (from the server list)' : ''}`);
         }
 
         const options = {
@@ -223,7 +234,7 @@ class Bot extends EventEmitter {
             auth: server.auth,
             // Proxies route on the hostname in the handshake, and a vanilla client
             // always sends the one the player typed, never the SRV target.
-            fakeHost: server.fakeHost || server.host
+            fakeHost: target.fakeHost
         };
         // A pinned version is what the client speaks, not what the server
         // reports; see pickVersion for why the server's own number is the wrong
