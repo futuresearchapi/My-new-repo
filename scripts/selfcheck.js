@@ -430,6 +430,32 @@ async function main() {
         );
     });
 
+    await check('tor is the fallback route with a pinned exit country', async () => {
+        const { torrcFor, Tor } = require('../src/tor');
+
+        const rc = torrcFor({ host: '127.0.0.1', port: 9150, dataDir: '/tmp/tor', country: 'US' });
+        assert.match(rc, /^SocksPort 127\.0\.0\.1:9150$/m);
+        assert.match(rc, /^DataDirectory \/tmp\/tor$/m);
+        assert.match(rc, /^ExitNodes \{us\}$/m, 'the exit is in the country asked for');
+        assert.match(rc, /^StrictNodes 1$/m, 'no circuit may leave from anywhere else');
+        assert.doesNotMatch(rc, /GeoIPFile/, 'no country data is claimed when there is none');
+
+        // An empty country lets tor pick, and nothing is pinned.
+        assert.doesNotMatch(torrcFor({ port: 9050, dataDir: '/tmp/tor', country: '' }), /ExitNodes|StrictNodes/);
+
+        // A tor that is off never starts anything.
+        const off = new Tor({ config: { enabled: false } });
+        assert.strictEqual(await off.ensure(), false);
+        assert.strictEqual(off.status().enabled, false);
+
+        // The config says where the exit is, and refuses a code it cannot use.
+        const config = loadConfig(tmpConfig({ tor: { country: 'US' } }));
+        assert.strictEqual(config.tor.enabled, true, 'the fallback route is on by default');
+        assert.strictEqual(config.tor.country, 'us');
+        assert.strictEqual(config.tor.port, 9050);
+        assert.throws(() => loadConfig(tmpConfig({ tor: { country: 'america' } })), ConfigError);
+    });
+
     // --- uuid ---------------------------------------------------------------
     await check('offline uuids match minecraft-protocol (200 names)', () => {
         let reference;

@@ -53,6 +53,17 @@ config.warp = {
     enabled: ['true', '1'].includes(String(process.env.VBOT_WARP || '').toLowerCase())
 };
 
+// Tor is the fallback route for a connection that gets no answer at all. The
+// workflow installs the binary and says whether it may be used, and from which
+// country the exit has to be.
+config.tor = { ...(config.tor || {}) };
+if (process.env.VBOT_TOR) {
+    config.tor.enabled = ['true', '1'].includes(String(process.env.VBOT_TOR).toLowerCase());
+}
+if (process.env.VBOT_TOR_COUNTRY) {
+    config.tor.country = String(process.env.VBOT_TOR_COUNTRY).trim().toLowerCase();
+}
+
 // Nothing this run prints may carry server chat: the workflow log is public, and
 // chat lines hold player names and addresses. The bot's output is kept off the
 // log as well; this makes sure nothing chatty is even produced.

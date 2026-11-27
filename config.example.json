@@ -10,6 +10,10 @@
       "autoReconnect": true
     }
   },
+  "tor": {
+    "enabled": true,
+    "country": "us"
+  },
   "bot": {
     "prefixes": [
       "\\",

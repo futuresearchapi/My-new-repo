@@ -231,6 +231,25 @@ function defaults() {
             port: 25344,
             timeoutMs: 180000
         },
+        // The second way out: a connection that never answers (a SYN that is
+        // dropped, a login that never comes) is the address being blocked, so
+        // the same server is tried again through a Tor exit. `country` pins
+        // every circuit to one exit country, so the retry leaves from where it
+        // is supposed to. Without the tor binary the fallback records why and
+        // the bot keeps connecting the way it did before.
+        tor: {
+            enabled: true,
+            host: '127.0.0.1',
+            port: 9050,
+            // ISO country code, or "" to let tor choose.
+            country: 'us',
+            // The installed binary; a tor already listening on `port` is used
+            // as it is.
+            binary: 'tor',
+            // DataDirectory and the generated torrc live here.
+            dataDir: 'data/tor',
+            timeoutMs: 180000
+        },
         core: {
             enabled: true,
             // How the bot gets its own command block down. `place` puts one block
@@ -391,6 +410,19 @@ function loadConfig(configPath = process.env.VBOT_CONFIG || path.join(ROOT, 'con
     }
     discovery.timeoutMs = Math.max(1000, Number(discovery.timeoutMs) || 10000);
     discovery.prune = discovery.prune !== false;
+
+    if (!isObject(config.tor)) config.tor = {};
+    const tor = config.tor;
+    tor.enabled = tor.enabled !== false;
+    tor.host = String(tor.host || '127.0.0.1');
+    tor.port = Number(tor.port) > 0 ? Math.floor(Number(tor.port)) : 9050;
+    tor.country = String(tor.country ?? 'us').trim().toLowerCase();
+    if (tor.country && !/^[a-z]{2}$/.test(tor.country)) {
+        throw new ConfigError('tor.country must be a two-letter country code (or "")');
+    }
+    tor.binary = String(tor.binary || 'tor');
+    tor.dataDir = String(tor.dataDir || 'data/tor');
+    tor.timeoutMs = Math.max(5000, Number(tor.timeoutMs) || 180000);
 
     const connection = config.minecraft.connection;
     connection.reconnectDelayMs = Math.max(250, Number(connection.reconnectDelayMs) || 3000);

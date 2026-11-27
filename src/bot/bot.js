@@ -14,6 +14,7 @@ const { ClickTokens } = require('../clicktokens');
 const { SelfCare } = require('../selfcare');
 const { BotCSpy } = require('../botcspy');
 const { Warp } = require('../warp');
+const { Tor } = require('../tor');
 const { FilterGuard } = require('../filterguard');
 const { IpLookup } = require('../iplookup');
 const { VersionLookup } = require('../versions');
@@ -60,6 +61,12 @@ class Bot extends EventEmitter {
         // A server that deops the bot over and over is filtering it; a different
         // address is the way out, and Cloudflare WARP is what changes it.
         this.warp = new Warp({ config: config.warp || {}, logger: this.log });
+        // The other way out: used only when a connection goes nowhere, so the
+        // default route stays WARP (or direct when WARP is off).
+        this.tor = new Tor({ config: config.tor || {}, logger: this.log });
+        // null means the configured route; 'tor' is set after an attempt that
+        // never got an answer, and cleared again when Tor does not get in either.
+        this.proxyMode = null;
         this.filterGuard = new FilterGuard({
             bot: this,
             config: config.filterGuard || {},
@@ -244,8 +251,15 @@ class Bot extends EventEmitter {
 
         // A server that has filtered the bot once sees a different address from
         // then on: every connection goes through the WARP proxy, which is what
-        // the filter guard turns over.
-        if (this.warp?.enabled) {
+        // the filter guard turns over. Tor is only the way in after an attempt
+        // that got nothing back at all.
+        if (this.proxyMode === 'tor' && this.tor?.enabled) {
+            options.connect = client => this.tor.attach(client, target);
+            this.log.info(
+                `connecting to ${label} as ${server.username} through Tor` +
+                (this.tor.country ? ` (exit ${this.tor.country.toUpperCase()})` : '')
+            );
+        } else if (this.warp?.enabled) {
             options.connect = client => this.warp.attach(client, target);
             this.log.info(
                 `connecting to ${label} as ${server.username} ` +
@@ -278,6 +292,31 @@ class Bot extends EventEmitter {
         this.armLoginWatchdog(client);
     }
 
+    // A connection that never answered is not a login problem: the address is
+    // blocked or the route to it is dead, and the same server has to be reached
+    // from somewhere else. Tor is that somewhere. When Tor is already the way
+    // being tried, the next attempt goes back to WARP (or a direct connection)
+    // instead of looping on a route that does not work either.
+    tryTor(reason) {
+        if (!this.tor?.enabled || this.destroyed) return false;
+
+        if (this.proxyMode === 'tor') {
+            this.proxyMode = null;
+            this.log.warn(
+                `${reason}; Tor did not get in either, going back to ` +
+                `${this.warp?.enabled ? 'WARP' : 'a direct connection'}`
+            );
+            return false;
+        }
+
+        this.proxyMode = 'tor';
+        this.log.warn(
+            `${reason}; trying the same server through Tor` +
+            (this.tor.country ? ` (exit ${this.tor.country.toUpperCase()})` : '')
+        );
+        return true;
+    }
+
     // A server that takes the socket and then says nothing leaves the bot sitting
     // in 'connecting' with nothing to show for it. Fail the attempt instead, so the
     // reason is in the log and the reconnect happens on its own.
@@ -289,6 +328,7 @@ class Bot extends EventEmitter {
             if (this.client !== client || this.state === 'ready' || this.destroyed) return;
             this.disconnectReason = `login timed out after ${timeoutMs}ms`;
             this.log.error(`${this.disconnectReason}; dropping the connection`);
+            this.tryTor(this.disconnectReason);
             try { client.end('login timeout'); } catch { /* already gone */ }
         }, timeoutMs);
         this.loginTimer.unref?.();
@@ -314,7 +354,8 @@ class Bot extends EventEmitter {
             this.disconnectReason = null;
             this.log.info(
                 `connected as ${this.server.username} ` +
-                `(protocol ${client.version ?? 'unknown'}, gamemode ${packet.gameMode ?? '?'})`
+                `(protocol ${client.version ?? 'unknown'}, gamemode ${packet.gameMode ?? '?'})` +
+                (this.proxyMode === 'tor' ? ', through Tor' : '')
             );
             this.selfCare?.onLoginPacket(packet);
             this.filterGuard?.onReady();
@@ -386,6 +427,9 @@ class Bot extends EventEmitter {
             this.disconnectReason = error.message || 'error';
             if (!isCurrent()) return this.log.debug(`late socket error: ${this.disconnectReason}`);
             this.log.error(`socket error: ${this.disconnectReason}`);
+            // A socket that never came up is the address not answering, which is
+            // what the Tor route is for.
+            if (this.state !== 'ready') this.tryTor(this.disconnectReason);
         });
 
         client.on('end', () => {

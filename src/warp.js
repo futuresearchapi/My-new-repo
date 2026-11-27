@@ -211,4 +211,4 @@ class Warp {
     }
 }
 
-module.exports = { Warp, runCommand, DEFAULT_PORT };
+module.exports = { Warp, clientGone, runCommand, DEFAULT_PORT };

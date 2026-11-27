@@ -15,3 +15,6 @@ config.json
 # between runs; only the write-ahead log and shared-memory files are ignored.
 data/*.sqlite-wal
 data/*.sqlite-shm
+
+# Tor's DataDirectory and the torrc generated for it: machine state, not data.
+data/tor/
