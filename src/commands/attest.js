@@ -50,13 +50,18 @@ module.exports = {
         if (!sub) {
             const lines = [
                 `&7attestation: ${summary.enabled ? '&aon' : '&coff'}`,
-                `&7channel: &fchat-attestation/v1:stream&7, ${summary.started ? 'registered' : 'not registered'}`,
+                `&7channel: &fchat-attestation/v1:stream&7, ${summary.registered ? '&aregistered' : '&cnot registered'}`,
                 `&7manifest keys: &f${summary.keys}&7 (loaded ${ago(summary.loadedAt)})`,
                 `&7payloads seen: &f${summary.payloads}&7, verified &a${summary.verified}&7, unclaimed &e${summary.unclaimed}` +
-                    `&7, unknown key &6${summary.unknownKey}&7, invalid &c${summary.invalid}&7, expired &c${summary.expired}`
+                    `&7, unknown key &6${summary.unknownKey}&7, invalid &c${summary.invalid}&7, expired &c${summary.expired}` +
+                    `&7, replayed &c${summary.replayed}&7, unreadable &c${summary.undecodable}`
             ];
-            if (!summary.payloads) {
-                lines.push('&7No payloads: this server relays no attestation, so every line is unsigned here.');
+            if (!summary.handshaked) {
+                lines.push('&7The proxy never announced the extras channels, so nothing can be relayed here.');
+            } else if (!summary.registered) {
+                lines.push('&7The extras channels are registered; the channel itself is sent on login.');
+            } else if (!summary.payloads) {
+                lines.push('&7Channel registered, but this server relays no payloads: every line is unsigned here.');
             } else if (summary.keys && summary.verified === 0) {
                 lines.push('&7Payloads arrive but none verify: the manifest does not carry these keys.');
             }

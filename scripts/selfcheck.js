@@ -597,15 +597,24 @@ async function main() {
         );
     });
 
-    await check('the channel registration is not sent where the protocol dropped it', () => {
-        const { hasLegacyRegister } = require('../src/attest');
-        // minecraft:register/unregister were removed in 1.20.5; a proxy closes
-        // the connection over one, which is how a join on some servers ended a
-        // moment after the login.
-        assert.strictEqual(hasLegacyRegister('1.20.4'), true);
-        assert.strictEqual(hasLegacyRegister('1.21.8'), false);
-        assert.strictEqual(hasLegacyRegister('26.1'), false);
-        assert.strictEqual(hasLegacyRegister('not-a-version'), false, 'an unknown version is not worth a packet');
+    await check('the extras channels are registered the way the proxy expects', () => {
+        const { CHANNEL, EXTRAS_CHANNELS, encodeString, proxyRegisterData, readString } = require('../src/attest');
+        assert.deepStrictEqual(
+            [...EXTRAS_CHANNELS],
+            ['extras:register', 'extras:unregister', 'extras:message'],
+            'all three channels the extras plugin speaks'
+        );
+        const data = proxyRegisterData();
+        assert.strictEqual(data.toString('utf8'), 'extras:register\0extras:unregister\0extras:message');
+        assert.strictEqual(data[data.length - 1], 0x65, 'no trailing NUL: an empty name is not a channel');
+
+        // The channel name travels as a string whose last byte carries the MSB.
+        const encoded = encodeString(CHANNEL);
+        assert.strictEqual(encoded[encoded.length - 1] & 0x80, 0x80, 'the last byte terminates it');
+        const parsed = readString(encoded);
+        assert.strictEqual(parsed.value, CHANNEL);
+        assert.strictEqual(parsed.offset, encoded.length);
+        assert.strictEqual(readString(Buffer.from('not-terminated', 'ascii')), null);
     });
 
     await check('tor is the fallback route with a pinned exit country', async () => {
@@ -3788,65 +3797,97 @@ async function main() {
         assert.match(replies.at(-1), /did not answer/);
     });
 
-    await check('attestation verifies a signed line against the key manifest', async () => {
+    await check('attestation registers for extras and verifies a line by its sender', async () => {
         const crypto = require('node:crypto');
-        const zlib = require('node:zlib');
-        const { Attestation, CHANNEL, hash16 } = require('../src/attest');
+        const { EventEmitter } = require('node:events');
+        const {
+            Attestation,
+            CHANNEL,
+            encodeString,
+            hash16,
+            proxyRegisterData
+        } = require('../src/attest');
 
         const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
         const raw = publicKey.export({ type: 'spki', format: 'der' }).subarray(12);
 
+        const writes = [];
+        const client = new EventEmitter();
         const attest = new Attestation({
-            bot: { write: () => true },
+            bot: { client, write: (name, packet) => (writes.push(packet), true) },
             config: { chat: { attestation: { enabled: true, manifestUrls: [] } } },
             logger
         });
         attest.applyManifests([{ key_to_claims: { [raw.toString('base64')]: ['Steve'] } }]);
-        assert.strictEqual(attest.keys.size, 1);
 
-        const message = Buffer.from('<Steve> v:cb say hi', 'utf8');
+        attest.bind(client);
+        assert.strictEqual(writes.length, 0, 'nothing is sent before the proxy announces its channels');
+
+        // The proxy lists what it can carry; the client answers with the extras
+        // set, then registers the attestation channel with the plugin.
+        client.emit('custom_payload', {
+            channel: 'minecraft:register',
+            data: Buffer.from('extras:register\0extras:unregister\0extras:message', 'utf8')
+        });
+        assert.strictEqual(writes.length, 2, 'the proxy answer and the channel registration');
+        assert.strictEqual(writes[0].channel, 'minecraft:register');
+        assert.deepStrictEqual(writes[0].data, proxyRegisterData());
+        assert.strictEqual(writes[1].channel, 'extras:register');
+        assert.deepStrictEqual(writes[1].data, encodeString(CHANNEL));
+        assert.strictEqual(attest.summary().registered, true);
+
+        const message = Buffer.from('v:cb say hi', 'utf8');
         const nonce = Buffer.from([1, 2]);
-        const expiry = Date.now() + 10000;
         const expiryBytes = Buffer.alloc(8);
-        expiryBytes.writeBigUInt64BE(BigInt(expiry), 0);
-        const signature = crypto.sign(null, Buffer.concat([nonce, expiryBytes, message]), privateKey);
-
-        const compressed = zlib.zstdCompressSync(message);
-        const payload = Buffer.concat([
-            Buffer.from([compressed.length]),
-            compressed,
-            signature,
-            hash16(raw),
-            nonce,
+        expiryBytes.writeBigUInt64BE(BigInt(Date.now() + 10000), 0);
+        const sign = (keyPair, rawKey, stamp = nonce) => Buffer.concat([
+            Buffer.from([0]),
+            crypto.sign(null, Buffer.concat([stamp, expiryBytes, message]), keyPair.privateKey),
+            hash16(rawKey),
+            stamp,
             expiryBytes
         ]);
+        const payload = sign({ privateKey }, raw);
+        const steve = crypto.randomUUID();
+        const framed = (uuid, body = payload) => Buffer.concat([
+            encodeString(CHANNEL),
+            Buffer.from(uuid.replace(/-/g, ''), 'hex'),
+            hash16(message),
+            body
+        ]);
 
-        attest.onPayload({ channel: CHANNEL, data: Buffer.concat([hash16(message), payload]) });
-        assert.strictEqual(attest.summary().payloads, 1);
-        assert.strictEqual(attest.summary().verified, 1, 'a signed line from a claimed key verifies');
-        assert.strictEqual(attest.recentFor('steve').length, 1, 'and it is filed under the claimed name');
+        // The payload can arrive before the line it belongs to.
+        client.emit('custom_payload', { channel: 'extras:message', data: framed(steve) });
+        assert.strictEqual(attest.summary().pending, 1, 'it waits for its line');
 
-        // The same payload again is a replay, not a second verified line.
-        attest.onPayload({ channel: CHANNEL, data: Buffer.concat([hash16(message), payload]) });
+        attest.noteLine('<Steve> v:cb say hi', { username: 'Steve', message: 'v:cb say hi', uuid: steve });
+        assert.strictEqual(attest.summary().verified, 1, 'a signed line from the claimed name verifies');
+        assert.strictEqual(attest.recentFor('steve').length, 1, 'and it is filed under that name');
+
+        // The same signature again is a replay, not a second verified line.
+        client.emit('custom_payload', { channel: 'extras:message', data: framed(steve) });
+        attest.noteLine('<Steve> v:cb say hi', { username: 'Steve', message: 'v:cb say hi', uuid: steve });
         assert.strictEqual(attest.summary().verified, 1, 'a replayed signature does not verify twice');
+        assert.strictEqual(attest.summary().replayed, 1);
+
+        // Steve's signature cannot verify a line printed under Alex's name.
+        const alex = crypto.randomUUID();
+        client.emit('custom_payload', { channel: 'extras:message', data: framed(alex, sign({ privateKey }, raw, Buffer.from([3, 4]))) });
+        attest.noteLine('<Alex> v:cb say hi', { username: 'Alex', message: 'v:cb say hi', uuid: alex });
+        assert.strictEqual(attest.summary().verified, 1, 'the name has to be the one the key claims');
+        assert.strictEqual(attest.summary().unclaimed, 1);
 
         // A key that claims nobody is valid but unclaimed.
         const other = crypto.generateKeyPairSync('ed25519');
         const otherRaw = other.publicKey.export({ type: 'spki', format: 'der' }).subarray(12);
         attest.applyManifests([{ key_to_claims: { [otherRaw.toString('base64')]: [] } }]);
-        const otherExpiry = Buffer.alloc(8);
-        otherExpiry.writeBigUInt64BE(BigInt(expiry), 0);
-        const otherSig = crypto.sign(null, Buffer.concat([nonce, otherExpiry, message]), other.privateKey);
-        const otherPayload = Buffer.concat([
-            Buffer.from([compressed.length]),
-            compressed,
-            otherSig,
-            hash16(otherRaw),
-            nonce,
-            otherExpiry
-        ]);
-        attest.onPayload({ channel: CHANNEL, data: Buffer.concat([hash16(message), otherPayload]) });
-        assert.strictEqual(attest.summary().unclaimed, 1, 'a valid signature nobody claims is not verified');
+        const nobody = crypto.randomUUID();
+        client.emit('custom_payload', {
+            channel: 'extras:message',
+            data: framed(nobody, sign(other, otherRaw))
+        });
+        attest.noteLine('<Nobody> v:cb say hi', { username: 'Nobody', message: 'v:cb say hi', uuid: nobody });
+        assert.strictEqual(attest.summary().unclaimed, 2, 'a valid signature nobody claims is not verified');
 
         attest.destroy();
     });

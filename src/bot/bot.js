@@ -464,6 +464,11 @@ class Bot extends EventEmitter {
         // client is recognised by identity instead of by removing handlers.
         const isCurrent = () => this.client === client;
 
+        // The proxy announces its plugin channels before the login packet, so
+        // the attestation listener has to be there from the start of the
+        // connection, not from 'login'.
+        this.attest?.bind(client);
+
         client.on('login', packet => {
             this.clearLoginWatchdog();
             this.noteEntityId(packet?.entityId);
@@ -607,7 +612,9 @@ class Bot extends EventEmitter {
 
         // Attestation payloads are matched to lines by a hash of the text, so
         // the line has to be offered even when it arrived unsigned.
-        this.attest?.noteLine(chat.line, chat.verified ? { username: chat.username, message: chat.message } : null);
+        this.attest?.noteLine(chat.line, chat.verified
+            ? { username: chat.username, message: chat.message, uuid: chat.uuid }
+            : null);
 
         if (chat.verified && chat.username && chat.uuid) {
             this.known.set(chat.username.toLowerCase(), chat.uuid);

@@ -6,6 +6,25 @@
 // The relayed blob is filed under a 16-byte SHA3-224 hash of the message text,
 // so a signature can be tied to the exact line it belongs to.
 //
+// The relay is the extras plugin, not a vanilla channel. Its protocol
+// (kso/extras-messaging-spec, messaging-lib) is:
+//
+//   1. the proxy sends `minecraft:register` listing the channels it can carry;
+//   2. the client answers with `minecraft:register` for `extras:register`,
+//      `extras:unregister` and `extras:message` - one plain UTF-8 list, names
+//      separated by NUL, no trailing NUL. Without that answer the proxy drops
+//      every extras packet the client sends, so the plugin never hears about
+//      the channel and nothing is ever relayed;
+//   3. the client sends `extras:register` with the channel name, a string whose
+//      last byte has 0x80 set instead of a length prefix;
+//   4. the server sends `extras:message` = channel string, 16-byte sender UUID,
+//      then the payload.
+//
+// The payload itself starts with the 16-byte content hash, followed by:
+// [1B compressed length][zstd message when compressed][64B signature]
+// [16B key hash][2B nonce][8B expiry]. The signature covers nonce, expiry and
+// the message, in that order.
+//
 // This module only receives and verifies. Without the server plugin there are no
 // payloads and every line is simply unsigned, which is not an error: it is the
 // answer for most servers. Nothing here changes who may run what command; it
@@ -19,20 +38,25 @@ const fs = require('node:fs');
 const path = require('node:path');
 const zlib = require('node:zlib');
 const { getJson } = require('./http');
+const { parseChatLine } = require('./minecraft/chat');
+const { normalizeUuid } = require('./minecraft/uuid');
 
 const CHANNEL = 'chat-attestation/v1:stream';
-// minecraft:register and minecraft:unregister were removed from the protocol in
-// 1.20.5 (protocol 766). A client that still sends one is not understood there,
-// and a proxy answers it by closing the connection - which is why a join on a
-// server that did not tolerate it ended a moment after the login. From 766 on a
-// channel needs no announcing.
+const MINECRAFT_REGISTER = 'minecraft:register';
+const EXTRAS_REGISTER = 'extras:register';
+const EXTRAS_UNREGISTER = 'extras:unregister';
+const EXTRAS_MESSAGE = 'extras:message';
+// The channels the extras plugin speaks. A proxy forwards a plugin message only
+// for a channel the client registered with it, so all three are registered
+// before the plugin can relay anything.
+const EXTRAS_CHANNELS = [EXTRAS_REGISTER, EXTRAS_UNREGISTER, EXTRAS_MESSAGE];
 const DEFAULT_MANIFEST_URL = 'https://optmstc.dev/key-manifest-v1.json';
-const LAST_REGISTER_PROTOCOL = 765;
 const HASH_BYTES = 16;
 const LINE_TTL_MS = 2 * 60 * 1000;
 const LINE_LIMIT = 800;
 const VERDICT_LIMIT = 80;
-const PENDING_TTL_MS = 10000;
+// A payload that arrives before the chat line it belongs to waits this long.
+const PENDING_TTL_MS = 60 * 1000;
 // Ed25519SubjectPublicKeyInfo header; the 32 raw key bytes follow it.
 const ED25519_SPKI = Buffer.from('302a300506032b6570032100', 'hex');
 
@@ -46,19 +70,34 @@ const STATUS = {
     UNSIGNED: 'unsigned'
 };
 
-// Whether this version still has the vanilla channel registration. Unknown data
-// means no: a packet nobody asked for is worth less than a connection.
-function hasLegacyRegister(version) {
-    try {
-        const protocol = require('minecraft-data')(version)?.version?.version;
-        return Number.isFinite(protocol) && protocol <= LAST_REGISTER_PROTOCOL;
-    } catch {
-        return false;
-    }
-}
-
 function hash16(buffer) {
     return crypto.createHash('sha3-224').update(buffer).digest().subarray(0, HASH_BYTES);
+}
+
+// The extras string format: ASCII bytes with the MSB of the last byte set. It
+// has no length prefix, so a channel name is 1-255 bytes.
+function encodeString(value) {
+    const bytes = Buffer.from(String(value), 'ascii');
+    if (!bytes.length || bytes.length > 255) throw new Error('an extras string is 1-255 ascii bytes');
+    bytes[bytes.length - 1] |= 0x80;
+    return bytes;
+}
+
+function readString(buffer, offset = 0) {
+    const bytes = [];
+    for (let index = offset; index < buffer.length; index++) {
+        const byte = buffer[index];
+        bytes.push(byte & 0x7f);
+        if (byte & 0x80) return { value: Buffer.from(bytes).toString('ascii'), offset: index + 1 };
+        if (bytes.length > 255) break;
+    }
+    return null;
+}
+
+// What the client answers the proxy's `minecraft:register` with. NUL separated,
+// no trailing NUL: an empty name is not a channel.
+function proxyRegisterData() {
+    return Buffer.from(EXTRAS_CHANNELS.join('\0'), 'utf8');
 }
 
 function rawPublicKey(raw) {
@@ -74,22 +113,9 @@ function rawPublicKey(raw) {
     }
 }
 
-// extras:message wraps the real channel name and the sender's UUID in front of
-// what chat-attestation sends: a length-prefixed ASCII string (the last byte
-// carries the 0x80 terminator bit), then 16 bytes of UUID, then the blob.
-function readPrefixedString(buffer, offset) {
-    const bytes = [];
-    for (let index = offset; index < buffer.length; index++) {
-        const byte = buffer[index];
-        bytes.push(byte & 0x7f);
-        if (byte & 0x80) return { value: Buffer.from(bytes).toString('ascii'), offset: index + 1 };
-        if (bytes.length > 255) break;
-    }
-    return null;
-}
-
 // [1B compressed length][zstd msg when compressed][64B sig][16B key hash]
-// [2B nonce][8B expiry]
+// [2B nonce][8B expiry]. A compressed message needs zstd to be readable, so on a
+// node without it the payload is reported as undecodable instead of invalid.
 function parsePayload(buffer) {
     if (!Buffer.isBuffer(buffer) || buffer.length < 91) return null;
 
@@ -134,42 +160,65 @@ class Attestation {
         this.manifestFile = this.config.manifestFile
             || (dataDir ? path.join(dataDir, 'key-manifest.json') : null);
 
-        // message hash (hex) -> { text, at }
+        // content hash (hex) -> { text, username, uuid, at }
         this.lines = new Map();
-        // message hash (hex) -> parsed payload waiting for its line
-        this.pending = new Map();
-        // key hash (hex) -> { raw, claims: Set, manifests: Set }
+        // `hash: sender uuid` -> { payload, sender, hex, at }, waiting for a line
+        this.payloads = new Map();
+        // key hash (hex) -> { raw, claims: Set }
         this.keys = new Map();
         // newest first
         this.verdicts = [];
         // signature -> when it was first seen, so a replay is recognised
         this.used = new Map();
 
-        this.stats = { payloads: 0, verified: 0, invalid: 0, unclaimed: 0, unknownKey: 0, expired: 0 };
+        this.stats = {
+            payloads: 0,
+            verified: 0,
+            invalid: 0,
+            unclaimed: 0,
+            unknownKey: 0,
+            expired: 0,
+            replayed: 0,
+            undecodable: 0
+        };
         this.started = false;
+        // The proxy announced its channels and the client answered.
+        this.handshaked = false;
+        // `extras:register` for our channel has been sent on this connection.
+        this.registered = false;
+        this.announced = [];
         this.client = null;
         this.listener = null;
         this.loading = null;
         this.lastLoad = null;
     }
 
-    // Registers the channel and listens for payloads. Safe to call on every
-    // login: a new connection gets its own listener and the old one is gone.
+    // Wires the channel listener before anything is sent, so the proxy's
+    // announcement is not missed. Called once per connection.
+    bind(client) {
+        if (!this.enabled || !client) return false;
+        if (this.client === client && this.listener) return true;
+
+        this.stop();
+        this.client = client;
+        this.listener = packet => this.onCustomPayload(packet);
+        client.on('custom_payload', this.listener);
+        this.started = true;
+        this.handshaked = false;
+        this.registered = false;
+        return true;
+    }
+
+    // Called on login: a connection whose handshake already completed gets its
+    // channel registration now.
     start() {
         if (!this.enabled) return false;
         const client = this.bot?.client;
         if (!client) return false;
+        if (this.client !== client) this.bind(client);
 
-        if (this.client === client && this.listener) {
-            this.register();
-            return true;
-        }
-
-        this.client = client;
-        this.listener = packet => this.onPayload(packet);
-        client.on('custom_payload', this.listener);
-        this.register();
         this.started = true;
+        if (this.handshaked) this.register();
         this.load().catch(error => this.logger?.warn?.(`attestation manifest: ${error.message}`));
         return true;
     }
@@ -181,36 +230,87 @@ class Attestation {
         this.client = null;
         this.listener = null;
         this.started = false;
+        this.handshaked = false;
+        this.registered = false;
     }
 
     destroy() {
         this.stop();
         this.lines.clear();
-        this.pending.clear();
+        this.payloads.clear();
         this.verdicts = [];
         this.used.clear();
     }
 
-    // Old and new ways to say "I understand this channel": minecraft:register
-    // for the vanilla mechanism, extras:register for the wrapper that carries
-    // the sender along with the payload.
+    // `extras:register` with the channel name, no length limit (the library's
+    // default of Short.MAX_VALUE omits that field). Once per connection.
     register() {
-        const version = this.bot?.client?.version || this.bot?.config?.minecraft?.version;
-        // On 1.20.5 and newer the vanilla registration no longer exists, so the
-        // packet is skipped instead of being sent into a protocol that does not
-        // have it. extras:register is the wrapper's own channel and is still a
-        // plain plugin message.
-        if (hasLegacyRegister(version)) {
-            const name = Buffer.from(`${CHANNEL}\0`, 'utf8');
-            this.bot.write?.('custom_payload', { channel: 'minecraft:register', data: name });
+        if (!this.enabled || !this.handshaked) return false;
+        this.bot.write?.('custom_payload', {
+            channel: EXTRAS_REGISTER,
+            data: encodeString(CHANNEL)
+        });
+        this.registered = true;
+        return true;
+    }
+
+    // The proxy lists the channels it can carry. Answering with the extras set is
+    // what makes it forward them - a plugin message for a channel the client did
+    // not register is dropped before it reaches the server.
+    onAnnouncement(data) {
+        const names = data.toString('utf8').split('\0').map(name => name.trim()).filter(Boolean);
+        this.announced = names;
+        if (!this.enabled || this.handshaked) return;
+        if (!EXTRAS_CHANNELS.every(channel => names.includes(channel))) return;
+
+        this.handshaked = true;
+        this.bot.write?.('custom_payload', {
+            channel: MINECRAFT_REGISTER,
+            data: proxyRegisterData()
+        });
+        this.register();
+        this.logger?.debug?.('attestation: extras channels registered');
+    }
+
+    onCustomPayload(packet) {
+        if (!this.enabled || !packet?.channel) return;
+        const data = Buffer.isBuffer(packet.data) ? packet.data : Buffer.from(packet.data || []);
+
+        if (packet.channel === MINECRAFT_REGISTER) return this.onAnnouncement(data);
+        if (packet.channel === EXTRAS_MESSAGE) return this.onExtrasMessage(data);
+        if (packet.channel === CHANNEL) return this.onBlob(data, null);
+    }
+
+    // extras:message = channel string, sender UUID, payload.
+    onExtrasMessage(data) {
+        const inner = readString(data, 0);
+        if (!inner || inner.value !== CHANNEL) return;
+        if (inner.offset + 16 > data.length) return;
+        this.onBlob(data.subarray(inner.offset + 16), data.subarray(inner.offset, inner.offset + 16));
+    }
+
+    onBlob(data, sender) {
+        if (!this.enabled || !Buffer.isBuffer(data)) return;
+        if (data.length < HASH_BYTES + 2) return;
+
+        const contentHash = data.subarray(0, HASH_BYTES);
+        const payload = parsePayload(data.subarray(HASH_BYTES));
+        if (!payload) {
+            if (data[HASH_BYTES] > 0 && typeof zlib.zstdDecompressSync !== 'function') this.stats.undecodable++;
+            else this.stats.invalid++;
+            return;
         }
 
-        const bytes = Buffer.from(CHANNEL, 'ascii');
-        bytes[bytes.length - 1] |= 0x80;
-        const data = Buffer.alloc(bytes.length + 2);
-        bytes.copy(data);
-        data.writeInt16BE(1115, bytes.length);
-        this.bot.write?.('custom_payload', { channel: 'extras:register', data });
+        this.stats.payloads++;
+        payload.sender = sender ? Buffer.from(sender) : null;
+        const hex = contentHash.toString('hex');
+        const senderUuid = normalizeUuid(payload.sender) || '';
+        // Two players can say the same words, so a payload is keyed by its
+        // sender as well as the hash. A line that already arrived answers here.
+        const cached = this.lines.get(`${hex}:${senderUuid}`);
+
+        if (cached) return this.finish(payload, cached, hex);
+        this.payloads.set(`${hex}:${senderUuid}`, { payload, sender: senderUuid, hex, at: Date.now() });
     }
 
     async load() {
@@ -277,114 +377,83 @@ class Attestation {
     // decorate the line differently, and the signature covers the message only.
     noteLine(line, parsed = null) {
         if (!this.enabled || !line) return;
-        const candidates = new Set([String(line)]);
-        if (parsed?.message) {
-            candidates.add(String(parsed.message));
-            candidates.add(String(line).trim());
-        }
-        for (const text of [...candidates]) {
-            const cut = text.lastIndexOf('› ');
-            if (cut !== -1) candidates.add(text.slice(cut + 2).trim());
-            const colon = text.indexOf(': ');
-            if (colon !== -1 && colon < 40) candidates.add(text.slice(colon + 2).trim());
-            const angle = text.lastIndexOf('> ');
-            if (angle !== -1) candidates.add(text.slice(angle + 2).trim());
+        const text = String(line);
+        const candidates = new Set([text]);
+        if (parsed?.message) candidates.add(String(parsed.message));
+        for (const candidate of [...candidates]) {
+            const cut = candidate.lastIndexOf('› ');
+            if (cut !== -1) candidates.add(candidate.slice(cut + 2).trim());
+            const colon = candidate.indexOf(': ');
+            if (colon !== -1 && colon < 40) candidates.add(candidate.slice(colon + 2).trim());
+            const angle = candidate.lastIndexOf('> ');
+            if (angle !== -1) candidates.add(candidate.slice(angle + 2).trim());
         }
 
+        // The sender is the packet's when it has one. A line a chat plugin
+        // reprinted carries only text, so the name is read back off it - the
+        // same fallback the reference client uses.
+        const extracted = parsed?.username ? null : parseChatLine(text);
+        const username = parsed?.username || extracted?.username || '';
+        const uuid = normalizeUuid(parsed?.uuid) || '';
+
         const now = Date.now();
-        for (const text of candidates) {
-            const clean = text.trim();
+        for (const candidate of candidates) {
+            const clean = candidate.trim();
             if (!clean) continue;
             const hex = hash16(Buffer.from(clean, 'utf8')).toString('hex');
-            if (!this.lines.has(hex)) this.lines.set(hex, { text: clean, at: now });
-            this.resolvePending(hex);
+            const record = { text: clean, username, uuid, at: now };
+            this.lines.set(`${hex}:${uuid}`, record);
+            this.drain(hex, record);
         }
         this.prune();
     }
 
-    resolvePending(hex) {
-        const waiting = this.pending.get(hex);
-        if (!waiting) return;
-        this.pending.delete(hex);
-        this.finish(waiting.payload, hex);
+    // A payload may only be spent on a line from the player who sent it, and a
+    // line without a uuid (a reprinted system line) may spend the newest payload
+    // for that text - but not one another player's own line is waiting for.
+    drain(hex, record) {
+        for (const [key, entry] of this.payloads) {
+            if (entry.hex !== hex) continue;
+            if (record.uuid && entry.sender && entry.sender !== record.uuid) continue;
+            if (!record.uuid && entry.sender && this.lines.has(`${hex}:${entry.sender}`)) continue;
+            this.payloads.delete(key);
+            this.finish(entry.payload, record, hex);
+        }
     }
 
     prune() {
         const now = Date.now();
         if (this.lines.size > LINE_LIMIT) {
             const old = [...this.lines.entries()]
-                .filter(([, value]) => now - value.at > LINE_TTL_MS)
                 .sort((a, b) => a[1].at - b[1].at);
-            for (const [hex] of old.slice(0, this.lines.size - LINE_LIMIT)) this.lines.delete(hex);
+            for (const [key] of old.slice(0, this.lines.size - LINE_LIMIT)) this.lines.delete(key);
+        }
+        for (const [key, entry] of this.payloads) {
+            if (now - entry.at > PENDING_TTL_MS) this.payloads.delete(key);
         }
         for (const [hex, id] of this.used) {
             if (now - id > 60 * 60 * 1000) this.used.delete(hex);
         }
     }
 
-    onPayload(packet) {
-        if (!this.enabled || !packet?.data) return;
-        const data = Buffer.isBuffer(packet.data) ? packet.data : Buffer.from(packet.data);
-
-        let blob = null;
-        let sender = null;
-
-        if (packet.channel === CHANNEL) {
-            blob = data;
-        } else if (packet.channel === 'extras:message') {
-            const inner = readPrefixedString(data, 0);
-            if (!inner || inner.value !== CHANNEL) return;
-            if (inner.offset + 16 > data.length) return;
-            sender = data.subarray(inner.offset, inner.offset + 16);
-            blob = data.subarray(inner.offset + 16);
-        } else {
-            return;
-        }
-
-        if (blob.length < HASH_BYTES + 2) return;
-        const contentHash = blob.subarray(0, HASH_BYTES);
-        const payload = parsePayload(blob.subarray(HASH_BYTES));
-        if (!payload) {
-            this.stats.invalid++;
-            return;
-        }
-
-        this.stats.payloads++;
-        const hex = contentHash.toString('hex');
-        payload.sender = sender;
-        this.finish(payload, hex);
-    }
-
-    finish(payload, contentHashHex) {
-        const hex = contentHashHex;
-        const cached = this.lines.get(hex);
-
+    finish(payload, record, contentHashHex) {
         // Not compressed: the message travels with the payload and no line is
         // needed to verify it. Compressed: the text has to come from the cache.
-        if (!payload.message) {
-            if (!cached) {
-                if (!this.pending.has(hex)) {
-                    this.pending.set(hex, { payload, at: Date.now() });
-                    setTimeout(() => this.pending.delete(hex), PENDING_TTL_MS).unref?.();
-                }
-                return;
-            }
-            payload.message = Buffer.from(cached.text, 'utf8');
-        }
+        if (!payload.message) payload.message = Buffer.from(record.text, 'utf8');
 
-        const verdict = this.verify(payload);
+        const verdict = this.verify(payload, record.username);
         const text = payload.message.toString('utf8');
-        const record = {
+        this.verdicts.unshift({
             at: Date.now(),
             status: verdict.status,
             text,
             key: payload.keyHash.toString('hex'),
             claimed: verdict.claimed,
             expiry: payload.expiry,
-            sender: payload.sender ? payload.sender.toString('hex') : null
-        };
-
-        this.verdicts.unshift(record);
+            sender: payload.sender ? normalizeUuid(payload.sender) : null,
+            senderName: record.username || null,
+            hash: contentHashHex
+        });
         if (this.verdicts.length > VERDICT_LIMIT) this.verdicts.length = VERDICT_LIMIT;
 
         if (verdict.status === STATUS.VERIFIED) this.stats.verified++;
@@ -392,11 +461,12 @@ class Attestation {
         else if (verdict.status === STATUS.UNVERIFIED) this.stats.unclaimed++;
         else if (verdict.status === STATUS.NO_KEY) this.stats.unknownKey++;
         else if (verdict.status === STATUS.EXPIRED) this.stats.expired++;
+        else if (verdict.status === STATUS.STALE) this.stats.replayed++;
 
         this.logger?.debug?.(`attestation: ${verdict.status} for "${text.slice(0, 60)}"`);
     }
 
-    verify(payload) {
+    verify(payload, senderName) {
         const keyHex = payload.keyHash.toString('hex');
 
         if (Date.now() > payload.expiry) return { status: STATUS.EXPIRED, claimed: null };
@@ -422,8 +492,11 @@ class Attestation {
 
         this.used.set(signatureHex, Date.now());
         const claimed = [...entry.claims];
+        // A valid signature is not a verified name: the key has to claim the name
+        // the line came from. That is what the manifest is for.
+        const named = Boolean(senderName) && claimed.includes(String(senderName).toLowerCase());
         return {
-            status: claimed.length ? STATUS.VERIFIED : STATUS.UNVERIFIED,
+            status: named ? STATUS.VERIFIED : STATUS.UNVERIFIED,
             claimed: claimed.length ? claimed : null
         };
     }
@@ -434,7 +507,7 @@ class Attestation {
         const key = String(name || '').toLowerCase();
         if (!key) return [];
         return this.verdicts
-            .filter(record => (record.claimed || []).includes(key))
+            .filter(record => (record.claimed || []).includes(key) || record.senderName?.toLowerCase() === key)
             .slice(0, limit);
     }
 
@@ -442,9 +515,11 @@ class Attestation {
         return {
             enabled: this.enabled,
             started: this.started,
+            handshaked: this.handshaked,
+            registered: this.registered,
             keys: this.keys.size,
             loadedAt: this.lastLoad,
-            pending: this.pending.size,
+            pending: this.payloads.size,
             ...this.stats
         };
     }
@@ -454,8 +529,10 @@ module.exports = {
     Attestation,
     STATUS,
     CHANNEL,
-    hasLegacyRegister,
+    EXTRAS_CHANNELS,
+    encodeString,
+    readString,
+    proxyRegisterData,
     hash16,
-    parsePayload,
-    readPrefixedString
+    parsePayload
 };
