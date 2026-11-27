@@ -6,14 +6,14 @@ const mc = require('minecraft-protocol');
 const { chatTextFromPacket, chatEventFromPacket, languageFor, parseChatLine } = require('../minecraft/chat');
 const { normalizeUuid, offlineUuid } = require('../minecraft/uuid');
 const { playerInfoEntries } = require('../minecraft/players');
-const { resolveRoute, serverLabel } = require('../minecraft/address');
+const { dialTargets, resolveRoute, serverLabel } = require('../minecraft/address');
 const { listedRoute } = require('../discovery');
 const { pickVersion } = require('../minecraft/version');
 const { Core } = require('../core');
 const { ClickTokens } = require('../clicktokens');
 const { SelfCare } = require('../selfcare');
 const { BotCSpy } = require('../botcspy');
-const { Warp } = require('../warp');
+const { Warp, clientGone } = require('../warp');
 const { Tor } = require('../tor');
 const { FilterGuard } = require('../filterguard');
 const { IpLookup } = require('../iplookup');
@@ -253,6 +253,10 @@ class Bot extends EventEmitter {
         const version = pickVersion({ server, config: this.config });
         if (version) options.version = version;
 
+        // The socket the direct path opens before the client exists, so a client
+        // that cannot be built does not leave it behind.
+        let socket = null;
+
         // A server that has filtered the bot once sees a different address from
         // then on: every connection goes through the WARP proxy, which is what
         // the filter guard turns over. Tor is only the way in after an attempt
@@ -270,13 +274,27 @@ class Bot extends EventEmitter {
                 `through the WARP proxy at ${this.warp.proxyUrl}`
             );
         } else {
-            // The address is already resolved, so the client must not resolve it
-            // again. Its own path asks for the SRV record a second time and then
-            // dials the record's name with the trailing dot still on it, which
-            // does not resolve on Windows - the server never gets a socket.
-            options.connect = client => client.setSocket(
-                net.connect({ host: target.host, port: target.port })
-            );
+            // Dial an address that can actually be reached, not just the name the
+            // route resolved to. hcesaropz.dev's SRV record points at
+            // kaboom.hcesaropz.dev, which has only an AAAA record, while the name
+            // players type still has an A record: dialling the record's name hangs
+            // on a machine with no IPv6 route, which is a connection that never
+            // gets in on some servers and not others.
+            const dials = await dialTargets({ route: target, host: server.host, port: server.port });
+            if (this.destroyed) return;
+            if (!dials.length) throw new Error(`no address resolves for ${label}`);
+            if (dials[0].host !== target.host) {
+                this.log.info(`${label} is dialled at ${dials[0].host}:${dials[0].port}`);
+            }
+            socket = await this.connectFirst(dials);
+            if (this.destroyed) {
+                socket?.destroy();
+                return;
+            }
+            if (!socket) throw new Error(`no address of ${label} answered`);
+            // The socket is already connected, so the client has to be handed one
+            // whose connect event still comes (see attachSocket).
+            options.connect = client => this.attachSocket(client, socket);
             this.log.info(`connecting to ${label} as ${server.username}`);
         }
 
@@ -284,6 +302,7 @@ class Bot extends EventEmitter {
         try {
             client = mc.createClient(options);
         } catch (error) {
+            socket?.destroy();
             this.log.error(`createClient failed: ${error.message}`);
             this.scheduleReconnect();
             return;
@@ -294,6 +313,70 @@ class Bot extends EventEmitter {
         this.core?.bindClient(client);
         this.cspy?.bind(client);
         this.armLoginWatchdog(client);
+    }
+
+    // A socket to the first address that answers. Every target is an address
+    // already, so a family this machine cannot reach costs one failed attempt
+    // instead of the whole connection.
+    connectFirst(dials) {
+        const timeoutMs = positive(this.connection.connectTimeoutMs, 5000);
+        return new Promise(resolve => {
+            let index = 0;
+
+            const attempt = () => {
+                const dial = dials[index];
+                if (!dial) return resolve(null);
+                index += 1;
+
+                const socket = net.connect({ host: dial.host, port: dial.port });
+                let settled = false;
+                let timer = null;
+
+                const finish = ok => {
+                    if (settled) return;
+                    settled = true;
+                    if (timer) clearTimeout(timer);
+                    socket.removeListener('connect', onConnect);
+                    socket.removeListener('error', onError);
+                    if (ok) return resolve(socket);
+                    socket.destroy();
+                    attempt();
+                };
+                const onConnect = () => finish(true);
+                const onError = error => {
+                    this.log.debug(`no answer from ${dial.host}:${dial.port} (${error.code || error.message})`);
+                    finish(false);
+                };
+
+                timer = setTimeout(() => {
+                    this.log.debug(`no answer from ${dial.host}:${dial.port} in ${timeoutMs}ms`);
+                    finish(false);
+                }, timeoutMs);
+                timer.unref?.();
+
+                socket.once('connect', onConnect);
+                socket.once('error', onError);
+            };
+
+            attempt();
+        });
+    }
+
+    // The socket was connected before the client existed, so the connect event it
+    // waits for has come and gone - the protocol handlers are attached only after
+    // options.connect returns. Emitting it on the next tick lands on them, which
+    // is the same hand-off the WARP proxy makes.
+    attachSocket(client, socket) {
+        if (!socket || socket.destroyed || clientGone(client)) {
+            socket?.destroy();
+            return false;
+        }
+        client.setSocket(socket);
+        setImmediate(() => {
+            if (!clientGone(client)) client.emit('connect');
+        });
+        socket.resume?.();
+        return true;
     }
 
     // A connection that never answered is not a login problem: the address is

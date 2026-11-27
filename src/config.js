@@ -61,7 +61,10 @@ function defaults() {
                 // A server that takes the socket and then says nothing leaves the
                 // bot "connecting" forever; this is how long it waits for the
                 // login packet before the attempt is failed and retried.
-                loginTimeoutMs: 30000
+                loginTimeoutMs: 30000,
+                // How long one address of a server gets to accept a socket
+                // before the next one (IPv4 first) is tried.
+                connectTimeoutMs: 5000
             }
         },
         bot: {
@@ -431,6 +434,7 @@ function loadConfig(configPath = process.env.VBOT_CONFIG || path.join(ROOT, 'con
         Number(connection.maxReconnectDelayMs) || 60000
     );
     connection.maxAttempts = Math.max(0, Number(connection.maxAttempts) || 0);
+    connection.connectTimeoutMs = Math.max(500, Number(connection.connectTimeoutMs) || 5000);
 
     return config;
 }

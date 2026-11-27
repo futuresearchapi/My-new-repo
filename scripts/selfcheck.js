@@ -430,6 +430,62 @@ async function main() {
         );
     });
 
+    await check('a dial target is an address this machine can reach', async () => {
+        const { dialTargets } = require('../src/minecraft/address');
+        const lookup = name => {
+            if (name === 'srv.example') return Promise.resolve([{ address: '2001:db8::1', family: 6 }]);
+            if (name === 'typed.example') {
+                return Promise.resolve([
+                    { address: '2001:db8::2', family: 6 },
+                    { address: '203.0.113.5', family: 4 }
+                ]);
+            }
+            return Promise.resolve([]);
+        };
+
+        // hcesaropz.dev all over again: the route resolves to an IPv6-only name
+        // while the name players type has IPv4, and the address that can be
+        // reached is tried first.
+        assert.deepStrictEqual(
+            await dialTargets({
+                route: { host: 'srv.example', port: 25565 },
+                host: 'typed.example',
+                port: 25565,
+                lookup
+            }),
+            [
+                { host: '203.0.113.5', port: 25565, family: 4 },
+                { host: '2001:db8::1', port: 25565, family: 6 },
+                { host: '2001:db8::2', port: 25565, family: 6 }
+            ],
+            'every IPv4 address is dialled before any IPv6 one'
+        );
+
+        // A literal address needs no lookup, and a name that resolves to nothing
+        // adds nothing.
+        assert.deepStrictEqual(
+            await dialTargets({
+                route: { host: '198.51.100.7', port: 25565 },
+                host: '198.51.100.7',
+                port: 25565,
+                lookup: async () => []
+            }),
+            [{ host: '198.51.100.7', port: 25565, family: 4 }]
+        );
+        assert.deepStrictEqual(await dialTargets({ host: 'gone.example', port: 25565, lookup }), []);
+    });
+
+    await check('the channel registration is not sent where the protocol dropped it', () => {
+        const { hasLegacyRegister } = require('../src/attest');
+        // minecraft:register/unregister were removed in 1.20.5; a proxy closes
+        // the connection over one, which is how a join on some servers ended a
+        // moment after the login.
+        assert.strictEqual(hasLegacyRegister('1.20.4'), true);
+        assert.strictEqual(hasLegacyRegister('1.21.8'), false);
+        assert.strictEqual(hasLegacyRegister('26.1'), false);
+        assert.strictEqual(hasLegacyRegister('not-a-version'), false, 'an unknown version is not worth a packet');
+    });
+
     await check('tor is the fallback route with a pinned exit country', async () => {
         const { torrcFor, Tor } = require('../src/tor');
 

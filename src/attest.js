@@ -21,7 +21,13 @@ const zlib = require('node:zlib');
 const { getJson } = require('./http');
 
 const CHANNEL = 'chat-attestation/v1:stream';
+// minecraft:register and minecraft:unregister were removed from the protocol in
+// 1.20.5 (protocol 766). A client that still sends one is not understood there,
+// and a proxy answers it by closing the connection - which is why a join on a
+// server that did not tolerate it ended a moment after the login. From 766 on a
+// channel needs no announcing.
 const DEFAULT_MANIFEST_URL = 'https://optmstc.dev/key-manifest-v1.json';
+const LAST_REGISTER_PROTOCOL = 765;
 const HASH_BYTES = 16;
 const LINE_TTL_MS = 2 * 60 * 1000;
 const LINE_LIMIT = 800;
@@ -39,6 +45,17 @@ const STATUS = {
     STALE: 'replayed',
     UNSIGNED: 'unsigned'
 };
+
+// Whether this version still has the vanilla channel registration. Unknown data
+// means no: a packet nobody asked for is worth less than a connection.
+function hasLegacyRegister(version) {
+    try {
+        const protocol = require('minecraft-data')(version)?.version?.version;
+        return Number.isFinite(protocol) && protocol <= LAST_REGISTER_PROTOCOL;
+    } catch {
+        return false;
+    }
+}
 
 function hash16(buffer) {
     return crypto.createHash('sha3-224').update(buffer).digest().subarray(0, HASH_BYTES);
@@ -178,8 +195,15 @@ class Attestation {
     // for the vanilla mechanism, extras:register for the wrapper that carries
     // the sender along with the payload.
     register() {
-        const name = Buffer.from(`${CHANNEL}\0`, 'utf8');
-        this.bot.write?.('custom_payload', { channel: 'minecraft:register', data: name });
+        const version = this.bot?.client?.version || this.bot?.config?.minecraft?.version;
+        // On 1.20.5 and newer the vanilla registration no longer exists, so the
+        // packet is skipped instead of being sent into a protocol that does not
+        // have it. extras:register is the wrapper's own channel and is still a
+        // plain plugin message.
+        if (hasLegacyRegister(version)) {
+            const name = Buffer.from(`${CHANNEL}\0`, 'utf8');
+            this.bot.write?.('custom_payload', { channel: 'minecraft:register', data: name });
+        }
 
         const bytes = Buffer.from(CHANNEL, 'ascii');
         bytes[bytes.length - 1] |= 0x80;
@@ -426,4 +450,12 @@ class Attestation {
     }
 }
 
-module.exports = { Attestation, STATUS, CHANNEL, hash16, parsePayload, readPrefixedString };
+module.exports = {
+    Attestation,
+    STATUS,
+    CHANNEL,
+    hasLegacyRegister,
+    hash16,
+    parsePayload,
+    readPrefixedString
+};
