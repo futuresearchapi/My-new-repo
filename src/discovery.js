@@ -9,6 +9,7 @@
 
 const net = require('node:net');
 const { randomName } = require('./config');
+const { isOnion } = require('./minecraft/address');
 
 const DEFAULT_URL = 'https://api.optmstc.dev/server-list/v1/servers';
 const FETCH_TIMEOUT_MS = 10000;
@@ -268,6 +269,9 @@ async function discoverServers({ config, logger = null, fetchImpl = globalThis.f
         }
 
         config.minecraft.servers = config.minecraft.servers.filter(server => {
+            // An onion address is not something the list can carry: it is the
+            // operator's own way in, so being unlisted says nothing about it.
+            if (isOnion(server?.host)) return true;
             const key = addressKey(server?.host, server?.port);
             // A server that cannot be matched at all is left to the config
             // validation, not dropped here.

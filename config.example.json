@@ -1,6 +1,15 @@
 {
   "minecraft": {
-    "servers": [],
+    "servers": [
+      {
+        "id": "onionboom",
+        "enabled": true,
+        "host": "onionboomvvlc44qd3rfqyyeqj6wktvdl5xdvalmqph2rz3b3sopjsid.onion",
+        "port": 25565,
+        "randomName": true,
+        "auth": "offline"
+      }
+    ],
     "discovery": {
       "enabled": true,
       "url": "https://api.optmstc.dev/server-list/v1/servers",

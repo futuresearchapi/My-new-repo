@@ -6,7 +6,7 @@ const mc = require('minecraft-protocol');
 const { chatTextFromPacket, chatEventFromPacket, languageFor, parseChatLine } = require('../minecraft/chat');
 const { normalizeUuid, offlineUuid } = require('../minecraft/uuid');
 const { playerInfoEntries } = require('../minecraft/players');
-const { dialTargets, resolveRoute, serverLabel } = require('../minecraft/address');
+const { dialTargets, isOnion, resolveRoute, serverLabel } = require('../minecraft/address');
 const { listedRoute } = require('../discovery');
 const { pickVersion } = require('../minecraft/version');
 const { Core } = require('../core');
@@ -176,6 +176,13 @@ class Bot extends EventEmitter {
         return this.config.minecraft.connection;
     }
 
+    // An .onion name only means anything inside Tor: nothing can look it up and
+    // no direct socket can reach it. There the tunnel is not a fallback to try
+    // after a failure, it is the only way in, and every attempt uses it.
+    get needsTor() {
+        return isOnion(this.server?.host);
+    }
+
     // A new WARP address is a new address, but the login name is still the one
     // the server filtered, so a bot that was handed a random name rolls a fresh
     // one for the next session. A name picked in config is the bot's identity
@@ -256,6 +263,17 @@ class Bot extends EventEmitter {
         // The socket the direct path opens before the client exists, so a client
         // that cannot be built does not leave it behind.
         let socket = null;
+
+        // An onion address has no route other than the tunnel, so it is taken
+        // from the start instead of after an attempt that could not even be
+        // dialled - and a config with tor off says so plainly rather than
+        // looping on a name that will never resolve.
+        if (this.needsTor) {
+            if (!this.tor?.enabled) {
+                throw new Error(`${label} is an .onion address, which only Tor can reach; enable tor in the config`);
+            }
+            this.proxyMode = 'tor';
+        }
 
         // A server that has filtered the bot once sees a different address from
         // then on: every connection goes through the WARP proxy, which is what
@@ -385,7 +403,20 @@ class Bot extends EventEmitter {
     // being tried, the next attempt goes back to WARP (or a direct connection)
     // instead of looping on a route that does not work either.
     tryTor(reason) {
-        if (!this.tor?.enabled || this.destroyed) return false;
+        if (this.destroyed) return false;
+
+        // There is no second route for an onion name: a failure through the
+        // tunnel is just a failure, and the next attempt goes through it again
+        // instead of trying an address that does not exist.
+        if (this.needsTor) {
+            this.proxyMode = 'tor';
+            if (!this.tor?.enabled) {
+                this.log.warn(`${reason}; ${this.server.host} is an .onion address, which needs tor, and tor is off`);
+            }
+            return false;
+        }
+
+        if (!this.tor?.enabled) return false;
 
         if (this.proxyMode === 'tor') {
             this.proxyMode = null;

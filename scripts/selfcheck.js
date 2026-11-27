@@ -475,6 +475,128 @@ async function main() {
         assert.deepStrictEqual(await dialTargets({ host: 'gone.example', port: 25565, lookup }), []);
     });
 
+    await check('an .onion address is reached through tor and nowhere else', async () => {
+        const { EventEmitter } = require('node:events');
+        const mc = require('minecraft-protocol');
+        const { isOnion, resolveRoute } = require('../src/minecraft/address');
+
+        const onion = 'onionboomvvlc44qd3rfqyyeqj6wktvdl5xdvalmqph2rz3b3sopjsid.onion';
+        // This check runs before the run's own store is opened, and a bot only
+        // needs one of its own to be built.
+        const onionStore = new Store(path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'vbot-onion-')), 'vbot.sqlite')).open();
+        assert.strictEqual(isOnion(`${onion}.`), true, 'the trailing dot is not part of the name');
+        assert.strictEqual(isOnion('example.com'), false);
+
+        // Nothing is looked up: a name only Tor can resolve is handed to the
+        // tunnel exactly as it was written.
+        assert.deepStrictEqual(
+            await resolveRoute({
+                host: onion,
+                port: 25565,
+                lookupHost: async () => { throw new Error('an .onion name was looked up'); }
+            }),
+            { host: onion, port: 25565, fakeHost: onion, via: 'onion' }
+        );
+
+        const onionBot = new Bot({
+            server: { id: 'onion', host: onion, port: 25565, username: 'vbot', auth: 'offline' },
+            config: loadConfig(examplePath),
+            store: onionStore,
+            permissions: {},
+            registry: { dispatch: async () => {} },
+            logger
+        });
+        const through = [];
+        onionBot.tor = {
+            enabled: true,
+            country: '',
+            attach: async (client, target) => { through.push(target); return true; }
+        };
+        // WARP is on, and it is still not the route: it cannot resolve the name.
+        onionBot.warp = {
+            enabled: true,
+            proxyUrl: 'socks5h://127.0.0.1:25344',
+            attach: async () => { throw new Error('an .onion went through WARP'); }
+        };
+
+        const original = mc.createClient;
+        let options = null;
+        let client = null;
+        mc.createClient = value => {
+            options = value;
+            client = new EventEmitter();
+            return client;
+        };
+        try {
+            await onionBot.open();
+            assert.ok(options, 'a client was built');
+            assert.strictEqual(options.host, onion, 'the tunnel is asked for the name itself');
+            assert.strictEqual(options.fakeHost, onion);
+            assert.strictEqual(await options.connect(client), true, 'the client is handed to tor');
+
+            // A failure inside the tunnel is not a reason to dial a name that
+            // does not exist: the next attempt uses the tunnel again.
+            assert.strictEqual(onionBot.proxyMode, 'tor', 'tor is the route from the first attempt');
+            assert.strictEqual(onionBot.tryTor('no answer'), false);
+            assert.strictEqual(onionBot.proxyMode, 'tor', 'the next attempt goes through tor again');
+        } finally {
+            mc.createClient = original;
+            onionBot.clearLoginWatchdog();
+        }
+        assert.deepStrictEqual(
+            through,
+            [{ host: onion, port: 25565, fakeHost: onion, via: 'onion' }],
+            'the tunnel is the only route taken'
+        );
+
+        // With tor turned off there is no attempt at all, and the reason says so.
+        const noTor = new Bot({
+            server: { id: 'onion-off', host: onion, port: 25565, username: 'vbot', auth: 'offline' },
+            config: loadConfig(examplePath),
+            store: onionStore,
+            permissions: {},
+            registry: { dispatch: async () => {} },
+            logger
+        });
+        noTor.tor = { enabled: false };
+        noTor.warp = { enabled: true, proxyUrl: 'socks5h://127.0.0.1:25344', attach: async () => true };
+        await assert.rejects(() => noTor.open(), /only Tor can reach/);
+        noTor.clearLoginWatchdog();
+        onionStore.close();
+    });
+
+    await check('an .onion server is never dropped for not being on the list', async () => {
+        const { discoverServers } = require('../src/discovery');
+        const onion = 'onionboomvvlc44qd3rfqyyeqj6wktvdl5xdvalmqph2rz3b3sopjsid.onion';
+
+        const config = loadConfig(tmpConfig({
+            minecraft: {
+                servers: [{ id: 'onionboom', host: onion, port: 25565, randomName: true }],
+                discovery: { enabled: true }
+            }
+        }));
+        await discoverServers({
+            config,
+            fetchImpl: async () => ({
+                ok: true,
+                status: 200,
+                // A list with something on it still prunes; nothing on it can
+                // ever be this server.
+                text: async () => JSON.stringify([{
+                    hostname: 'premium.example.',
+                    port: 25565,
+                    metadata: { premium: true, down: false, auth_plugin: null, alternative_authenticator: null },
+                    raw: { address: 'premium.example', forced_hostname: null }
+                }])
+            })
+        });
+        assert.deepStrictEqual(
+            config.minecraft.servers.map(server => server.id),
+            ['onionboom'],
+            'the list cannot know an onion address, so it cannot prune it'
+        );
+    });
+
     await check('the channel registration is not sent where the protocol dropped it', () => {
         const { hasLegacyRegister } = require('../src/attest');
         // minecraft:register/unregister were removed in 1.20.5; a proxy closes

@@ -38,6 +38,14 @@ function cleanHost(value) {
     return String(value || '').trim().replace(/\.+$/, '').toLowerCase();
 }
 
+// A v3 onion name does not exist in DNS at all: there is no address for this
+// machine to look up, no SRV record to follow and nothing to dial. Only Tor can
+// turn the name into a meeting point, which is why such a server is never
+// connected to directly.
+function isOnion(host) {
+    return cleanHost(host).endsWith('.onion');
+}
+
 // Where to dial, and nothing else: the name to say hello with stays the caller's
 // business. A non-default port is the operator saying exactly where to go, and
 // an IP has nothing to look up.
@@ -134,6 +142,12 @@ async function resolveRoute({ host, port, fakeHost, listed = null, lookupHost = 
     const number = Number(port) > 0 ? Math.floor(Number(port)) : DEFAULT_PORT;
     const typed = cleanHost(fakeHost);
 
+    // An onion name is dialled as written, through Tor, with no lookup of any
+    // kind: asking DNS about it only costs time and can never answer.
+    if (isOnion(name)) {
+        return { host: name, port: number, fakeHost: typed || name, via: 'onion' };
+    }
+
     if (listed && listed.host) {
         const resolved = await lookupHost(listed.host);
         return {
@@ -168,6 +182,7 @@ module.exports = {
     canResolve,
     cleanHost,
     dialTargets,
+    isOnion,
     lookupAddresses,
     resolveRoute,
     resolveServerAddress,
