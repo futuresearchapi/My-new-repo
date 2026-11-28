@@ -11,7 +11,6 @@ const { BotManager } = require('./bot/manager');
 const { attachConsole } = require('./console');
 const { createDiscordBridge } = require('./discord');
 const { discoverServers } = require('./discovery');
-const { unseal } = require('./secure');
 
 async function main() {
     let config;
@@ -32,16 +31,9 @@ async function main() {
     // cannot be read only costs the run those extra servers.
     await discoverServers({ config, logger });
 
-    // The committed database is sealed; the plaintext only exists while the bot
-    // runs and is removed again by scripts/checkpoint.js before it is pushed.
+    // The database file is committed so the bot keeps its state between runs:
+    // scripts/checkpoint.js flushes it before the workflow pushes it.
     const storePath = path.resolve(__dirname, '..', config.storage.path);
-    const sealed = unseal(storePath, process.env.VBOT_DATA_KEY);
-    if (sealed.state === 'locked') {
-        logger.error(`${config.storage.path} is encrypted; set VBOT_DATA_KEY to the passphrase it was sealed with`);
-        process.exit(1);
-    }
-    if (sealed.state === 'decrypted') logger.info('decrypted the stored data with VBOT_DATA_KEY');
-
     const store = new Store(storePath).open();
     const permissions = new Permissions({ config, store, logger });
     const tokens = new Tokens({ keys: config.permissions.keys, logger });

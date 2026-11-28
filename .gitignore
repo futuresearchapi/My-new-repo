@@ -11,11 +11,5 @@ config.json
 *.log
 .DS_Store
 
-# The plaintext database never goes into git: the workflow commits the sealed
-# data/vbot.sqlite.enc that scripts/checkpoint.js writes instead.
-data/*.sqlite
-data/*.sqlite-wal
-data/*.sqlite-shm
-
 # Tor's DataDirectory and the torrc generated for it: machine state, not data.
 data/tor/

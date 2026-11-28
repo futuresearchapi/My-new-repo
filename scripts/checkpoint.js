@@ -1,14 +1,12 @@
 'use strict';
 
-// Flushes the write-ahead log into the database file, then seals it so the
-// committed data/vbot.sqlite.enc cannot be read without VBOT_DATA_KEY.
-// The plaintext file is gitignored either way; without the key nothing is
-// sealed, so a run with no secret persists nothing rather than leaking it.
+// Flushes the write-ahead log into the database file so the copy the workflow
+// commits is complete and consistent. The database itself is committed as
+// data/vbot.sqlite, so nothing needs to be written alongside it here.
 
 const fs = require('node:fs');
 const path = require('node:path');
 const { Store } = require('../src/db');
-const { seal, sealedPath } = require('../src/secure');
 
 const ROOT = path.join(__dirname, '..');
 const dbPath = path.resolve(ROOT, process.env.VBOT_DB || 'data/vbot.sqlite');
@@ -24,11 +22,4 @@ store.close();
 
 console.log(`checkpointed ${dbPath} (${fs.statSync(dbPath).size} bytes)`);
 
-const sealed = seal(dbPath, process.env.VBOT_DATA_KEY);
-if (sealed) {
-    console.log(`sealed ${path.relative(ROOT, sealed)} (${fs.statSync(sealed).size} bytes); plaintext removed`);
-} else {
-    console.log(`VBOT_DATA_KEY is not set; ${path.relative(ROOT, dbPath)} stays unsealed and is not committed`);
-}
-
-module.exports = { dbPath, sealedPath };
+module.exports = { dbPath };
