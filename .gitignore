@@ -11,8 +11,9 @@ config.json
 *.log
 .DS_Store
 
-# The database itself is committed by the bot workflow so state persists
-# between runs; only the write-ahead log and shared-memory files are ignored.
+# The plaintext database never goes into git: the workflow commits the sealed
+# data/vbot.sqlite.enc that scripts/checkpoint.js writes instead.
+data/*.sqlite
 data/*.sqlite-wal
 data/*.sqlite-shm
 
