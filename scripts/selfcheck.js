@@ -985,6 +985,58 @@ async function main() {
         core.destroy();
     });
 
+    await check('a cube confirmed by position fills the area through itself', async () => {
+        const { Core } = require('../src/core');
+        const sent = [];
+        const writes = [];
+        const coreBot = {
+            client: { version: '26.1' },
+            position: { x: 10.7, y: 64, z: -3.2 },
+            server: { username: 'tester' },
+            destroyed: false,
+            sendChat: command => (sent.push(command), true),
+            write: (name, payload) => (writes.push({ name, payload }), true)
+        };
+        const core = new Core({
+            bot: coreBot,
+            config: {
+                enabled: true,
+                area: { size: 16, y: -30 },
+                joinRtp: false,
+                minicore: { method: 'fill' },
+                refill: { enabled: true, intervalMs: 50 }
+            },
+            logger
+        });
+
+        core.onReady();
+        assert.strictEqual(sent.length, 1, 'the cube goes out as chat when no core is standing');
+        assert.strictEqual(core.ready, false, 'an unconfirmed chat fill is not the area');
+
+        // The server is behind a proxy and answers with 1.21.4 state ids: on a
+        // 26.1 client 13534 is a birch fence gate, not a command block. The
+        // fill still put the cube down, and the position is what says so.
+        const old = require('minecraft-data')('1.21.4').blocksByName.repeating_command_block.defaultState;
+        const box = core.fillItem.current();
+        const section = { x: box.min.x >> 4, y: box.min.y >> 4, z: box.min.z >> 4 };
+        const records = box.cells.map(cell =>
+            ((old << 12) | (((cell.x & 15) << 8) | ((cell.z & 15) << 4) | (cell.y & 15))) >>> 0
+        );
+        core.onMultiBlockChange({ chunkCoordinates: section, records });
+        assert.strictEqual(core.fillItem.needsFill(), false, 'the cube is confirmed by position');
+
+        // The area is filled through the cube once the server shows it, not
+        // called alive while it is still empty.
+        await new Promise(resolve => setTimeout(resolve, 700));
+        assert.strictEqual(core.ready, true, 'the area fill has landed');
+        assert.strictEqual(core.aliveCount(), 4096, 'the whole area is standing');
+        assert.ok(writes.some(write => write.name === 'update_command_block'
+            && String(write.payload.command).startsWith('fill ')),
+        'the area fill went through the cube');
+
+        core.destroy();
+    });
+
     await check('a command refills the core through the mini core once it has run', async () => {
         const handed = [];
         const sent = [];
@@ -2155,6 +2207,31 @@ async function main() {
         mini.destroy();
     });
 
+    await check('a mini core fill is confirmed by position when the state ids differ', () => {
+        const { MiniCore } = require('../src/minicore');
+        const miniBot = {
+            client: { version: '26.1' },
+            position: { x: 10.7, y: 64, z: -3.2 },
+            write: () => true
+        };
+        const old = require('minecraft-data')('1.21.4').blocksByName.repeating_command_block.defaultState;
+        const mini = new MiniCore({ bot: miniBot, logger, config: { method: 'fill' } });
+        const box = mini.boxFor(mini.feet());
+
+        assert.ok(mini.fillCommand(), 'the fill is out');
+        assert.strictEqual(mini.needsFill(), true);
+        // A 1.21.4 command block is 13534; on 26.1 that number names a birch
+        // fence gate, so only the position can confirm the cube.
+        for (const cell of box.cells) {
+            assert.strictEqual(mini.noteBlockChange({ location: cell, type: old }), false);
+        }
+        assert.strictEqual(mini.cells().length, 8, 'every cell answered by position');
+        assert.strictEqual(mini.standing, true);
+        assert.strictEqual(mini.needsFill(), false, 'the cube needs no more filling');
+
+        mini.destroy();
+    });
+
     await check('a mini core cell counts only once the server shows a command block there', () => {
         const { MiniCore } = require('../src/minicore');
         const writes = [];
@@ -2254,6 +2331,10 @@ async function main() {
         assert.strictEqual(mini.noteBlockChange({ location: first, type: 0 }), true, 'the block is gone');
         assert.strictEqual(mini.cells().length, 7);
         assert.strictEqual(mini.fillCommand(), 'fill 9 66 -5 10 67 -4 repeating_command_block');
+
+        // The refill for the hole has had its confirmation window: after that a
+        // foreign block is damage again, not the fill arriving late.
+        mini.flushedAt = 0;
 
         // A block replaced by something else is gone too.
         const second = mini.cells()[0];
@@ -3003,6 +3084,67 @@ async function main() {
         });
         assert.strictEqual(await off.rotate(), false);
         assert.strictEqual(touched, 0, 'nothing runs when WARP is off');
+    });
+
+    await check('a stopped warp proxy is not mistaken for a running one', async () => {
+        const { Warp } = require('../src/warp');
+
+        // `warproxy status` prints "Not running." on stdout and exits 1. Reading
+        // that as an answer made ensure() believe the proxy was already up, so
+        // WARP was never started and every connection quietly fell back to
+        // direct.
+        let running = false;
+        let starts = 0;
+        const warp = new Warp({
+            config: { enabled: true },
+            logger,
+            run: async (binary, args) => {
+                if (args[0] === 'start') {
+                    starts += 1;
+                    running = true;
+                    return { ok: true, stdout: '', stderr: '' };
+                }
+                return running
+                    ? { ok: true, stdout: 'Running (pid 1, detached) since now', stderr: '' }
+                    : { ok: false, stdout: 'Not running.', stderr: '' };
+            }
+        });
+
+        assert.strictEqual(await warp.available(), false, 'a stopped proxy is not available');
+        assert.strictEqual(warp.lastStatus, 'Not running.');
+        assert.strictEqual(await warp.ensure(), true, 'ensure starts it when it is stopped');
+        assert.strictEqual(starts, 1, 'one start, then the status loop sees it up');
+        assert.strictEqual(await warp.available(), true);
+    });
+
+    await check('warp starts with the configured engine and endpoint', async () => {
+        const { Warp } = require('../src/warp');
+
+        const calls = [];
+        let running = false;
+        const warp = new Warp({
+            config: { enabled: true, engine: '/opt/sing-box', endpoint: '162.159.192.1' },
+            logger,
+            run: async (binary, args) => {
+                calls.push(args);
+                if (args[0] === 'start') {
+                    running = true;
+                    return { ok: true, stdout: '', stderr: '' };
+                }
+                return running
+                    ? { ok: true, stdout: 'Running (pid 1, detached)', stderr: '' }
+                    : { ok: false, stdout: 'Not running.', stderr: '' };
+            }
+        });
+
+        assert.strictEqual(await warp.ensure(), true);
+        const start = calls.find(args => args[0] === 'start');
+        assert.ok(start, 'the proxy was started');
+        assert.deepStrictEqual(
+            start.slice(-4),
+            ['--engine', '/opt/sing-box', '--endpoint', '162.159.192.1'],
+            'the engine and endpoint flags are passed through'
+        );
     });
 
     await check('a socks5 tunnel carries the connection and the client uses it', async () => {
@@ -6536,6 +6678,29 @@ async function main() {
             }, { 'chat.type.announcement': '[%s] %s' }).line,
             '[Server] hello there'
         );
+    });
+
+    await check('a translate bomb is capped instead of expanding', () => {
+        const { flatten, toAnsi, toParts, MAX_TEXT } = require('../src/minecraft/text');
+
+        // Sixteen placeholders nested eight deep is 16^8 characters from a few
+        // hundred bytes, which is how a server crashes a client that renders it.
+        let bomb = { text: 'x' };
+        for (let depth = 0; depth < 8; depth++) {
+            bomb = { translate: '%1$s'.repeat(16), with: [bomb] };
+        }
+
+        const started = Date.now();
+        const flat = flatten(bomb);
+        const ansi = toAnsi(bomb);
+        const parts = toParts(bomb);
+        assert.ok(flat.length <= MAX_TEXT, `flatten stopped at ${flat.length}`);
+        assert.ok(ansi.length <= MAX_TEXT * 2, `ansi stopped at ${ansi.length}`);
+        assert.ok(JSON.stringify(parts).length <= MAX_TEXT * 2, 'tellraw parts stopped');
+        assert.ok(Date.now() - started < 2000, 'the bomb was not expanded');
+
+        // The line is still readable, not thrown away.
+        assert.strictEqual(flat.length > 0, true);
     });
 
     await check('translate keys become sentences', () => {

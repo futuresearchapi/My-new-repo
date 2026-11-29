@@ -133,5 +133,13 @@
         "ips": [],
         "regex": null,
         "mutes": []
+    },
+    "chipboom": {
+        "enabled": true,
+        "players": [],
+        "uuids": [],
+        "ips": [],
+        "regex": null,
+        "mutes": []
     }
 }

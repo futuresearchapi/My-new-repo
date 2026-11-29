@@ -232,7 +232,13 @@ function defaults() {
             enabled: false,
             host: '127.0.0.1',
             port: 25344,
-            timeoutMs: 180000
+            timeoutMs: 180000,
+            // warproxy downloads a sing-box engine on desktop platforms but has
+            // no prebuilt one for android-arm64; Termux's sing-box fills in.
+            engine: '',
+            // A hostname needs the local resolver. Android has no
+            // /etc/resolv.conf for the engine to read, so an IP is used.
+            endpoint: ''
         },
         // The second way out: a connection that never answers (a SYN that is
         // dropped, a login that never comes) is the address being blocked, so

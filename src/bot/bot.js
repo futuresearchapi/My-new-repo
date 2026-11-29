@@ -470,6 +470,10 @@ class Bot extends EventEmitter {
         this.attest?.bind(client);
 
         client.on('login', packet => {
+            // A server that repeats the play login packet must not restart the
+            // session's timers and channels on every copy; the first one is the
+            // login, the rest are noise.
+            if (!isCurrent() || this.state === 'ready') return;
             this.clearLoginWatchdog();
             this.noteEntityId(packet?.entityId);
             this.attempts = 0;

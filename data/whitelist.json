@@ -94,5 +94,11 @@
         "players": [],
         "uuids": [],
         "ips": []
+    },
+    "chipboom": {
+        "enabled": false,
+        "players": [],
+        "uuids": [],
+        "ips": []
     }
 }

@@ -13,30 +13,58 @@ function decode(component) {
     }
 }
 
+// A component can be a heap bomb: a translate key with N placeholders, whose
+// argument is the same key again N deep, expands to N^depth characters from a
+// few hundred bytes (16^8 is four billion). Every render is capped, and the cap
+// is shared by the whole line, so nothing past it is ever built. The depth and
+// node caps also stop a deeply nested or very wide component from being walked.
+const MAX_TEXT = 8192;
+const MAX_DEPTH = 128;
+const MAX_NODES = 20000;
+
+function newState() {
+    return { budget: MAX_TEXT, depth: 0, nodes: 0 };
+}
+
+function take(text, state) {
+    if (!text || !state || state.budget <= 0) return '';
+    const value = String(text);
+    if (value.length > state.budget) {
+        const out = value.slice(0, state.budget);
+        state.budget = 0;
+        return out;
+    }
+    state.budget -= value.length;
+    return value;
+}
+
 // NBT-shaped text arrives from minecraft-protocol as prismarine-nbt nodes
 // ({ type: 'compound', value: { text: { type: 'string', value: 'hi' } } }),
 // not as plain components, so unwrap them before flattening.
-function unwrapNbt(value) {
+function unwrapNbt(value, depth = 0, state = null) {
+    if (depth > MAX_DEPTH) return null;
+    if (state && state.nodes >= MAX_NODES) return null;
     if (value === null || typeof value !== 'object') return value;
-    if (Array.isArray(value)) return value.map(unwrapNbt);
+    if (state) state.nodes += 1;
+    if (Array.isArray(value)) return value.map(child => unwrapNbt(child, depth + 1, state));
 
     if (typeof value.type === 'string' && 'value' in value) {
         const inner = value.value;
         if (value.type === 'compound') {
             const out = {};
-            for (const [key, child] of Object.entries(inner || {})) out[key] = unwrapNbt(child);
+            for (const [key, child] of Object.entries(inner || {})) out[key] = unwrapNbt(child, depth + 1, state);
             return out;
         }
         if (value.type === 'list') {
             const items = inner && Array.isArray(inner.value) ? inner.value : [];
-            return items.map(unwrapNbt);
+            return items.map(child => unwrapNbt(child, depth + 1, state));
         }
         if (value.type === 'byte') return Boolean(inner);
-        return unwrapNbt(inner);
+        return unwrapNbt(inner, depth + 1, state);
     }
 
     const out = {};
-    for (const [key, child] of Object.entries(value)) out[key] = unwrapNbt(child);
+    for (const [key, child] of Object.entries(value)) out[key] = unwrapNbt(child, depth + 1, state);
     return out;
 }
 
@@ -45,63 +73,101 @@ function unwrapNbt(value) {
 // table turns "advMode.setCommand.success" into "Command set: %s". Without a
 // table the key is shown, which is what the client would print for a string it
 // has no translation for.
-function flatten(component, lang = null) {
-    component = unwrapNbt(decode(component));
+function flatten(component, lang = null, state = null) {
+    state = state || newState();
+    if (state.budget <= 0 || state.depth > MAX_DEPTH || state.nodes >= MAX_NODES) return '';
+
+    component = unwrapNbt(decode(component), 0, state);
     if (component === null || component === undefined) return '';
-    if (typeof component === 'string') return component;
-    if (typeof component === 'number' || typeof component === 'boolean') return String(component);
-    if (Array.isArray(component)) return component.map(child => flatten(child, lang)).join('');
+    if (typeof component === 'string') return take(component, state);
+    if (typeof component === 'number' || typeof component === 'boolean') return take(String(component), state);
     if (typeof component !== 'object') return '';
 
-    let out = '';
-    let argsDone = false;
+    state.nodes += 1;
+    state.depth += 1;
+    try {
+        if (Array.isArray(component)) {
+            let out = '';
+            for (const child of component) {
+                if (state.budget <= 0 || state.nodes >= MAX_NODES) break;
+                out += flatten(child, lang, state);
+            }
+            return out;
+        }
 
-    if (typeof component.text === 'string') {
-        out += interpolate(component.text, component.with, lang);
-    } else if (typeof component.translate === 'string') {
+        let out = '';
+        let argsDone = false;
+
+        if (typeof component.text === 'string') {
+            out += interpolate(component.text, component.with, lang, state);
+        } else if (typeof component.translate === 'string') {
+            const args = Array.isArray(component.with) ? component.with : [];
+            const template = lang ? lang[component.translate] : null;
+
+            // Some servers and plugins send the format string as the translate key
+            // ("[%s] %s › %s") instead of a real key, so a missing key is used as
+            // the template rather than printed with the arguments glued after it.
+            const resolved = typeof template === 'string';
+            const format = resolved ? template : component.translate;
+            out += interpolate(format, args, lang, state);
+            // Without a table, a key that has placeholders is a format in its own
+            // right; one that has none keeps its arguments appended so nothing is
+            // silently lost.
+            argsDone = resolved || /%%|%(?:\d+\$)?[sd]/.test(format);
+        } else if (typeof component.keybind === 'string') {
+            out += take(component.keybind, state);
+        } else if (typeof component.selector === 'string') {
+            out += take(component.selector, state);
+        } else if (component[''] !== undefined) {
+            // A plugin can write literal text under an empty key, and the client
+            // draws it as if it were `text`. Essentials' `/sudo <player> c:<msg>`
+            // puts the message there, so without this the line stops at the rank
+            // prefix and the name.
+            out += flatten(component[''], lang, state);
+        }
+
         const args = Array.isArray(component.with) ? component.with : [];
-        const template = lang ? lang[component.translate] : null;
+        if (!argsDone && args.length && typeof component.text !== 'string') {
+            for (const child of args) {
+                if (state.budget <= 0 || state.nodes >= MAX_NODES) break;
+                out += flatten(child, lang, state);
+            }
+        }
+        if (component.extra && state.budget > 0 && state.nodes < MAX_NODES) {
+            out += flatten(component.extra, lang, state);
+        }
 
-        // Some servers and plugins send the format string as the translate key
-        // ("[%s] %s › %s") instead of a real key, so a missing key is used as
-        // the template rather than printed with the arguments glued after it.
-        const resolved = typeof template === 'string';
-        const format = resolved ? template : component.translate;
-        out += interpolate(format, args, lang);
-        // Without a table, a key that has placeholders is a format in its own
-        // right; one that has none keeps its arguments appended so nothing is
-        // silently lost.
-        argsDone = resolved || /%%|%(?:\d+\$)?[sd]/.test(format);
-    } else if (typeof component.keybind === 'string') {
-        out += component.keybind;
-    } else if (typeof component.selector === 'string') {
-        out += component.selector;
-    } else if (component[''] !== undefined) {
-        // A plugin can write literal text under an empty key, and the client
-        // draws it as if it were `text`. Essentials' `/sudo <player> c:<msg>`
-        // puts the message there, so without this the line stops at the rank
-        // prefix and the name.
-        out += flatten(component[''], lang);
+        return out;
+    } finally {
+        state.depth -= 1;
     }
-
-    const args = Array.isArray(component.with) ? component.with : [];
-    if (!argsDone && args.length && typeof component.text !== 'string') {
-        out += args.map(child => flatten(child, lang)).join('');
-    }
-    if (component.extra) out += flatten(component.extra, lang);
-
-    return out;
 }
 
-// Minecraft has both positional (%s, %d) and indexed (%1$s) placeholders.
-function interpolate(template, args, lang = null) {
-    if (!Array.isArray(args) || !args.length) return template;
+// Minecraft has both positional (%s, %d) and indexed (%1$s) placeholders. The
+// literal parts are charged to the same budget as the arguments, so a template
+// full of placeholders cannot run past the cap either.
+function interpolate(template, args, lang = null, state = null) {
+    const text = String(template);
+    if (!Array.isArray(args) || !args.length) return take(text, state);
+
     let index = 0;
-    return String(template).replace(/%%|%(?:(\d+)\$)?[sd]/g, (match, position) => {
-        if (match === '%%') return '%';
-        const at = position ? Number(position) - 1 : index++;
-        return at < args.length ? flatten(args[at], lang) : '';
-    });
+    let last = 0;
+    let out = '';
+    const pattern = /%%|%(?:(\d+)\$)?[sd]/g;
+    let match;
+    while ((match = pattern.exec(text))) {
+        if (!state || state.budget <= 0) break;
+        out += take(text.slice(last, match.index), state);
+        last = pattern.lastIndex;
+        if (match[0] === '%%') {
+            out += take('%', state);
+            continue;
+        }
+        const at = match[1] ? Number(match[1]) - 1 : index++;
+        if (at < args.length) out += flatten(args[at], lang, state);
+    }
+    if (!state || state.budget > 0) out += take(text.slice(last), state);
+    return out;
 }
 
 // A translate component is a format string, and each argument is drawn with the
@@ -265,50 +331,74 @@ function pushAnsi(text, prefix, out) {
     out.push([value, prefix]);
 }
 
-function collectAnsi(component, inherited, out, lang = null) {
-    component = unwrapNbt(decode(component));
+function collectAnsi(component, inherited, out, lang = null, state = null) {
+    state = state || newState();
+    if (state.budget <= 0 || state.depth > MAX_DEPTH || state.nodes >= MAX_NODES) return;
+
+    component = unwrapNbt(decode(component), 0, state);
     if (component === null || component === undefined) return;
 
     if (Array.isArray(component)) {
-        for (const child of component) collectAnsi(child, inherited, out, lang);
+        for (const child of component) {
+            if (state.budget <= 0 || state.nodes >= MAX_NODES) break;
+            collectAnsi(child, inherited, out, lang, state);
+        }
         return;
     }
 
     if (typeof component !== 'object') {
-        pushAnsi(flatten(component, lang), styleAnsi(inherited), out);
+        const text = flatten(component, lang, state);
+        if (text) pushAnsi(text, styleAnsi(inherited), out);
         return;
     }
 
-    const style = styleOf(component, inherited);
+    state.nodes += 1;
+    state.depth += 1;
+    try {
+        const style = styleOf(component, inherited);
 
-    const runs = translateRuns(component, lang);
-    if (runs) {
-        for (const run of runs) {
-            if ('text' in run) pushAnsi(run.text, styleAnsi(style), out);
-            else collectAnsi(run.arg, style, out, lang);
+        const runs = translateRuns(component, lang);
+        if (runs) {
+            for (const run of runs) {
+                if (state.budget <= 0) break;
+                if ('text' in run) {
+                    const text = take(run.text, state);
+                    if (text) pushAnsi(text, styleAnsi(style), out);
+                } else {
+                    collectAnsi(run.arg, style, out, lang, state);
+                }
+            }
+            for (const child of Array.isArray(component.extra) ? component.extra : []) {
+                if (state.budget <= 0 || state.nodes >= MAX_NODES) break;
+                collectAnsi(child, style, out, lang, state);
+            }
+            return;
         }
-        for (const child of Array.isArray(component.extra) ? component.extra : []) {
-            collectAnsi(child, style, out, lang);
+
+        if (Array.isArray(component.extra) && component.extra.length) {
+            const base = { ...component };
+            delete base.extra;
+            const text = flatten(base, lang, state);
+            if (text) pushAnsi(text, styleAnsi(style), out);
+            for (const child of component.extra) {
+                if (state.budget <= 0 || state.nodes >= MAX_NODES) break;
+                collectAnsi(child, style, out, lang, state);
+            }
+            return;
         }
-        return;
-    }
 
-    if (Array.isArray(component.extra) && component.extra.length) {
-        const base = { ...component };
-        delete base.extra;
-        pushAnsi(flatten(base, lang), styleAnsi(style), out);
-        for (const child of component.extra) collectAnsi(child, style, out, lang);
-        return;
+        const text = flatten(component, lang, state);
+        if (text) pushAnsi(text, styleAnsi(style), out);
+    } finally {
+        state.depth -= 1;
     }
-
-    pushAnsi(flatten(component, lang), styleAnsi(style), out);
 }
 
 // Renders a chat component as a single ANSI-styled line: the colours and styles
 // the server sent, as 24-bit escapes, which both terminals and Discord read.
 function toAnsi(component, lang = null) {
     const parts = [];
-    collectAnsi(component, PLAIN_STYLE, parts, lang);
+    collectAnsi(component, PLAIN_STYLE, parts, lang, newState());
     if (!parts.length) return '';
 
     const styled = parts.some(([text, prefix]) => prefix || text.includes('\x1b['));
@@ -365,8 +455,8 @@ function partStyle(component, inherited) {
 
 // A colour code clears formatting, a formatting code adds to it, exactly as the
 // client reads a legacy MOTD ("§a§lHi §rplain").
-function legacyParts(text, base, out) {
-    const source = String(text ?? '');
+function legacyParts(text, base, out, state = null) {
+    const source = take(String(text ?? ''), state);
     let style = { ...base };
     let buffer = '';
 
@@ -393,50 +483,67 @@ function legacyParts(text, base, out) {
     flush();
 }
 
-function collectParts(component, inherited, out, lang = null) {
-    component = unwrapNbt(decode(component));
+function collectParts(component, inherited, out, lang = null, state = null) {
+    state = state || newState();
+    if (state.budget <= 0 || state.depth > MAX_DEPTH || state.nodes >= MAX_NODES) return;
+
+    component = unwrapNbt(decode(component), 0, state);
     if (component === null || component === undefined) return;
 
     if (Array.isArray(component)) {
-        for (const child of component) collectParts(child, inherited, out, lang);
+        for (const child of component) {
+            if (state.budget <= 0 || state.nodes >= MAX_NODES) break;
+            collectParts(child, inherited, out, lang, state);
+        }
         return;
     }
 
     if (typeof component !== 'object') {
-        legacyParts(flatten(component, lang), inherited, out);
+        legacyParts(flatten(component, lang, state), inherited, out, state);
         return;
     }
 
-    const style = partStyle(component, inherited);
+    state.nodes += 1;
+    state.depth += 1;
+    try {
+        const style = partStyle(component, inherited);
 
-    const runs = translateRuns(component, lang);
-    if (runs) {
-        for (const run of runs) {
-            if ('text' in run) legacyParts(run.text, style, out);
-            else collectParts(run.arg, style, out, lang);
+        const runs = translateRuns(component, lang);
+        if (runs) {
+            for (const run of runs) {
+                if (state.budget <= 0) break;
+                if ('text' in run) legacyParts(run.text, style, out, state);
+                else collectParts(run.arg, style, out, lang, state);
+            }
+            for (const child of Array.isArray(component.extra) ? component.extra : []) {
+                if (state.budget <= 0 || state.nodes >= MAX_NODES) break;
+                collectParts(child, style, out, lang, state);
+            }
+            return;
         }
-        for (const child of Array.isArray(component.extra) ? component.extra : []) {
-            collectParts(child, style, out, lang);
+
+        if (Array.isArray(component.extra) && component.extra.length) {
+            const base = { ...component };
+            delete base.extra;
+            legacyParts(flatten(base, lang, state), style, out, state);
+            for (const child of component.extra) {
+                if (state.budget <= 0 || state.nodes >= MAX_NODES) break;
+                collectParts(child, style, out, lang, state);
+            }
+            return;
         }
-        return;
-    }
 
-    if (Array.isArray(component.extra) && component.extra.length) {
-        const base = { ...component };
-        delete base.extra;
-        legacyParts(flatten(base, lang), style, out);
-        for (const child of component.extra) collectParts(child, style, out, lang);
-        return;
+        legacyParts(flatten(component, lang, state), style, out, state);
+    } finally {
+        state.depth -= 1;
     }
-
-    legacyParts(flatten(component, lang), style, out);
 }
 
 // The component as tellraw parts: the same colours and styles a client draws,
 // with runs of identical styling merged so the command stays short.
 function toParts(component, lang = null) {
     const collected = [];
-    collectParts(component, PLAIN_STYLE, collected, lang);
+    collectParts(component, PLAIN_STYLE, collected, lang, newState());
 
     const parts = [];
     for (const { text, style } of collected) {
@@ -456,4 +563,4 @@ function toParts(component, lang = null) {
     return parts;
 }
 
-module.exports = { flatten, stripColors, toAnsi, toParts, unwrapNbt };
+module.exports = { flatten, stripColors, toAnsi, toParts, unwrapNbt, MAX_TEXT };

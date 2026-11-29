@@ -41,6 +41,11 @@ const MAX_SIDE = 16;            // a cube this big is 4096 blocks; anything wide
 const MOVE_LIMIT = 64;          // the cube is only rebuilt once the bot is this far
 const MINI_RETRY_MS = 60000;    // a cube that did not land is not asked for again for a while
 const MINI_FILL_MS = 2000;      // one fill on its way at a time
+// A fill is all or nothing. The block updates that put the cube down can carry
+// state ids from another protocol version when a proxy sits in front of the
+// server, so for a moment after a fill a block at one of its cells is the cube
+// whatever number the server gave it.
+const MINI_CONFIRM_MS = 15000;
 const STEP_MS = 120;            // gap between the commands of one operation
 const PLACE_AFTER_BREAK_MS = 90; // a block cannot go into a cell that still holds one
 const COMMAND_TTL_MS = 500;     // how long a written command keeps running before it is emptied
@@ -347,6 +352,12 @@ class MiniCore {
             `${box.max.x} ${box.max.y} ${box.max.z} ${this.blockSpec()}`;
     }
 
+    // A fill that has not been answered yet. Its block updates are the cube even
+    // when the state ids belong to another protocol version.
+    fillPending() {
+        return Boolean(this.flushedAt) && Date.now() - this.flushedAt <= MINI_CONFIRM_MS;
+    }
+
     // The block as the fill writes it, with the name the cube is given. NBT text
     // components changed in 1.21.5: a name used to be a JSON string wrapped in
     // quotes, and is now the component written inline.
@@ -425,6 +436,7 @@ class MiniCore {
             slot.confirmed = true;
             slot.cell = { x: Math.floor(cell.x), y: Math.floor(cell.y), z: Math.floor(cell.z) };
             this.flushQueued(slot);
+            this.filled();
             return true;
         }
         const added = {
@@ -434,6 +446,14 @@ class MiniCore {
         };
         this.slots.set(key, added);
         this.flushQueued(added);
+        this.filled();
+        return true;
+    }
+
+    // The whole cube has answered: no fill is waiting any more.
+    filled() {
+        if (this.slots.size < this.count) return false;
+        this.flushedAt = 0;
         return true;
     }
 
@@ -514,28 +534,37 @@ class MiniCore {
 
     // A block update at one of the cube's cells is the server's answer about it:
     // a command block means the fill landed there, and anything else means that
-    // block is not there any more.
+    // block is not there any more. While a fill is still waiting, the position is
+    // trusted as well as the state: a proxy can hand the client state ids from
+    // another protocol version, where the same number names an unrelated block.
     noteBlockChange(packet) {
         const location = packet?.location;
         if (!location) return false;
         const state = blockState(packet);
+        if (state === null) return false;
         const key = cellKey(location);
         const slot = this.slots.get(key);
+        const pending = this.fillPending();
 
         if (slot) {
             if (state === AIR) {
                 this.slots.delete(key);
                 return true;
             }
-            if (this.isOwnState(state)) {
+            if (this.isOwnState(state) || pending) {
                 slot.confirmed = true;
+                this.filled();
                 return false;
             }
             this.slots.delete(key);
             return true;
         }
 
-        if (this.inBox(location) && this.isOwnState(state)) {
+        // Air at a cell the cube was never shown is not the fill: it is the
+        // place the fill was meant to go, still empty.
+        if (state === AIR) return false;
+
+        if (this.inBox(location) && (this.isOwnState(state) || pending)) {
             this.confirm(location);
             return false;
         }

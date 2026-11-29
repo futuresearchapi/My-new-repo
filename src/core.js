@@ -410,6 +410,9 @@ class Core {
         // Set when the cube was put down on this pass, which is a fill of its own.
         let built = false;
         let miniCell = null;
+        // Whether the area's own fill went out on this pass. A pass that only
+        // put the cube down has not filled the area yet.
+        let mainSent = false;
 
         // The cube is topped up first, whether none of it is standing or only some
         // of its cells are: a hole in the mini core heals instead of waiting for
@@ -452,14 +455,18 @@ class Core {
             if (!chatOnly && mini && (usedSurvivor = mini.run(command))) {
                 viaCore = true;
                 viaMini = true;
+                mainSent = true;
             } else if (!chatOnly && (usedSurvivor = this.writeIntoSurvivor(command, used))) {
                 viaCore = true;
+                mainSent = true;
             } else if (chatOnly && this.chatFill(command, reason, { force: true })) {
                 viaChat = true;
+                mainSent = true;
             } else if (built) {
                 this.log.debug(`core refill (${reason}) put the mini core down; the area follows`);
             } else if (this.chatFill(command, reason)) {
                 viaChat = true;
+                mainSent = true;
             } else {
                 this.logEvery('refill-unavailable', 10000, 'warn',
                     `core refill (${reason}) has no block to run in; retrying shortly`);
@@ -490,9 +497,14 @@ class Core {
 
         setTimeout(() => {
             this.refilling = false;
+            this.lastRefillAt = Date.now();
+            // A pass that only put the cube down has not filled the area yet:
+            // the fill follows through the cube once the server shows it. Calling
+            // the area alive here is what left the bot reporting 4096 standing
+            // blocks that were not there, with nothing to run a command in.
+            if (!mainSent) return;
             this.ready = true;
             this.everReady = true;
-            this.lastRefillAt = Date.now();
             this.markAllAlive();
         }, REFILL_SETTLE_MS).unref?.();
 

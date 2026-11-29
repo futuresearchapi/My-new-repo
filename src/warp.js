@@ -54,6 +54,8 @@ class Warp {
         this.config = config || {};
         this.enabled = this.config.enabled === true;
         this.binary = this.config.binary ? String(this.config.binary) : null;
+        this.engine = this.config.engine ? String(this.config.engine) : null;
+        this.endpoint = this.config.endpoint ? String(this.config.endpoint) : null;
         this.host = String(this.config.host || '127.0.0.1');
         this.port = Number(this.config.port) > 0 ? Math.floor(Number(this.config.port)) : DEFAULT_PORT;
         this.timeoutMs = Number(this.config.timeoutMs) > 0
@@ -62,8 +64,10 @@ class Warp {
         this.log = logger;
         this.run = typeof run === 'function' ? run : runCommand;
         this.openSocketOver = typeof connect === 'function' ? connect : socksConnect;
-        // What the last status said, and the last thing that went wrong.
+        // What the last status said, whether it said the proxy was up, and the
+        // last thing that went wrong.
         this.lastStatus = null;
+        this.lastStatusOk = false;
         this.lastError = null;
         // After a start that did not come up, the next attempts do not wait again:
         // they connect directly until this has passed.
@@ -85,6 +89,31 @@ class Warp {
         return fs.existsSync(local) ? local : 'warproxy';
     }
 
+    // warproxy resolves --engine with path.resolve(), so a bare name has to be
+    // found on PATH here first. Termux ships sing-box, but warproxy has no
+    // prebuilt engine for android-arm64.
+    enginePath() {
+        if (!this.engine) return null;
+        if (path.isAbsolute(this.engine)) return this.engine;
+        for (const dir of String(process.env.PATH || '').split(path.delimiter)) {
+            if (!dir) continue;
+            const candidate = path.join(dir, this.engine);
+            if (fs.existsSync(candidate)) return candidate;
+        }
+        return this.engine;
+    }
+
+    // The flags that start or restart the proxy. The endpoint is usually a
+    // hostname, but an IP skips the local resolver, which is broken on Android
+    // because there is no /etc/resolv.conf to read.
+    startArgs(command) {
+        const args = [command, '--detach', '--no-update-check', '--port', String(this.port)];
+        const engine = this.enginePath();
+        if (engine) args.push('--engine', engine);
+        if (this.endpoint) args.push('--endpoint', this.endpoint);
+        return args;
+    }
+
     async call(...args) {
         try {
             return await this.run(this.binaryPath(), args, this.timeoutMs);
@@ -93,16 +122,19 @@ class Warp {
         }
     }
 
-    // Any answer from the client means it is there; the text says whether the
-    // proxy is up.
+    // warproxy exits 0 only when the proxy is up and accepting connections; a
+    // stopped proxy still prints "Not running." and exits 1, so the exit status
+    // is what decides. The text is kept for the log either way.
     async status() {
         const result = await this.call('status');
-        this.lastStatus = (result.ok ? result.stdout : result.stderr) || null;
+        this.lastStatus = (result.stdout || result.stderr) || null;
+        this.lastStatusOk = result.ok === true;
         return this.lastStatus;
     }
 
     async available() {
-        return Boolean(await this.status());
+        await this.status();
+        return this.lastStatusOk === true;
     }
 
     // Brings the proxy up if it is not: start is detached, so it returns before
@@ -112,9 +144,9 @@ class Warp {
         if (Date.now() < this.blockedUntil) return false;
         if (await this.available()) return true;
 
-        const started = await this.call('start', '--detach', '--no-update-check', '--port', String(this.port));
+        const started = await this.call(...this.startArgs('start'));
         if (!started.ok) {
-            this.lastError = started.stderr || 'start failed';
+            this.lastError = started.stderr || started.stdout || 'start failed';
             this.log?.warn?.(`warproxy did not start: ${this.lastError}`);
         }
 
@@ -145,9 +177,9 @@ class Warp {
             return false;
         }
 
-        const restarted = await this.call('restart', '--detach', '--no-update-check', '--port', String(this.port));
+        const restarted = await this.call(...this.startArgs('restart'));
         if (!restarted.ok) {
-            this.lastError = restarted.stderr || 'restart failed';
+            this.lastError = restarted.stderr || restarted.stdout || 'restart failed';
             this.log?.warn?.(`warproxy did not restart: ${this.lastError}`);
             return false;
         }
