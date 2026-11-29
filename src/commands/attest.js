@@ -35,7 +35,7 @@ function line(record) {
 
 module.exports = {
     name: 'attest',
-    aliases: ['attestation'],
+    aliases: ['attestation', 'chatattestation', 'ca'],
     description: 'Signature status of chat lines: verified, unsigned, or invalid',
     usage: 'attest [player] | attest keys [text] | attest reload',
     level: 'public',
@@ -57,9 +57,7 @@ module.exports = {
                     `&7, replayed &c${summary.replayed}&7, unreadable &c${summary.undecodable}`
             ];
             if (!summary.handshaked) {
-                lines.push('&7The proxy never announced the extras channels, so nothing can be relayed here.');
-            } else if (!summary.registered) {
-                lines.push('&7The extras channels are registered; the channel itself is sent on login.');
+                lines.push('&7The extras channels were not registered on this connection, so nothing can be relayed.');
             } else if (!summary.payloads) {
                 lines.push('&7Channel registered, but this server relays no payloads: every line is unsigned here.');
             } else if (summary.keys && summary.verified === 0) {

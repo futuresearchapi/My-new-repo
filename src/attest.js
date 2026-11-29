@@ -9,15 +9,16 @@
 // The relay is the extras plugin, not a vanilla channel. Its protocol
 // (kso/extras-messaging-spec, messaging-lib) is:
 //
-//   1. the proxy sends `minecraft:register` listing the channels it can carry;
-//   2. the client answers with `minecraft:register` for `extras:register`,
-//      `extras:unregister` and `extras:message` - one plain UTF-8 list, names
-//      separated by NUL, no trailing NUL. Without that answer the proxy drops
-//      every extras packet the client sends, so the plugin never hears about
-//      the channel and nothing is ever relayed;
-//   3. the client sends `extras:register` with the channel name, a string whose
+//   1. the client registers `extras:register`, `extras:unregister` and
+//      `extras:message` with the proxy as soon as it is logged in - one plain
+//      UTF-8 list, names separated by NUL, no trailing NUL. Without that the
+//      proxy drops every extras packet, so the plugin never hears about the
+//      channel and nothing is ever relayed. A server does not have to announce
+//      its channels first, and the ones that do may announce an empty list, so
+//      this is not waited for;
+//   2. the client sends `extras:register` with the channel name, a string whose
 //      last byte has 0x80 set instead of a length prefix;
-//   4. the server sends `extras:message` = channel string, 16-byte sender UUID,
+//   3. the server sends `extras:message` = channel string, 16-byte sender UUID,
 //      then the payload.
 //
 // The payload itself starts with the 16-byte content hash, followed by:
@@ -218,7 +219,10 @@ class Attestation {
         if (this.client !== client) this.bind(client);
 
         this.started = true;
-        if (this.handshaked) this.register();
+        // Logged in: the connection is playable, so the extras channels are
+        // registered now. Waiting for the server to announce them first left the
+        // registration unsent on every server that announces nothing.
+        this.handshake();
         this.load().catch(error => this.logger?.warn?.(`attestation manifest: ${error.message}`));
         return true;
     }
@@ -254,15 +258,22 @@ class Attestation {
         return true;
     }
 
-    // The proxy lists the channels it can carry. Answering with the extras set is
-    // what makes it forward them - a plugin message for a channel the client did
-    // not register is dropped before it reaches the server.
+    // The proxy may list the channels it can carry. The list is only logged:
+    // servers answer with an empty list as often as a full one, and a plugin
+    // message for a channel the client did not register is dropped either way,
+    // so the registration is sent on login rather than in reply to this.
     onAnnouncement(data) {
-        const names = data.toString('utf8').split('\0').map(name => name.trim()).filter(Boolean);
-        this.announced = names;
-        if (!this.enabled || this.handshaked) return;
-        if (!EXTRAS_CHANNELS.every(channel => names.includes(channel))) return;
+        this.announced = data.toString('utf8').split('\0').map(name => name.trim()).filter(Boolean);
+        if (!this.enabled || !this.started || this.handshaked) return;
+        this.handshake();
+    }
 
+    // `minecraft:register` for the extras set, then `extras:register` for the
+    // attestation channel. Once per connection: while the proxy is still in its
+    // configuration phase a plugin message is not accepted, so this only runs
+    // once the client is logged in, and the announcement path cannot run early.
+    handshake() {
+        if (!this.enabled || !this.started || this.handshaked) return false;
         this.handshaked = true;
         this.bot.write?.('custom_payload', {
             channel: MINECRAFT_REGISTER,
@@ -270,6 +281,7 @@ class Attestation {
         });
         this.register();
         this.logger?.debug?.('attestation: extras channels registered');
+        return true;
     }
 
     onCustomPayload(packet) {
@@ -308,8 +320,14 @@ class Attestation {
         // Two players can say the same words, so a payload is keyed by its
         // sender as well as the hash. A line that already arrived answers here.
         const cached = this.lines.get(`${hex}:${senderUuid}`);
-
         if (cached) return this.finish(payload, cached, hex);
+
+        // A re-printed line (custom chat through tellraw) carries no uuid, so it
+        // is filed under the empty one. Its payload still belongs to it: the
+        // line was already here, and nothing else can claim it.
+        const anonymous = this.lines.get(`${hex}:`);
+        if (anonymous) return this.finish(payload, anonymous, hex);
+
         this.payloads.set(`${hex}:${senderUuid}`, { payload, sender: senderUuid, hex, at: Date.now() });
     }
 
@@ -390,11 +408,14 @@ class Attestation {
         }
 
         // The sender is the packet's when it has one. A line a chat plugin
-        // reprinted carries only text, so the name is read back off it - the
-        // same fallback the reference client uses.
+        // reprinted carries only text, so the name and the body are read back
+        // off it - the same fallback the reference client uses. Without the
+        // body, a re-printed line whose separator is not one of the cuts above
+        // ("Name » hello", "<Name> hello") could never be matched.
         const extracted = parsed?.username ? null : parseChatLine(text);
         const username = parsed?.username || extracted?.username || '';
         const uuid = normalizeUuid(parsed?.uuid) || '';
+        if (extracted?.message) candidates.add(String(extracted.message));
 
         const now = Date.now();
         for (const candidate of candidates) {
