@@ -328,6 +328,22 @@ class Attestation {
         const anonymous = this.lines.get(`${hex}:`);
         if (anonymous) return this.finish(payload, anonymous, hex);
 
+        // Arbitrary custom chat formats ("›››", "»», " - ", ...) are not known
+        // ahead of time, so a line that arrived earlier is scanned substring by
+        // substring until one hashes to this payload.
+        for (const [lineKey, record] of this.lines) {
+            if (record.uuid && senderUuid && record.uuid !== senderUuid) continue;
+            if (!record.uuid && senderUuid && this.lines.has(`${hex}:${senderUuid}`)) continue;
+            let matched = null;
+            for (let i = 0; i < record.text.length && !matched; i++) {
+                for (let j = i + 1; j <= record.text.length; j++) {
+                    const sub = record.text.slice(i, j).trim();
+                    if (sub && hash16(Buffer.from(sub, 'utf8')).toString('hex') === hex) { matched = sub; break; }
+                }
+            }
+            if (matched) return this.finish(payload, { ...record, text: matched }, hex);
+        }
+
         this.payloads.set(`${hex}:${senderUuid}`, { payload, sender: senderUuid, hex, at: Date.now() });
     }
 
@@ -413,11 +429,27 @@ class Attestation {
         // body, a re-printed line whose separator is not one of the cuts above
         // ("Name » hello", "<Name> hello") could never be matched.
         const extracted = parsed?.username ? null : parseChatLine(text);
-        const username = parsed?.username || extracted?.username || '';
+        let username = parsed?.username || extracted?.username || '';
+        // Custom chat formats are arbitrary, so a line may carry a name that
+        // parseChatLine does not recognise. If a loaded key claims a name that
+        // appears in the line, attribute the line to it so a valid signature can
+        // still be reported as verified.
+        if (!username) {
+            const lower = text.toLowerCase();
+            outer: for (const entry of this.keys.values()) {
+                for (const claim of entry.claims) {
+                    if (claim && lower.includes(claim)) { username = claim; break outer; }
+                }
+            }
+        }
         const uuid = normalizeUuid(parsed?.uuid) || '';
         if (extracted?.message) candidates.add(String(extracted.message));
 
         const now = Date.now();
+
+        // A payload may have arrived before this line, and the custom chat format
+        // is unknown, so scan the line's substrings for any pending payload.
+        this.matchPendingPayloads(text, { username, uuid, at: now });
         for (const candidate of candidates) {
             const clean = candidate.trim();
             if (!clean) continue;
@@ -439,6 +471,34 @@ class Attestation {
             if (!record.uuid && entry.sender && this.lines.has(`${hex}:${entry.sender}`)) continue;
             this.payloads.delete(key);
             this.finish(entry.payload, record, hex);
+        }
+    }
+
+    // A payload may have arrived before its line, and the custom chat format is
+    // not known in advance, so every substring of the line is hashed and checked
+    // against the pending payloads. A 128-bit hash makes a coincidental match
+    // negligible, and the sender is still verified before spending a payload.
+    matchPendingPayloads(lineText, base) {
+        if (!this.payloads.size) return;
+        const subs = new Set();
+        for (let i = 0; i < lineText.length; i++) {
+            for (let j = i + 1; j <= lineText.length; j++) {
+                const sub = lineText.slice(i, j).trim();
+                if (sub) subs.add(sub);
+            }
+        }
+        for (const [key, entry] of [...this.payloads.entries()]) {
+            if (!this.payloads.has(key)) continue;
+            let matched = null;
+            for (const sub of subs) {
+                if (hash16(Buffer.from(sub, 'utf8')).toString('hex') === entry.hex) { matched = sub; break; }
+            }
+            if (!matched) continue;
+            const record = { text: matched, username: base.username, uuid: base.uuid, at: base.at };
+            if (record.uuid && entry.sender && entry.sender !== record.uuid) continue;
+            if (!record.uuid && entry.sender && this.lines.has(`${entry.hex}:${entry.sender}`)) continue;
+            this.payloads.delete(key);
+            this.finish(entry.payload, record, entry.hex);
         }
     }
 
