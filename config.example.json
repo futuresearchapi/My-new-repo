@@ -29,6 +29,9 @@
       "\u00b0"
     ],
     "inGamePrefixes": true,
+    "bridge": {
+      "enabled": true
+    },
     "prefix": "&a[prefix: v\\]",
     "prefixEnabled": false
   },

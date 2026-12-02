@@ -26,6 +26,27 @@ function ago(ms) {
     return minutes < 90 ? `${minutes}m ago` : `${Math.round(minutes / 60)}h ago`;
 }
 
+// The client a player is running, as far as the bridge knows it: a chipmunkmod
+// client identifies itself with a version and the prefixes it captures, and the
+// bridge keeps that per player. This answers "does this player have the skid
+// mod?" next to their signature status.
+function modLine(bridge, name) {
+    if (!bridge || typeof bridge.clientFor !== 'function') {
+        return '&7chipmunkmod (skid mod): &8bridge not loaded';
+    }
+    if (!bridge.enabled) {
+        return '&7chipmunkmod (skid mod): &8bridge disabled';
+    }
+    const client = bridge.clientFor(name);
+    if (!client) {
+        return '&7chipmunkmod (skid mod): &7no handshake (not running it, or its bot bridge is off)';
+    }
+    const version = client.version ? ` &f${client.version}` : '';
+    const prefixes = client.prefixes?.length ? client.prefixes.join(' ') : 'none';
+    return `&7chipmunkmod (skid mod): &a${client.mod}${version}` +
+        `&7, captures &f${prefixes}&7, handshake ${ago(client.since)}`;
+}
+
 function line(record) {
     const colour = COLOURS[record.status] || '&7';
     const who = record.claimed?.length ? record.claimed[0] : 'nobody';
@@ -36,7 +57,7 @@ function line(record) {
 module.exports = {
     name: 'attest',
     aliases: ['attestation', 'chatattestation', 'ca'],
-    description: 'Signature status of chat lines: verified, unsigned, or invalid',
+    description: 'Signature status of chat lines and the client each player runs',
     usage: 'attest [player] | attest keys [text] | attest reload',
     level: 'public',
 
@@ -63,7 +84,17 @@ module.exports = {
             } else if (summary.keys && summary.verified === 0) {
                 lines.push('&7Payloads arrive but none verify: the manifest does not carry these keys.');
             }
-            lines.push(`&7${ctx.prefix}attest <player>&7 shows their lines; ${ctx.prefix}attest keys lists claims.`);
+            const bridge = ctx.bot.bridge;
+            if (bridge && typeof bridge.summary === 'function') {
+                const summaryBridge = bridge.summary();
+                const clients = summaryBridge.compatible || [];
+                const list = clients
+                    .map(client => `${client.name}${client.version ? ` ${client.version}` : ''}`)
+                    .join(', ');
+                lines.push(`&7chipmunkmod (skid mod) clients: &f${clients.length}` +
+                    (list ? ` &7(${list})` : ''));
+            }
+            lines.push(`&7${ctx.prefix}attest <player>&7 shows their lines and client; ${ctx.prefix}attest keys lists claims.`);
             return ctx.reply(lines.join('\n'));
         }
 
@@ -90,10 +121,11 @@ module.exports = {
         }
 
         const name = sub;
+        const mod = modLine(ctx.bot.bridge, name);
         const records = attest.recentFor(name);
         if (!records.length) {
-            return ctx.reply(`No signed lines from ${name} yet. ${ctx.prefix}attest shows the counters.`);
+            return ctx.reply(`${mod}\nNo signed lines from ${name} yet. ${ctx.prefix}attest shows the counters.`);
         }
-        return ctx.reply(`&7signed lines from ${name}:\n${records.map(line).join('\n')}`);
+        return ctx.reply(`${mod}\nsigned lines from ${name}:\n${records.map(line).join('\n')}`);
     }
 };

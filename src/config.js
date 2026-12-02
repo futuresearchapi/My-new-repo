@@ -81,7 +81,14 @@ function defaults() {
             prefixEnabled: false,
             // "tellraw" replies privately and needs the bot to be opped;
             // "chat" replies in normal chat.
-            reply: 'tellraw'
+            reply: 'tellraw',
+            // The out-of-band bridge: a ChipmunkMod client that answers the
+            // handshake sends its bot-prefixed commands over the extras
+            // messenger and gets the replies the same way, so neither side
+            // touches chat or tellraw. Off: everything stays as it was.
+            bridge: {
+                enabled: true
+            }
         },
         permissions: {
             keys: { owner: '', admin: '', trusted: '' },
@@ -407,6 +414,9 @@ function loadConfig(configPath = process.env.VBOT_CONFIG || path.join(ROOT, 'con
     if (config.bot.inGamePrefixes && !config.bot.prefixes.length) {
         throw new ConfigError('bot.prefixes must be a non-empty array (or set bot.inGamePrefixes: false)');
     }
+
+    if (!isObject(config.bot.bridge)) config.bot.bridge = { enabled: config.bot.bridge !== false };
+    config.bot.bridge.enabled = config.bot.bridge.enabled !== false;
 
     if (!isObject(config.minecraft.discovery)) config.minecraft.discovery = {};
     const discovery = config.minecraft.discovery;

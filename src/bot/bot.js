@@ -21,6 +21,7 @@ const { VersionLookup } = require('../versions');
 const { PingLookup } = require('../ping');
 const { MailNotice } = require('../mailnotice');
 const { Attestation: ChatAttestation } = require('../attest');
+const { Bridge } = require('../bridge');
 const path = require('node:path');
 const { Filter } = require('../filter');
 const { Whitelist } = require('../whitelist');
@@ -110,6 +111,14 @@ class Bot extends EventEmitter {
             config,
             logger: this.log,
             dataDir
+        });
+        // The out-of-band command bridge: a compatible client mod sends
+        // commands on the extras messenger and takes replies the same way, so
+        // neither direction touches chat or tellraw.
+        this.bridge = new Bridge({
+            bot: this,
+            config,
+            logger: this.log
         });
         this.filter = new Filter({
             bot: this,
@@ -468,6 +477,7 @@ class Bot extends EventEmitter {
         // the attestation listener has to be there from the start of the
         // connection, not from 'login'.
         this.attest?.bind(client);
+        this.bridge?.bind(client);
 
         client.on('login', packet => {
             // A server that repeats the play login packet must not restart the
@@ -490,6 +500,7 @@ class Bot extends EventEmitter {
             // Registers the attestation channel on this connection; a server
             // without the plugin simply never sends anything on it.
             this.attest?.start();
+            this.bridge?.start();
             this.loadedSent = false;
             this.supportsPlayerLoaded = this.supportsPacket('player_loaded');
             this.emit('ready');
@@ -582,6 +593,7 @@ class Bot extends EventEmitter {
             this.onlinePrimed = false;
             this.mailNotice?.destroy();
             this.attest?.stop();
+            this.bridge?.stop();
             if (this.scanTimer) clearInterval(this.scanTimer);
             this.scanTimer = null;
             this.filter?.destroy();
@@ -1036,6 +1048,7 @@ class Bot extends EventEmitter {
         this.pingLookup?.destroy();
         this.mailNotice?.destroy();
         this.attest?.destroy();
+        this.bridge?.destroy();
         this.removeAllListeners();
     }
 }
