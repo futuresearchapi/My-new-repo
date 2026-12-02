@@ -10,28 +10,49 @@
 
 const dns = require('node:dns');
 const net = require('node:net');
+const platform = require('../platform');
 
 const TIMEOUT_MS = 3000;
 const DEFAULT_PORT = 25565;
 
-function resolveSrv(host, timeoutMs = TIMEOUT_MS) {
-    return new Promise(resolve => {
-        const timer = setTimeout(() => resolve(null), timeoutMs);
-        timer.unref?.();
-        dns.resolveSrv(`_minecraft._tcp.${host}`, (error, records) => {
-            clearTimeout(timer);
-            if (error || !Array.isArray(records) || !records.length) return resolve(null);
+// Lowest priority wins; weight breaks the tie, as the record means.
+function bestSrvRecord(records) {
+    if (!Array.isArray(records) || !records.length) return null;
+    const [best] = records
+        .slice()
+        .sort((a, b) => (a.priority - b.priority) || (b.weight - a.weight));
+    const name = String(best?.name || '').replace(/\.$/, '');
+    const port = Number(best?.port);
+    if (!name || !Number.isInteger(port) || port < 1 || port > 65535) return null;
+    return { host: name, port };
+}
 
-            // Lowest priority wins; weight breaks the tie, as the record means.
-            const [best] = records
-                .slice()
-                .sort((a, b) => (a.priority - b.priority) || (b.weight - a.weight));
-            const name = String(best?.name || '').replace(/\.$/, '');
-            const port = Number(best?.port);
-            if (!name || !Number.isInteger(port) || port < 1 || port > 65535) return resolve(null);
-            resolve({ host: name, port });
+function querySrv(host, resolve, timeoutMs) {
+    return new Promise(done => {
+        const timer = setTimeout(() => done(null), timeoutMs);
+        timer.unref?.();
+        resolve(`_minecraft._tcp.${host}`, (error, records) => {
+            clearTimeout(timer);
+            done(error ? null : bestSrvRecord(records));
         });
     });
+}
+
+// Android has no /etc/resolv.conf, and c-ares reads one: on Termux a build
+// without it resolves no SRV record at all. The system resolver still answers
+// ordinary lookups (dns.lookup goes through it), so only this query needs the
+// nameservers spelled out.
+function publicResolve(name, callback) {
+    const resolver = new dns.Resolver();
+    resolver.setServers(platform.PUBLIC_DNS_SERVERS);
+    resolver.resolveSrv(name, callback);
+}
+
+async function resolveSrv(host, timeoutMs = TIMEOUT_MS) {
+    const found = await querySrv(host, (name, callback) => dns.resolveSrv(name, callback), timeoutMs);
+    if (found) return found;
+    if (!platform.detect().android) return null;
+    return querySrv(host, publicResolve, timeoutMs);
 }
 
 function cleanHost(value) {
@@ -187,5 +208,7 @@ module.exports = {
     resolveRoute,
     resolveServerAddress,
     resolveSrv,
+    publicResolve,
+    bestSrvRecord,
     serverLabel
 };

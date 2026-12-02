@@ -14,6 +14,7 @@ const net = require('node:net');
 const path = require('node:path');
 const { execFile } = require('node:child_process');
 const { socksConnect } = require('./socks');
+const platform = require('./platform');
 
 const DEFAULT_PORT = 25344;
 // The first start downloads the engine and registers an account; later ones are
@@ -35,11 +36,28 @@ function clientGone(client) {
     return client.serializer?.writableEnded === true;
 }
 
+// Android has no /usr/bin/env, so a package script whose shebang asks for it is
+// a script that cannot be started at all. The entry point is run with this very
+// node instead, which also skips the exec bit the npm link may not carry.
+function nodeScript(binary) {
+    if (!binary || !String(binary).includes('warproxy')) return null;
+    try {
+        const real = fs.realpathSync(binary);
+        return /\.c?js$/i.test(real) ? real : null;
+    } catch {
+        // Not a file this machine can resolve: execFile reports it as it is.
+        return null;
+    }
+}
+
 // Runs the client and always resolves, so a missing binary, a hanging proxy or a
 // non-zero exit is a result rather than an exception.
 function runCommand(binary, args, timeoutMs) {
+    const script = nodeScript(binary);
+    const file = script ? process.execPath : binary;
+    const argv = script ? [script, ...args] : args;
     return new Promise(resolve => {
-        execFile(binary, args, { timeout: timeoutMs }, (error, stdout, stderr) => {
+        execFile(file, argv, { timeout: timeoutMs }, (error, stdout, stderr) => {
             resolve({
                 ok: !error,
                 stdout: String(stdout || '').trim(),
@@ -50,12 +68,23 @@ function runCommand(binary, args, timeoutMs) {
 }
 
 class Warp {
-    constructor({ config = {}, logger, run = null, connect = socksConnect }) {
+    constructor({
+        config = {},
+        logger,
+        run = null,
+        connect = socksConnect,
+        platformInfo = platform.detect()
+    }) {
         this.config = config || {};
         this.enabled = this.config.enabled === true;
         this.binary = this.config.binary ? String(this.config.binary) : null;
         this.engine = this.config.engine ? String(this.config.engine) : null;
+        // Termux has sing-box as a package and warproxy has no engine it can
+        // download for bionic, so the installed one is the engine there.
+        if (!this.engine) this.engine = platform.singBoxPath(platformInfo);
         this.endpoint = this.config.endpoint ? String(this.config.endpoint) : null;
+        this.platform = platformInfo || {};
+        this.resolvedEndpoint = null;
         this.host = String(this.config.host || '127.0.0.1');
         this.port = Number(this.config.port) > 0 ? Math.floor(Number(this.config.port)) : DEFAULT_PORT;
         this.timeoutMs = Number(this.config.timeoutMs) > 0
@@ -103,14 +132,33 @@ class Warp {
         return this.engine;
     }
 
+    // The endpoint has to be an address on Android: the engine resolves this
+    // name with the local resolver, and there is no /etc/resolv.conf to read.
+    // The lookup happens here, through the system resolver Node already has.
+    async endpointForEngine() {
+        if (this.endpoint) return this.endpoint;
+        if (!this.platform.android) return null;
+        if (this.resolvedEndpoint) return this.resolvedEndpoint;
+        try {
+            const { promises: dnsPromises } = require('node:dns');
+            const { address } = await dnsPromises.lookup(platform.WARP_ENDPOINT_HOST, { family: 4 });
+            this.resolvedEndpoint = address;
+            this.log?.info?.(`warp endpoint: ${address} (looked up here; the engine has no local resolver on android)`);
+            return address;
+        } catch (error) {
+            this.log?.warn?.(`the WARP endpoint could not be looked up (${error.message}); leaving it to the engine`);
+            return null;
+        }
+    }
+
     // The flags that start or restart the proxy. The endpoint is usually a
     // hostname, but an IP skips the local resolver, which is broken on Android
     // because there is no /etc/resolv.conf to read.
-    startArgs(command) {
+    startArgs(command, endpoint = this.endpoint) {
         const args = [command, '--detach', '--no-update-check', '--port', String(this.port)];
         const engine = this.enginePath();
         if (engine) args.push('--engine', engine);
-        if (this.endpoint) args.push('--endpoint', this.endpoint);
+        if (endpoint) args.push('--endpoint', endpoint);
         return args;
     }
 
@@ -137,14 +185,31 @@ class Warp {
         return this.lastStatusOk === true;
     }
 
+    // warproxy would download its own engine when none is given, and on Android
+    // that download is a glibc binary bionic cannot run. Without the Termux
+    // package there is no engine, so nothing is started at all.
+    needsAndroidEngine() {
+        if (!this.platform.android || this.engine || this.binary) return false;
+        if (!this.androidEngineReported) {
+            this.androidEngineReported = true;
+            this.log?.warn?.(
+                'WARP needs an engine on android: pkg install sing-box ' +
+                '(warproxy cannot download one for bionic); connecting directly'
+            );
+        }
+        return true;
+    }
+
     // Brings the proxy up if it is not: start is detached, so it returns before
     // the tunnel is ready and the status is what says the tunnel is ready.
     async ensure() {
         if (!this.enabled) return false;
         if (Date.now() < this.blockedUntil) return false;
+        // A tunnel started by hand is used as it is, engine or not.
         if (await this.available()) return true;
+        if (this.needsAndroidEngine()) return false;
 
-        const started = await this.call(...this.startArgs('start'));
+        const started = await this.call(...this.startArgs('start', await this.endpointForEngine()));
         if (!started.ok) {
             this.lastError = started.stderr || started.stdout || 'start failed';
             this.log?.warn?.(`warproxy did not start: ${this.lastError}`);
@@ -167,6 +232,7 @@ class Warp {
     // A new address: a new WARP account, then the proxy again on it.
     async rotate() {
         if (!this.enabled) return false;
+        if (this.needsAndroidEngine()) return false;
 
         await this.call('stop');
 
@@ -177,7 +243,7 @@ class Warp {
             return false;
         }
 
-        const restarted = await this.call(...this.startArgs('restart'));
+        const restarted = await this.call(...this.startArgs('restart', await this.endpointForEngine()));
         if (!restarted.ok) {
             this.lastError = restarted.stderr || restarted.stdout || 'restart failed';
             this.log?.warn?.(`warproxy did not restart: ${this.lastError}`);
@@ -243,4 +309,4 @@ class Warp {
     }
 }
 
-module.exports = { Warp, clientGone, runCommand, DEFAULT_PORT };
+module.exports = { Warp, clientGone, runCommand, nodeScript, DEFAULT_PORT };

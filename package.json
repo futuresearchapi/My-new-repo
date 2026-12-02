@@ -9,7 +9,8 @@
     "dev": "node --watch src/index.js",
     "selfcheck": "node scripts/selfcheck.js",
     "token": "node scripts/token.js",
-    "postinstall": "node scripts/patch-warproxy.js"
+    "termux:setup": "bash scripts/termux-setup.sh",
+    "termux:service": "bash scripts/termux-service.sh"
   },
   "engines": {
     "node": ">=22.5"

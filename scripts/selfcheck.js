@@ -3147,6 +3147,106 @@ async function main() {
         );
     });
 
+    await check('platform: the Termux builds are recognised and their packages found', () => {
+        const platform = require('../src/platform');
+        const prefix = '/data/data/com.termux/files/usr';
+        const installed = new Set([`${prefix}/bin/sing-box`, `${prefix}/share/tor/geoip`]);
+        const exists = file => installed.has(String(file));
+
+        const fdroid = platform.detect({
+            env: { PREFIX: prefix, TERMUX_APP__VERSION_NAME: '0.118.3' },
+            platform: 'linux',
+            exists,
+            readFile: () => null
+        });
+        assert.strictEqual(fdroid.termux, true);
+        assert.strictEqual(fdroid.android, true);
+        assert.strictEqual(fdroid.variant, 'maintained');
+        assert.strictEqual(fdroid.prefix, prefix);
+        assert.strictEqual(
+            platform.singBoxPath(fdroid, exists),
+            `${prefix}/bin/sing-box`,
+            'the Termux sing-box package is the engine'
+        );
+        assert.deepStrictEqual(
+            platform.torGeoipPaths(fdroid, exists),
+            [`${prefix}/share/tor/geoip`],
+            "tor's country data lives under $PREFIX here"
+        );
+
+        const play = platform.detect({
+            env: { PREFIX: prefix, TERMUX_APP__VERSION_NAME: 'googleplay.2026.10.09' },
+            platform: 'linux',
+            exists,
+            readFile: () => null
+        });
+        assert.strictEqual(play.variant, 'play', 'the Google Play fork says so in its version name');
+        assert.strictEqual(play.termux, true, 'and is a Termux build all the same');
+
+        // The old 0.101 app had no version export and kept its packages on
+        // termux.net, which is the other way a Play install is recognised.
+        assert.strictEqual(
+            platform.variantOf({ PREFIX: prefix }, {
+                prefix,
+                readFile: () => 'deb https://termux.net/ stable main'
+            }),
+            'play'
+        );
+
+        const elsewhere = platform.detect({ env: {}, platform: 'linux', exists: () => false });
+        assert.strictEqual(elsewhere.termux, false);
+        assert.strictEqual(elsewhere.android, false);
+        assert.strictEqual(elsewhere.prefix, null, 'no prefix is invented off Termux');
+    });
+
+    await check('platform: an old runtime is told what to install, not given a stack trace', () => {
+        const platform = require('../src/platform');
+        const info = { termux: true, android: true, variant: 'play', prefix: platform.TERMUX_PREFIX };
+
+        const old = platform.runtimeCheck({ version: '20.11.0', info, sqlite: true });
+        assert.strictEqual(old.ok, false);
+        assert.match(old.message, /22\.5/, 'the version the store needs is named');
+        assert.match(old.message, /pkg install nodejs/, 'and the Termux fix with it');
+
+        const noSqlite = platform.runtimeCheck({ version: '24.0.0', info, sqlite: false });
+        assert.strictEqual(noSqlite.ok, false);
+        assert.match(noSqlite.message, /node:sqlite/);
+        assert.match(noSqlite.message, /F-Droid/, 'the Play build is pointed at a working one');
+
+        assert.strictEqual(platform.runtimeCheck({ version: '22.5.0', info: {}, sqlite: true }).ok, true);
+    });
+
+    await check('platform: WARP never downloads a glibc engine on Android', async () => {
+        const { Warp } = require('../src/warp');
+        let ran = 0;
+        const warp = new Warp({
+            config: { enabled: true },
+            logger,
+            platformInfo: { android: true, termux: true, prefix: '/nowhere', variant: 'maintained' },
+            run: async (binary, args) => {
+                ran += 1;
+                return args[0] === 'status'
+                    ? { ok: false, stdout: 'Not running.', stderr: '' }
+                    : { ok: true, stdout: '', stderr: '' };
+            }
+        });
+        assert.strictEqual(warp.engine, null, 'no sing-box package, no engine');
+        assert.strictEqual(await warp.ensure(), false, 'the proxy is not started');
+        assert.strictEqual(await warp.rotate(), false, 'and no account is registered for it');
+        assert.strictEqual(ran, 1, 'one status check, and no start warproxy would answer by downloading an engine');
+    });
+
+    await check('a Termux npm script runs with node instead of its /usr/bin/env shebang', () => {
+        const { nodeScript } = require('../src/warp');
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vbot-warproxy-'));
+        const script = path.join(dir, 'warproxy.js');
+        fs.writeFileSync(script, '#!/usr/bin/env node\n');
+
+        assert.strictEqual(nodeScript(script), script, 'the entry point is handed to this node');
+        assert.strictEqual(nodeScript('/usr/local/bin/other'), null, 'nothing else is rewritten');
+        assert.strictEqual(nodeScript('warproxy'), null, 'a bare name is left to PATH');
+    });
+
     await check('a socks5 tunnel carries the connection and the client uses it', async () => {
         const net = require('node:net');
         const EventEmitter = require('node:events');

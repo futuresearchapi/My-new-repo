@@ -2,7 +2,26 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { DatabaseSync } = require('node:sqlite');
+const platform = require('./platform');
+
+// node:sqlite is asked for only when a store is opened: a runtime without it
+// still gets one line saying what to install instead of a stack trace from a
+// require at load time.
+let DatabaseSync = null;
+let sqliteChecked = false;
+
+function databaseClass() {
+    if (!sqliteChecked) {
+        try {
+            ({ DatabaseSync } = require('node:sqlite'));
+            sqliteChecked = true;
+        } catch (error) {
+            // Not cached: a later open gets the same honest answer.
+            throw error;
+        }
+    }
+    return DatabaseSync;
+}
 
 // Only what has to survive a restart: who a player is, and what rank they hold.
 // Counters and scratch values are deliberately not persisted.
@@ -93,7 +112,13 @@ class Store {
         if (path.dirname(this.file) && path.dirname(this.file) !== '.') {
             fs.mkdirSync(path.dirname(this.file), { recursive: true });
         }
-        this.db = new DatabaseSync(this.file);
+        let Database = null;
+        try {
+            Database = databaseClass();
+        } catch {
+            throw new Error(platform.sqliteMessage());
+        }
+        this.db = new Database(this.file);
         this.db.exec('PRAGMA journal_mode = WAL');
         this.db.exec('PRAGMA foreign_keys = ON');
         this.db.exec(SCHEMA);

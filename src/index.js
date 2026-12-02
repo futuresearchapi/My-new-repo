@@ -1,6 +1,7 @@
 'use strict';
 
 const path = require('node:path');
+const platform = require('./platform');
 const { loadConfig, ConfigError } = require('./config');
 const { Logger } = require('./logger');
 const { Store } = require('./db');
@@ -13,6 +14,13 @@ const { createDiscordBridge } = require('./discord');
 const { discoverServers } = require('./discovery');
 
 async function main() {
+    // One actionable line beats a stack trace from the store on an old runtime.
+    const runtime = platform.runtimeCheck();
+    if (!runtime.ok) {
+        console.error(runtime.message);
+        process.exit(1);
+    }
+
     let config;
     try {
         config = loadConfig();
@@ -25,6 +33,7 @@ async function main() {
     }
 
     const logger = new Logger(config.logging);
+    if (runtime.info.termux || runtime.info.android) logger.info(platform.summary(runtime.info));
 
     // A server list can add servers the operator did not name; the ones they
     // did name are kept as written, so nothing is joined twice. A list that

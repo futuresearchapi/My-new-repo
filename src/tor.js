@@ -17,6 +17,7 @@ const { spawn } = require('node:child_process');
 const { socksConnect } = require('./socks');
 const { clientGone } = require('./warp');
 const { ROOT } = require('./config');
+const platform = require('./platform');
 
 const DEFAULT_PORT = 9050;
 const DEFAULT_COUNTRY = 'us';
@@ -77,7 +78,9 @@ function geoipPath(binary) {
     const nearBinary = binary && !binary.includes(path.sep)
         ? null
         : path.join(path.dirname(String(binary || '')), '..', 'share', 'tor', 'geoip');
-    for (const candidate of [nearBinary, ...GEOIP_PATHS].filter(Boolean)) {
+    // Termux keeps the package's data under $PREFIX, not /usr/share.
+    const termux = platform.torGeoipPaths(platform.detect());
+    for (const candidate of [nearBinary, ...termux, ...GEOIP_PATHS].filter(Boolean)) {
         try {
             if (fs.existsSync(candidate)) return candidate.replace(/6$/, '');
         } catch { /* an unreadable path is just not the one */ }
