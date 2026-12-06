@@ -45,7 +45,7 @@
     "temperature": 0.6,
     "maxTokens": 700,
     "timeoutMs": 30000,
-    "maxToolRounds": #0,
+    "maxToolRounds": 20,
     "historyMessages": 12
   },
   "selfCare": {
