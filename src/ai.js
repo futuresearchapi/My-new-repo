@@ -96,6 +96,10 @@ class AIClient {
         }
         this.keys = readKeys(env, String(this.config.apiKeyEnv || 'NVIDIA_API_KEY'));
         this.cooling = new Map();
+        // Thinking is on unless config says otherwise: the models here are fast
+        // enough for it, and it is what keeps a small model from answering the
+        // wrong question. A server that ignores the flag simply ignores it.
+        this.thinking = this.config.enableThinking !== false;
     }
 
     get enabled() {
@@ -111,7 +115,7 @@ class AIClient {
     }
 
     async request(model, messages, tools, apiKey) {
-        const timeout = Math.max(1000, Number(this.config.timeoutMs) || 30000);
+        const timeout = Math.max(1000, Number(this.config.timeoutMs) || (this.thinking ? 45000 : 30000));
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), timeout);
         timer.unref?.();
@@ -123,12 +127,13 @@ class AIClient {
                 temperature: Number.isFinite(Number(this.config.temperature))
                     ? Number(this.config.temperature)
                     : 0.6,
-                max_tokens: Math.max(64, Number(this.config.maxTokens) || 700),
-                stream: false
+                // Reasoning tokens count against this on the endpoints that
+                // put the thinking inside the completion, so leave room for an
+                // answer on top of it rather than cutting the reply off.
+                max_tokens: Math.max(64, Number(this.config.maxTokens) || (this.thinking ? 1000 : 700)),
+                stream: false,
+                chat_template_kwargs: { enable_thinking: this.thinking }
             };
-            if (this.config.enableThinking === false) {
-                body.chat_template_kwargs = { enable_thinking: false };
-            }
             if (tools.length) {
                 body.tools = tools;
                 body.tool_choice = 'auto';
@@ -205,10 +210,13 @@ class AIClient {
 
     // One question, and as many tool rounds as config.ai.maxToolRounds allows.
     // `runTool(name, args)` returns what the model is told the tool returned.
-    async ask({ system, question, history = [], tools = [], runTool, maxRounds }) {
+    // `examples` are real turns that set the voice; they sit before the history
+    // and are never cut by the history window, so the persona cannot fade.
+    async ask({ system, question, history = [], examples = [], tools = [], runTool, maxRounds }) {
         const messages = [
             { role: 'system', content: String(system || '') },
-            ...history.slice(-Math.max(0, Number(this.config.historyMessages) || 12)),
+            ...examples,
+            ...history.slice(-Math.max(0, Number(this.config.historyMessages) || 20)),
             { role: 'user', content: String(question || '') }
         ];
 

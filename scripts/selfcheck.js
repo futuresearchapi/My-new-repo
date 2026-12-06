@@ -1948,6 +1948,50 @@ async function main() {
         assert.strictEqual(wikipedia.pageFrom({ query: { pages: { 1: { missing: '' } } } }), null);
     });
 
+    await check('the ai keeps the rank with the asker and enables thinking', async () => {
+        const { systemPrompt, FEW_SHOT } = require('../src/commands/ai');
+        const prompt = systemPrompt({
+            username: 'vojtav12',
+            levelName: 'OWNER',
+            level: 3,
+            bot: { id: 'kaboom' }
+        }, []);
+        // The bug this guards: the model told everyone else it met that they
+        // were the owner too.
+        assert.match(prompt, /is a fact about vojtav12 alone/);
+        assert.match(prompt, /Every other\s+player has an unknown rank/);
+        // A public player is described plainly rather than handed a rank.
+        const publicPrompt = systemPrompt({ username: 'hermitbotor', levelName: 'PUBLIC', level: 0 }, []);
+        assert.match(publicPrompt, /hermitbotor has no special rank/);
+        assert.ok(!/hermitbotor's rank is PUBLIC/.test(publicPrompt));
+        assert.ok(!/Their rank is/.test(prompt), 'the rank is not left open to whoever is talked about');
+        assert.strictEqual(FEW_SHOT.length, 14, 'seven example turns');
+        assert.deepStrictEqual(FEW_SHOT[0], { role: 'user', content: 'hey' });
+
+        const { AIClient } = require('../src/ai');
+        const bodies = [];
+        const realFetch = global.fetch;
+        try {
+            global.fetch = async (url, options) => {
+                bodies.push(JSON.parse(options.body));
+                return new Response(JSON.stringify({
+                    choices: [{ message: { role: 'assistant', content: 'yo' } }]
+                }), { status: 200, headers: { 'content-type': 'application/json' } });
+            };
+            const client = new AIClient({ config: { model: 'test/model' }, env: { NVIDIA_API_KEY: 'nvapi-test' } });
+            assert.strictEqual(await client.ask({ system: 'sys', question: 'hey', examples: FEW_SHOT }), 'yo');
+        } finally {
+            global.fetch = realFetch;
+        }
+
+        assert.strictEqual(bodies[0].chat_template_kwargs.enable_thinking, true);
+        assert.ok(bodies[0].max_tokens >= 1000, 'room for reasoning and the answer');
+        const messages = bodies[0].messages;
+        assert.strictEqual(messages[0].role, 'system');
+        assert.strictEqual(messages.length, 1 + FEW_SHOT.length + 1, 'examples sit before the question');
+        assert.strictEqual(messages[messages.length - 1].content, 'hey');
+    });
+
     await check('the ai lookups parse the wiki, web search and sandbox offline', async () => {
         const tools = require('../src/ai-tools');
 

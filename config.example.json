@@ -38,12 +38,12 @@
     "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
     "fallbackModels": ["mistralai/mistral-large-4-1t-a52b", "z-ai/glm-5.3-flash", "minimaxai/minimax-m3.1-flash"],
     "apiKeyEnv": "NVIDIA_API_KEY",
-    "enableThinking": false,
+    "enableThinking": true,
     "temperature": 0.6,
-    "maxTokens": 700,
-    "timeoutMs": 30000,
+    "maxTokens": 1000,
+    "timeoutMs": 45000,
     "maxToolRounds": 20,
-    "historyMessages": 12
+    "historyMessages": 20
   },
   "selfCare": {
     "vanish": true
