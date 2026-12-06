@@ -18,11 +18,11 @@ const { levelName } = require('../permissions');
 const { stripColors } = require('../minecraft/text');
 
 const MAX_PROMPT = 500;
-const MAX_HISTORY = 12;
+const MAX_HISTORY = 20;
 const MAX_REPLY_LINES = 8;
 // Only the tag is coloured; the answer itself sits in dark gray so it reads as
 // one aside in chat instead of competing with the server's own colours.
-const TAG = '&b[ai]&r &8';
+const TAG = '&b[ai]&r &7';
 const conversations = new Map();
 
 const RUN_COMMAND_TOOL = {
