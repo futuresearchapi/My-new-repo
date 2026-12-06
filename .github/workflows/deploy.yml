@@ -1,0 +1,84 @@
+name: Deploy to host
+
+# Uploads the repo to the bot's host over SFTP on every push to main.
+#
+# What lives only on the host is left alone: config.json, .env and everything
+# under data/ (the live SQLite database, filters, cloops, whitelists) are never
+# sent. The upload also never deletes remote files, so local extras survive and
+# node_modules stays whatever the host installed.
+#
+# Repository secrets (Settings -> Secrets and variables -> Actions):
+#   SFTP_PASSWORD  required; without it the upload step is skipped
+#   SFTP_USER      optional, default qikseek.67c754e4
+#   SFTP_HOST      optional, default node001.infynix.de (host only, no sftp://)
+#   SFTP_PORT      optional, default 43817
+#   SFTP_PATH      optional remote directory, default . (the login home)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-host
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install lftp
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq lftp
+
+      - name: Trust the host key
+        env:
+          SFTP_HOST: ${{ secrets.SFTP_HOST || 'node001.infynix.de' }}
+          SFTP_PORT: ${{ secrets.SFTP_PORT || '43817' }}
+        run: |
+          mkdir -p ~/.ssh
+          ssh-keyscan -p "$SFTP_PORT" -H "$SFTP_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
+          if [ -s ~/.ssh/known_hosts ]; then
+            echo "host key for $SFTP_HOST:$SFTP_PORT recorded"
+          else
+            echo "::warning::could not read the host key; the first upload will accept it"
+          fi
+
+      - name: Upload
+        if: ${{ secrets.SFTP_PASSWORD != '' }}
+        env:
+          LFTP_PASSWORD: ${{ secrets.SFTP_PASSWORD }}
+          SFTP_HOST: ${{ secrets.SFTP_HOST || 'node001.infynix.de' }}
+          SFTP_USER: ${{ secrets.SFTP_USER || 'qikseek.67c754e4' }}
+          SFTP_PORT: ${{ secrets.SFTP_PORT || '43817' }}
+          SFTP_PATH: ${{ secrets.SFTP_PATH || '.' }}
+        run: |
+          {
+            echo 'set sftp:connect-program "ssh -a -x -o StrictHostKeyChecking=accept-new"'
+            echo 'set net:timeout 20'
+            echo 'set net:max-retries 3'
+            echo 'set mirror:parallel-transfer-count 4'
+            # --env-password takes the password from LFTP_PASSWORD, so it is
+            # never in the script, the command line or the logs.
+            echo "open --env-password -u \"$SFTP_USER\" \"sftp://$SFTP_HOST:$SFTP_PORT\""
+            echo "cd \"$SFTP_PATH\""
+            # -R uploads; there is no --delete on purpose. Excluded paths are not
+            # sent even if the repo carries a version of them (data/ is tracked).
+            echo 'mirror -R -v --parallel=4 ' \
+              '--exclude-glob ".git/*" --exclude-glob "node_modules/*" ' \
+              '--exclude-glob "config.json" --exclude-glob ".env" ' \
+              '--exclude-glob "data/*" --exclude-glob "data" ' \
+              '--exclude-glob "*.log" --exclude-glob ".DS_Store" . .'
+            echo 'bye'
+          } > "$RUNNER_TEMP/deploy.lftp"
+
+          echo "uploading $(git ls-files | wc -l) tracked files to $SFTP_HOST:$SFTP_PORT ($SFTP_PATH)"
+          lftp -f "$RUNNER_TEMP/deploy.lftp" < /dev/null
+
+      - name: No password configured
+        if: ${{ secrets.SFTP_PASSWORD == '' }}
+        run: |
+          echo "::warning::SFTP_PASSWORD is not set, so nothing was uploaded. Add it under Settings -> Secrets and variables -> Actions."
