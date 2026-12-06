@@ -35,6 +35,19 @@
     "prefix": "&a[prefix: v\\]",
     "prefixEnabled": false
   },
+  "ai": {
+    "enabled": true,
+    "baseUrl": "https://integrate.api.nvidia.com/v1",
+    "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+    "fallbackModels": [],
+    "apiKeyEnv": "NVIDIA_API_KEY",
+    "enableThinking": false,
+    "temperature": 0.6,
+    "maxTokens": 700,
+    "timeoutMs": 30000,
+    "maxToolRounds": 4,
+    "historyMessages": 12
+  },
   "selfCare": {
     "vanish": true
   },

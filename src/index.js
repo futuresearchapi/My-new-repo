@@ -12,6 +12,11 @@ const { BotManager } = require('./bot/manager');
 const { attachConsole } = require('./console');
 const { createDiscordBridge } = require('./discord');
 const { discoverServers } = require('./discovery');
+const { loadEnv } = require('./env');
+
+// The AI key lives in .env, not in config.json. Loading it before the config
+// means VBOT_CONFIG there is honoured too.
+loadEnv();
 
 async function main() {
     // One actionable line beats a stack trace from the store on an old runtime.

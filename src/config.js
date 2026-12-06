@@ -201,6 +201,24 @@ function defaults() {
                 discord: true
             }
         },
+        // The chat model behind the `ai` command. The key is not here: it is
+        // read from the environment (which .env fills), under `apiKeyEnv`.
+        ai: {
+            enabled: true,
+            baseUrl: 'https://integrate.api.nvidia.com/v1',
+            model: 'nvidia/nemotron-3.5-lightning-30b-a3b',
+            // Tried in order when the model above fails or is unavailable.
+            fallbackModels: [],
+            apiKeyEnv: 'NVIDIA_API_KEY',
+            enableThinking: false,
+            temperature: 0.6,
+            maxTokens: 700,
+            timeoutMs: 30000,
+            // How many tool rounds one question gets, i.e. how many bot
+            // commands the AI may run before it has to answer.
+            maxToolRounds: 4,
+            historyMessages: 12
+        },
         // Persistent per-server command loops (cloop).
         cloops: {
             enabled: true,
@@ -431,6 +449,24 @@ function loadConfig(configPath = process.env.VBOT_CONFIG || path.join(ROOT, 'con
     }
     discovery.timeoutMs = Math.max(1000, Number(discovery.timeoutMs) || 10000);
     discovery.prune = discovery.prune !== false;
+
+    if (!isObject(config.ai)) config.ai = {};
+    const ai = config.ai;
+    ai.enabled = ai.enabled !== false;
+    ai.baseUrl = String(ai.baseUrl || 'https://integrate.api.nvidia.com/v1').trim().replace(/\/+$/, '');
+    if (!/^https?:\/\//i.test(ai.baseUrl)) {
+        throw new ConfigError('ai.baseUrl must be an http(s) URL');
+    }
+    ai.model = String(ai.model || '').trim() || 'nvidia/nemotron-3.5-lightning-30b-a3b';
+    ai.fallbackModels = (Array.isArray(ai.fallbackModels) ? ai.fallbackModels : [])
+        .map(model => String(model).trim())
+        .filter(Boolean);
+    ai.apiKeyEnv = String(ai.apiKeyEnv || 'NVIDIA_API_KEY').trim() || 'NVIDIA_API_KEY';
+    ai.temperature = Math.min(2, Math.max(0, Number(ai.temperature) || 0));
+    ai.maxTokens = Math.max(64, Math.floor(Number(ai.maxTokens) || 700));
+    ai.timeoutMs = Math.max(1000, Math.floor(Number(ai.timeoutMs) || 30000));
+    ai.maxToolRounds = Math.min(12, Math.max(0, Math.floor(Number(ai.maxToolRounds) || 4)));
+    ai.historyMessages = Math.max(0, Math.floor(Number(ai.historyMessages) || 12));
 
     if (!isObject(config.tor)) config.tor = {};
     const tor = config.tor;

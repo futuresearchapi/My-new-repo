@@ -27,6 +27,20 @@ npm start                            # or: npm run dev
 `npm run selfcheck` runs the offline checks, and `npm run token -- admin`
 prints an in-game rank token.
 
+## AI chat
+
+`ai <message>` lets a player talk to the model configured in `config.ai`
+(NVIDIA NIM by default). The model can also run this bot's commands for the
+player through a tool: it is shown the commands that player's rank may run, and
+a command it picks is executed by the registry under that player's name and
+rank, exactly like one they typed. `ai reset` forgets the conversation.
+
+The key never goes in `config.json`. Copy `.env.example` to `.env` and set
+`NVIDIA_API_KEY`; `NVIDIA_API_KEY2`, `NVIDIA_API_KEY3`, ... are optional backups
+used when a key is rejected or rate limited, and the same variable exported by a
+workflow secret works too. Without a key the command says it is not configured
+and the rest of the bot runs unchanged.
+
 ## Android / Termux
 
 vbot runs in Termux on Android, from either build of the app:

@@ -4783,7 +4783,7 @@ async function main() {
         const output = decodeReply(sent[0]);
         assert.match(output, /^Commands \(\d+\)/);
         assert.match(output, /public: .*help/);
-        assert.match(output, /public: alts /);
+        assert.match(output, /public: ai alts /);
         assert.match(output, /public: .*core/, 'the core command is public');
         assert.doesNotMatch(output, /trusted:/, 'no rank above theirs is listed');
         assert.doesNotMatch(output, /admin:/);

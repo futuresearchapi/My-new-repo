@@ -8,6 +8,8 @@ node_modules/
 config.json
 .env
 .env.*
+# The AI key's template is documentation, not a secret.
+!.env.example
 *.log
 .DS_Store
 

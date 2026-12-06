@@ -1,0 +1,46 @@
+name: Zip repo on push
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: zip-latest
+  cancel-in-progress: true
+
+jobs:
+  zip:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Create zip (files at the root, no wrapper folder)
+        run: |
+          zip -r "$RUNNER_TEMP/${GITHUB_REPOSITORY#*/}.zip" . -x ".git/*"
+          unzip -l "$RUNNER_TEMP/${GITHUB_REPOSITORY#*/}.zip" | head -30
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ github.event.repository.name }}
+          path: ${{ runner.temp }}/${{ github.event.repository.name }}.zip
+
+      - name: Update "latest" release with the zip
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Delete every "latest" release by id (also drafts/orphans whose tag is gone), then the tag.
+          for id in $(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" \
+            --jq '.[] | select(.tag_name=="latest" or .name=="Latest build") | .id'); do
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id" || true
+          done
+          gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/latest" || true
+          gh release create latest "$RUNNER_TEMP/${GITHUB_REPOSITORY#*/}.zip" \
+            --title "Latest build" \
+            --notes "Auto-zipped from ${GITHUB_SHA}" \
+            --target "${GITHUB_SHA}"
