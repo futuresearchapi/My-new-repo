@@ -1948,6 +1948,39 @@ async function main() {
         assert.strictEqual(wikipedia.pageFrom({ query: { pages: { 1: { missing: '' } } } }), null);
     });
 
+    await check('the ai lookups parse the wiki, web search and sandbox offline', async () => {
+        const tools = require('../src/ai-tools');
+
+        assert.strictEqual(tools.wikitextToText("'''Bold''' [[Page|shown]] {{tpl}}\n== Head =="), 'Bold shown \nHead');
+        assert.strictEqual(tools.htmlToText('<p>one</p><p>two &amp; <b>three</b></p>'), 'one\n two & three');
+
+        // Only the public web is fetched, never the machine the bot runs on.
+        assert.throws(() => tools.checkedUrl('http://127.0.0.1/'), /private/);
+        assert.throws(() => tools.checkedUrl('http://192.168.1.5/'), /private/);
+        assert.throws(() => tools.checkedUrl('file:///etc/passwd'), /http/);
+        assert.strictEqual(tools.checkedUrl('https://kaboom.wiki/wiki/Kaboom_Wiki').hostname, 'kaboom.wiki');
+
+        const realFetch = global.fetch;
+        try {
+            global.fetch = async () => new Response(
+                '<rss><channel><item><title>A &amp; B</title><link>https://example.com/a</link>' +
+                '<description>x <b>y</b></description></item></channel></rss>',
+                { status: 200, headers: { 'content-type': 'application/xml' } }
+            );
+            assert.deepStrictEqual(await tools.webSearch('anything'), {
+                ok: true,
+                query: 'anything',
+                results: [{ title: 'A & B', url: 'https://example.com/a', snippet: 'x y' }]
+            });
+        } finally {
+            global.fetch = realFetch;
+        }
+
+        const ran = await tools.runCode({ code: '[1,2,3].map(n => n * 2).join(",")' });
+        assert.strictEqual(ran.ok, true, ran.error);
+        assert.strictEqual(ran.result, '2,4,6');
+    });
+
     await check('translate waits out a rate limit and asks again', async () => {
         const { requestTranslation, retryDelayMs } = require('../src/commands/translate');
         const realFetch = global.fetch;

@@ -12,6 +12,7 @@
 // keep it from calling itself in a loop.
 
 const { AIClient } = require('../ai');
+const { TOOLS: LOOKUP_TOOLS, run: runLookupTool } = require('../ai-tools');
 const { withNotice } = require('../notice');
 const { levelName } = require('../permissions');
 const { stripColors } = require('../minecraft/text');
@@ -89,6 +90,10 @@ function systemPrompt(ctx, commands) {
         'By default a command\'s output reaches you, not the player: leave visible out and look things up ' +
             'privately. Use visible:true only when the player asked to see that output, or when you judge that ' +
             'showing it is necessary. Your own answer is always shown to them, so put what matters in it.',
+        'You can also look things up yourself: kaboom_wiki searches the Kaboom wiki at kaboom.wiki live and ' +
+            'reads an article, web_search finds pages on the web, web_fetch reads one page, and run_code runs a ' +
+            'short JavaScript snippet in a sandbox. Prefer them over guessing or over your memory, which may be ' +
+            'out of date. Tell the player where something came from when it came from the web or the wiki.',
         `You are talking to ${ctx.username || 'a player'} on server ${ctx.bot?.id || 'unknown'}. ` +
             `Their rank is ${ctx.levelName || levelName(ctx.level)}.`,
         `Commands ${ctx.username || 'this player'} may run:\n${list}`,
@@ -218,10 +223,10 @@ module.exports = {
                 system: systemPrompt(ctx, commands),
                 question: prompt,
                 history,
-                tools: commands.length ? [RUN_COMMAND_TOOL] : [],
+                tools: [...(commands.length ? [RUN_COMMAND_TOOL] : []), ...LOOKUP_TOOLS],
                 runTool: (name, args) => {
-                    if (name !== 'run_bot_command') return { ok: false, error: `Unknown tool "${name}".` };
-                    return runBotCommand(ctx, args.command, args.visible === true);
+                    if (name === 'run_bot_command') return runBotCommand(ctx, args.command, args.visible === true);
+                    return runLookupTool(name, args);
                 }
             }));
 
