@@ -58,6 +58,56 @@ const RUN_COMMAND_TOOL = {
     }
 };
 
+// No bot command for what the player asked? The server almost certainly has a
+// /command for it, and the core is how the bot runs one.
+const RUN_SERVER_TOOL = {
+    type: 'function',
+    function: {
+        name: 'run_server_command',
+        description:
+            'Run a raw Minecraft server command as the bot through its command-block core: gamemode, tp, give, ' +
+            'effect, summon, time, weather, whitelist and anything else the server itself has. Use this instead ' +
+            'of telling the player there is no bot command, and instead of wrapping it in cb or core. Pass the ' +
+            'command without the leading slash. This never goes through this bot\'s own commands - use ' +
+            'run_bot_command for those.',
+        parameters: {
+            type: 'object',
+            properties: {
+                command: {
+                    type: 'string',
+                    description: 'The server command without the leading slash, e.g. "gamemode creative Steve" or "time set day".'
+                },
+                wait: {
+                    type: 'boolean',
+                    description:
+                        'Wait for the command block to report what it printed, up to about 3 seconds. Use it when ' +
+                        'the player needs the result; leave it out for a command that just acts.'
+                }
+            },
+            required: ['command']
+        }
+    }
+};
+
+// The full usage of every command, with the notes `help` keeps for hover, is
+// only ever handed to the model: players get the short listing.
+const HELP_TOOL = {
+    type: 'function',
+    function: {
+        name: 'bot_command_help',
+        description:
+            'Read the exact usage, aliases, required rank and notes for one of this bot\'s commands, or for all of ' +
+            'them when command is left out. Call it before running a command whose arguments you are not sure ' +
+            'about, and when the player asks how a command works. Only you can see this; it is not chat output.',
+        parameters: {
+            type: 'object',
+            properties: {
+                command: { type: 'string', description: 'The command name or alias, e.g. "kick". Leave it out for all of them.' }
+            }
+        }
+    }
+};
+
 // The output is only shown when the player asked for it in their own words.
 // The model's own judgement used to be enough, and that is exactly how command
 // output ended up in chat uninvited.
@@ -142,6 +192,69 @@ function commandsFor(ctx) {
         .sort((a, b) => a.name.localeCompare(b.name));
 }
 
+// A usage string already says what the arguments are, so the schema is read out
+// of it rather than written out per command and left to drift: <x> is required,
+// [x] is optional, a|b is a choice, --flag is a switch.
+function usageSchema(usage) {
+    const text = String(usage || '');
+    const schema = [];
+    const pattern = /<([^<>]+)>|\[([^\[\]]+)\]|(--[a-z][\w-]*)/gi;
+    let match;
+    while ((match = pattern.exec(text))) {
+        if (match[3]) {
+            schema.push({ flag: match[3] });
+            continue;
+        }
+        const body = String(match[1] ?? match[2]).trim();
+        if (!body) continue;
+        const choices = body.includes('|')
+            ? body.split('|').map(part => part.trim()).filter(Boolean)
+            : null;
+        const name = String(choices ? choices[0] : body)
+            .replace(/[<>[\]]/g, '')
+            .split(/[\s=:]/)[0]
+            .toLowerCase();
+        schema.push({
+            name: /^[a-z][\w-]*$/.test(name) ? name : 'args',
+            required: match[1] !== undefined,
+            ...(choices ? { choices } : {})
+        });
+    }
+    return schema;
+}
+
+// Everything the model may know about a command: what it does, how to call it,
+// what else calls it, what rank it takes, and the notes `help` only hovers.
+function commandDetail(command) {
+    return {
+        name: command.name,
+        aliases: Array.isArray(command.aliases) ? command.aliases : [],
+        usage: command.usage || command.name,
+        rank: levelName(command.level),
+        description: command.description || '',
+        args: usageSchema(command.usage),
+        notes: command.hover || null,
+        ai: command.ai || null
+    };
+}
+
+function commandHelp(ctx, name) {
+    const commands = commandsFor(ctx);
+    const wanted = String(name ?? '').trim().toLowerCase().replace(/^[/!]+/, '');
+    const picked = wanted
+        ? commands.filter(command => command.name === wanted ||
+            (Array.isArray(command.aliases) && command.aliases.includes(wanted)))
+        : commands;
+    if (!picked.length) {
+        return {
+            ok: false,
+            error: `There is no command "${wanted}" this player may run.`,
+            available: commands.map(command => command.name)
+        };
+    }
+    return { ok: true, commands: picked.map(commandDetail) };
+}
+
 // Real example turns, short on purpose: a small model copies a voice from
 // examples far more reliably than from a description, and these also show the
 // rank rule in practice. They are given to the model before any history so a
@@ -165,7 +278,13 @@ function systemPrompt(ctx, commands) {
     const knownRank = Boolean(rank) && rank !== 'PUBLIC';
     const server = ctx.bot?.id || 'this server';
     const list = commands.length
-        ? commands.map(command => `- ${command.usage || command.name}${command.description ? ` — ${command.description}` : ''}`).join('\n')
+        ? commands.map(command => {
+            const aliases = Array.isArray(command.aliases) && command.aliases.length
+                ? ` (also ${command.aliases.join(', ')})`
+                : '';
+            return `- ${command.usage || command.name}${aliases} [${levelName(command.level)}]` +
+                `${command.description ? ` — ${command.description}` : ''}`;
+        }).join('\n')
         : '- (none)';
 
     return [
@@ -201,6 +320,11 @@ function systemPrompt(ctx, commands) {
         'Command output is private by default and only reaches the player when they asked to see it ("show me", ' +
             '"what did it say"). Reading a command\'s output to answer them in your own words is the normal case: ' +
             'summarise it, do not dump it.',
+        'Server commands: run_server_command runs any raw Minecraft command as the bot through its command-block ' +
+            'core (gamemode, tp, give, effect, summon, time, weather, whitelist ...). When no bot command covers ' +
+            'what was asked, use it - never answer that there is no way, and never wrap the command in cb or core. ' +
+            'Pass it without the leading slash. bot_command_help has the exact arguments of every bot command, so ' +
+            'read it when you are not sure instead of guessing.',
         'You can also look things up yourself: kaboom_wiki searches the Kaboom wiki at kaboom.wiki live and reads an ' +
             'article, web_search finds pages, web_fetch reads one, and run_code runs a short JavaScript snippet in a ' +
             'sandbox. Prefer them over guessing or over your own memory, which may be out of date. Say where something ' +
@@ -277,6 +401,51 @@ async function runBotCommand(ctx, raw, visible = false, allowVisible = false) {
     };
 }
 
+// A raw server command goes out of the core exactly the way `cb` and `core`
+// send one, so a player who may run those may run this. Anything else would be
+// the model handing out a power the player does not have.
+async function runServerCommand(ctx, raw, wait = false) {
+    const body = String(raw ?? '').trim().replace(/^\/+/, '').replace(/[\r\n\t]/g, ' ').slice(0, 256);
+    if (!body) return { ok: false, error: 'The command is empty.' };
+
+    const gate = typeof ctx.bot?.registry?.find === 'function' ? ctx.bot.registry.find('core') : null;
+    if (gate && gate.level > ctx.level) {
+        return {
+            ok: false,
+            error: `Running server commands needs ${levelName(gate.level)}; this player is ${ctx.levelName || levelName(ctx.level)}.`
+        };
+    }
+
+    const core = ctx.bot?.core;
+    if (!core) return { ok: false, error: 'The core is not loaded, so the bot cannot run server commands.' };
+    if (core.ready !== true) {
+        return { ok: false, error: 'The core is not in place yet, so the bot cannot run server commands right now.' };
+    }
+
+    if (wait === true && typeof core.runTracked === 'function') {
+        const output = await core.runTracked(body);
+        if (output === null) {
+            return { ok: true, command: body, output: '', note: 'it ran, but the block did not report what it printed' };
+        }
+        const text = String(output).replace(/\s+/g, ' ').trim();
+        return {
+            ok: true,
+            command: body,
+            output: text.slice(0, 2000),
+            ...(text ? {} : { note: 'it ran and printed nothing' })
+        };
+    }
+
+    const cell = core.run(body);
+    if (!cell) return { ok: false, error: 'The core could not take that command right now.' };
+    return {
+        ok: true,
+        command: body,
+        output: '',
+        note: 'sent through the core; ask again with wait:true if you need what it printed'
+    };
+}
+
 function historyFor(ctx) {
     const key = `${ctx.bot?.id || 'bot'}:${String(ctx.username || '').toLowerCase()}`;
     const history = conversations.get(key) ?? [];
@@ -346,7 +515,12 @@ module.exports = {
                 question: prompt,
                 examples: FEW_SHOT,
                 history,
-                tools: [...(commands.length ? [RUN_COMMAND_TOOL] : []), WAIT_TOOL, ...LOOKUP_TOOLS],
+                tools: [
+                    ...(commands.length ? [RUN_COMMAND_TOOL, HELP_TOOL] : []),
+                    RUN_SERVER_TOOL,
+                    WAIT_TOOL,
+                    ...LOOKUP_TOOLS
+                ],
                 // A line the model says on the way to a tool call is said now,
                 // so "hang on, checking" lands before the tool answers.
                 onText: say,
@@ -354,6 +528,10 @@ module.exports = {
                     if (name === 'run_bot_command') {
                         return runBotCommand(ctx, args.command, args.visible === true, allowVisible);
                     }
+                    if (name === 'run_server_command') {
+                        return runServerCommand(ctx, args.command, args.wait === true);
+                    }
+                    if (name === 'bot_command_help') return commandHelp(ctx, args.command);
                     if (name === 'wait_for_chat') return waitForChat(ctx, args);
                     return runLookupTool(name, args);
                 }
@@ -378,4 +556,6 @@ module.exports.systemPrompt = systemPrompt;
 module.exports.FEW_SHOT = FEW_SHOT;
 module.exports.playerAskedForOutput = playerAskedForOutput;
 module.exports.runBotCommand = runBotCommand;
+module.exports.runServerCommand = runServerCommand;
+module.exports.commandHelp = commandHelp;
 module.exports.waitForChat = waitForChat;

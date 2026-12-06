@@ -56,6 +56,8 @@ class CommandRegistry {
             usage: command.usage || '',
             level,
             execute: command.execute,
+            // Extra detail only the ai reads (bot_command_help), never `help`.
+            ai: command.ai ?? null,
             // Optional extra hover detail `help` prints under the entry: a
             // command with variants (servercrash's methods) names them itself.
             hover: command.hover ?? null

@@ -2172,6 +2172,81 @@ async function main() {
         }
     });
 
+    await check('the ai can run a server command through the core, and read every command schema', async () => {
+        const { runServerCommand, commandHelp, systemPrompt } = require('../src/commands/ai');
+
+        const ran = [];
+        const core = {
+            ready: true,
+            run: text => { ran.push(text); return { x: 1, y: 2, z: 3 }; },
+            runTracked: async text => { ran.push(`tracked:${text}`); return 'Set the time to Day, 1000' ; }
+        };
+        const registry = { find: name => (name === 'core' ? { name: 'core', level: 0 } : null) };
+        const ctx = { bot: { core, registry }, level: 0, levelName: 'PUBLIC' };
+
+        // The leading slash is the server's, not the model's, and the core gets
+        // the command with or without it.
+        const sent = await runServerCommand(ctx, '/time set day');
+        assert.strictEqual(sent.ok, true, sent.error);
+        assert.deepStrictEqual(ran, ['time set day'], 'it went out through a core block');
+
+        const tracked = await runServerCommand(ctx, 'gamemode creative Steve', true);
+        assert.strictEqual(tracked.ok, true, tracked.error);
+        assert.match(tracked.output, /Day, 1000/, 'waiting reads what the block printed');
+
+        const closed = await runServerCommand(ctx, '', false);
+        assert.strictEqual(closed.ok, false);
+
+        // The same reach `core` and `cb` give, no more: a higher rank there is
+        // a higher rank here.
+        const guarded = await runServerCommand({
+            ...ctx,
+            bot: { ...ctx.bot, registry: { find: () => ({ name: 'core', level: 3 }) } }
+        }, 'stop');
+        assert.strictEqual(guarded.ok, false);
+        assert.match(guarded.error, /needs owner/i);
+
+        const unplaced = await runServerCommand({ ...ctx, bot: { core: { ready: false }, registry } }, 'say hi');
+        assert.strictEqual(unplaced.ok, false);
+        assert.match(unplaced.error, /not in place/);
+
+        // The catalog: usage, aliases, rank, arguments read out of the usage, and
+        // the notes `help` keeps for hover - none of which players see.
+        const entries = [
+            {
+                name: 'kick',
+                aliases: ['k'],
+                usage: 'kick <player> [--method chat|title]',
+                description: 'Kick a player',
+                level: 1,
+                hover: 'methods:\nchat: spams chat',
+                ai: 'the player must be online'
+            },
+            { name: 'list', aliases: [], usage: 'list', description: 'List players', level: 0, hover: null, ai: null }
+        ];
+        const helpCtx = { bot: { registry: { listFor: () => entries } }, level: 0, levelName: 'PUBLIC' };
+
+        const byAlias = commandHelp(helpCtx, 'k');
+        assert.strictEqual(byAlias.ok, true, byAlias.error);
+        assert.strictEqual(byAlias.commands[0].name, 'kick');
+        assert.strictEqual(byAlias.commands[0].usage, 'kick <player> [--method chat|title]');
+        assert.deepStrictEqual(byAlias.commands[0].aliases, ['k']);
+        assert.match(byAlias.commands[0].notes, /spams chat/);
+        assert.strictEqual(byAlias.commands[0].ai, 'the player must be online');
+        assert.strictEqual(byAlias.commands[0].args[0].name, 'player');
+        assert.strictEqual(byAlias.commands[0].args[0].required, true);
+
+        const every = commandHelp(helpCtx);
+        assert.strictEqual(every.commands.length, 2, 'no command left out');
+        assert.deepStrictEqual(commandHelp(helpCtx, 'nope').ok, false);
+
+        // The prompt names both new tools and the rank of each command.
+        const prompt = systemPrompt(helpCtx, entries);
+        assert.match(prompt, /run_server_command runs any raw Minecraft command/);
+        assert.match(prompt, /bot_command_help/);
+        assert.match(prompt, /kick <player> \[--method chat\|title\] \(also k\) \[trusted\]/i);
+    });
+
     await check('the ai lookups parse the wiki, web search and sandbox offline', async () => {
         const tools = require('../src/ai-tools');
 
