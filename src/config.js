@@ -82,13 +82,6 @@ function defaults() {
             // "tellraw" replies privately and needs the bot to be opped;
             // "chat" replies in normal chat.
             reply: 'tellraw',
-            // The out-of-band bridge: a ChipmunkMod client that answers the
-            // handshake sends its bot-prefixed commands over the extras
-            // messenger and gets the replies the same way, so neither side
-            // touches chat or tellraw. Off: everything stays as it was.
-            bridge: {
-                enabled: true
-            }
         },
         permissions: {
             keys: { owner: '', admin: '', trusted: '' },
@@ -227,15 +220,7 @@ function defaults() {
         chat: {
             // "auto" trusts unsigned chat until the server proves it signs
             // player chat; true always trusts it; false never does.
-            trustUnsigned: 'auto',
-            // Signed chat payloads relayed on a plugin channel (the chipmunk
-            // scheme). Off means no payloads are read; the manifest maps a
-            // signing key to the names it is allowed to claim.
-            attestation: {
-                enabled: true,
-                manifestUrls: ['https://optmstc.dev/key-manifest-v1.json'],
-                manifestFile: null
-            }
+            trustUnsigned: 'auto'
         },
         // A server that filters bots deops them in a loop instead of kicking
         // them. That many deops in a minute is the filter: the bot leaves, the
@@ -434,9 +419,6 @@ function loadConfig(configPath = process.env.VBOT_CONFIG || path.join(ROOT, 'con
     if (config.bot.inGamePrefixes && !config.bot.prefixes.length) {
         throw new ConfigError('bot.prefixes must be a non-empty array (or set bot.inGamePrefixes: false)');
     }
-
-    if (!isObject(config.bot.bridge)) config.bot.bridge = { enabled: config.bot.bridge !== false };
-    config.bot.bridge.enabled = config.bot.bridge.enabled !== false;
 
     if (!isObject(config.minecraft.discovery)) config.minecraft.discovery = {};
     const discovery = config.minecraft.discovery;

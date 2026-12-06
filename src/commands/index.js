@@ -226,15 +226,6 @@ class CommandRegistry {
     reply(bot, username, text, source = 'reply') {
         let component = toComponent(text);
 
-        // A player whose client answered the bridge handshake gets the reply
-        // over the plugin messenger, encrypted, and their client prints it
-        // itself: no tellraw, no click token, and nothing the server sees.
-        // Buttons are sent as the bot-prefixed chat line they stand for, which
-        // the client intercepts as a bridge command when clicked.
-        if (bot.bridge?.canReply(username)) {
-            return bot.bridge.reply(username, component, source);
-        }
-
         // Every suggestion becomes a working button, the way the reference does
         // it: clicking runs the command as the player, through a click token that
         // only works for the player this reply is addressed to.

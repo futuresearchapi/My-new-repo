@@ -20,8 +20,6 @@ const { IpLookup } = require('../iplookup');
 const { VersionLookup } = require('../versions');
 const { PingLookup } = require('../ping');
 const { MailNotice } = require('../mailnotice');
-const { Attestation: ChatAttestation } = require('../attest');
-const { Bridge } = require('../bridge');
 const path = require('node:path');
 const { Filter } = require('../filter');
 const { Whitelist } = require('../whitelist');
@@ -104,22 +102,6 @@ class Bot extends EventEmitter {
         });
 
         const dataDir = path.join(require('../config').ROOT || process.cwd(), 'data');
-        // Signed chat payloads, when a server plugin relays them: the verifier
-        // only answers questions, it never changes a rank on its own.
-        this.attest = new ChatAttestation({
-            bot: this,
-            config,
-            logger: this.log,
-            dataDir
-        });
-        // The out-of-band command bridge: a compatible client mod sends
-        // commands on the extras messenger and takes replies the same way, so
-        // neither direction touches chat or tellraw.
-        this.bridge = new Bridge({
-            bot: this,
-            config,
-            logger: this.log
-        });
         this.filter = new Filter({
             bot: this,
             storePath: path.join(dataDir, 'filter.json'),
@@ -473,12 +455,6 @@ class Bot extends EventEmitter {
         // client is recognised by identity instead of by removing handlers.
         const isCurrent = () => this.client === client;
 
-        // The proxy announces its plugin channels before the login packet, so
-        // the attestation listener has to be there from the start of the
-        // connection, not from 'login'.
-        this.attest?.bind(client);
-        this.bridge?.bind(client);
-
         client.on('login', packet => {
             // A server that repeats the play login packet must not restart the
             // session's timers and channels on every copy; the first one is the
@@ -497,10 +473,6 @@ class Bot extends EventEmitter {
             );
             this.selfCare?.onLoginPacket(packet);
             this.filterGuard?.onReady();
-            // Registers the attestation channel on this connection; a server
-            // without the plugin simply never sends anything on it.
-            this.attest?.start();
-            this.bridge?.start();
             this.loadedSent = false;
             this.supportsPlayerLoaded = this.supportsPacket('player_loaded');
             this.emit('ready');
@@ -592,8 +564,6 @@ class Bot extends EventEmitter {
             this.listed.clear();
             this.onlinePrimed = false;
             this.mailNotice?.destroy();
-            this.attest?.stop();
-            this.bridge?.stop();
             if (this.scanTimer) clearInterval(this.scanTimer);
             this.scanTimer = null;
             this.filter?.destroy();
@@ -625,12 +595,6 @@ class Bot extends EventEmitter {
         // A signed chat packet is the only place a name and uuid are worth
         // trusting, and it also keeps the identity cache warm between logins.
         if (chat.verified) this.signedChatSeen = true;
-
-        // Attestation payloads are matched to lines by a hash of the text, so
-        // the line has to be offered even when it arrived unsigned.
-        this.attest?.noteLine(chat.line, chat.verified
-            ? { username: chat.username, message: chat.message, uuid: chat.uuid }
-            : null);
 
         if (chat.verified && chat.username && chat.uuid) {
             this.known.set(chat.username.toLowerCase(), chat.uuid);
@@ -1047,8 +1011,6 @@ class Bot extends EventEmitter {
         this.versions?.destroy();
         this.pingLookup?.destroy();
         this.mailNotice?.destroy();
-        this.attest?.destroy();
-        this.bridge?.destroy();
         this.removeAllListeners();
     }
 }
