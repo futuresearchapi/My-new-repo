@@ -1992,6 +1992,92 @@ async function main() {
         assert.strictEqual(messages[messages.length - 1].content, 'hey');
     });
 
+    await check('a tool call written as text still runs, and a cut-off reply is retried', async () => {
+        const { AIClient, inlineCalls, stripReasoning } = require('../src/ai');
+        const tools = [{
+            type: 'function',
+            function: {
+                name: 'run_bot_command',
+                description: 'run it',
+                parameters: { type: 'object', properties: { command: { type: 'string' } } }
+            }
+        }];
+
+        // The three shapes a model prints a call in when the server did not
+        // turn it into tool_calls.
+        const printed = inlineCalls('<tool_call>{"name": "run_bot_command", "arguments": {"command": "list"}}</tool_call>', tools);
+        assert.strictEqual(printed.length, 1, 'a <tool_call> JSON body is a call');
+        assert.strictEqual(printed[0].function.name, 'run_bot_command');
+        assert.deepStrictEqual(JSON.parse(printed[0].function.arguments), { command: 'list' });
+
+        const openAiShape = inlineCalls('{"function": {"name": "run_bot_command", "arguments": "{\\"command\\":\\"ping Steve\\"}"}}', tools);
+        assert.strictEqual(openAiShape.length, 1, 'the OpenAI wrapper is understood');
+        assert.deepStrictEqual(JSON.parse(openAiShape[0].function.arguments), { command: 'ping Steve' });
+
+        const argPair = inlineCalls('run_bot_command<arg_key>command</arg_key><arg_value>list</arg_value>', tools);
+        assert.deepStrictEqual(JSON.parse(argPair[0].function.arguments), { command: 'list' });
+
+        // A tool the bot does not have is never invented into a call.
+        assert.strictEqual(inlineCalls('{"name": "delete_everything", "arguments": {}}', tools).length, 0);
+
+        // A server without a reasoning parser puts the trace in the answer.
+        assert.strictEqual(stripReasoning('</think>the answer is 2'), 'the answer is 2');
+        assert.strictEqual(stripReasoning('<thinking>half a thought</thinking>the answer is 2'), 'the answer is 2');
+
+        const realFetch = global.fetch;
+        const bodies = [];
+        const ran = [];
+        let round = 0;
+        try {
+            // First reply is cut off by max_tokens, which is what a thinking
+            // trace that ate the budget looks like.
+            global.fetch = async (url, options) => {
+                bodies.push(JSON.parse(options.body));
+                round += 1;
+                const message = round === 1 ? { role: 'assistant', content: '' } : { role: 'assistant', content: 'done' };
+                return new Response(
+                    JSON.stringify({ choices: [{ message, finish_reason: round === 1 ? 'length' : 'stop' }] }),
+                    { status: 200, headers: { 'content-type': 'application/json' } }
+                );
+            };
+            const client = new AIClient({ config: { model: 'test/model' }, env: { NVIDIA_API_KEY: 'nvapi-test' } });
+            assert.strictEqual(await client.ask({ system: 'sys', question: 'who is online', tools, runTool: async () => ({ ok: true }) }), 'done');
+
+            assert.strictEqual(bodies.length, 2, 'a truncated reply is asked for once more');
+            assert.strictEqual(bodies[0].chat_template_kwargs.force_nonempty_content, true, 'NIM needs this with tools and reasoning');
+            assert.strictEqual(bodies[1].chat_template_kwargs.enable_thinking, false, 'the retry spends the budget on the answer');
+            assert.ok(bodies[0].max_tokens >= 2000, 'room for the trace and the call');
+
+            // Second question: the command arrives as text and must still run.
+            round = 0;
+            ran.length = 0;
+            bodies.length = 0;
+            global.fetch = async (url, options) => {
+                bodies.push(JSON.parse(options.body));
+                round += 1;
+                const message = round === 1
+                    ? { role: 'assistant', content: 'calling <tool_call>{"name":"run_bot_command","arguments":{"command":"list"}}</tool_call>' }
+                    : { role: 'assistant', content: 'three people on' };
+                return new Response(
+                    JSON.stringify({ choices: [{ message, finish_reason: 'stop' }] }),
+                    { status: 200, headers: { 'content-type': 'application/json' } }
+                );
+            };
+            const answer = await client.ask({
+                system: 'sys',
+                question: 'who is online',
+                tools,
+                runTool: async (name, args) => { ran.push(`${name} ${args.command}`); return { ok: true, output: '3 players' }; }
+            });
+            assert.deepStrictEqual(ran, ['run_bot_command list'], 'the printed call ran the command');
+            assert.strictEqual(answer, 'three people on');
+            assert.strictEqual(bodies.length, 2, 'the result went back to the model');
+            assert.ok(bodies[1].messages.some(message => message.role === 'tool'), 'the tool result is in the next request');
+        } finally {
+            global.fetch = realFetch;
+        }
+    });
+
     await check('the ai lookups parse the wiki, web search and sandbox offline', async () => {
         const tools = require('../src/ai-tools');
 

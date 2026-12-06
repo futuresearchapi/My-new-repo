@@ -40,7 +40,7 @@
     "apiKeyEnv": "NVIDIA_API_KEY",
     "enableThinking": true,
     "temperature": 0.6,
-    "maxTokens": 1000,
+    "maxTokens": 2000,
     "timeoutMs": 45000,
     "maxToolRounds": 20,
     "historyMessages": 20

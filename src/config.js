@@ -205,8 +205,10 @@ function defaults() {
             apiKeyEnv: 'NVIDIA_API_KEY',
             enableThinking: false,
             temperature: 0.6,
-            maxTokens: 700,
-            timeoutMs: 30000,
+            // Reasoning and the answer share this on the endpoints that think
+            // inside the completion, so it is sized for both.
+            maxTokens: 2000,
+            timeoutMs: 45000,
             // How many tool rounds one question gets, i.e. how many bot
             // commands the AI may run before it has to answer.
             maxToolRounds: 4,
@@ -445,8 +447,8 @@ function loadConfig(configPath = process.env.VBOT_CONFIG || path.join(ROOT, 'con
         .filter(Boolean);
     ai.apiKeyEnv = String(ai.apiKeyEnv || 'NVIDIA_API_KEY').trim() || 'NVIDIA_API_KEY';
     ai.temperature = Math.min(2, Math.max(0, Number(ai.temperature) || 0));
-    ai.maxTokens = Math.max(64, Math.floor(Number(ai.maxTokens) || 700));
-    ai.timeoutMs = Math.max(1000, Math.floor(Number(ai.timeoutMs) || 30000));
+    ai.maxTokens = Math.max(64, Math.floor(Number(ai.maxTokens) || 2000));
+    ai.timeoutMs = Math.max(1000, Math.floor(Number(ai.timeoutMs) || 45000));
     ai.maxToolRounds = Math.min(12, Math.max(0, Math.floor(Number(ai.maxToolRounds) || 4)));
     ai.historyMessages = Math.max(0, Math.floor(Number(ai.historyMessages) || 12));
 

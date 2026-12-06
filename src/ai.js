@@ -31,6 +31,16 @@ function readKeys(env = process.env, name = 'NVIDIA_API_KEY') {
     return keys;
 }
 
+// A server without a reasoning parser hands the thinking trace back inside
+// content, sometimes with a closing marker and sometimes wrapped in a tag. The
+// player asked for an answer, not the trace, so keep only what follows it.
+function stripReasoning(value) {
+    const text = String(value ?? '')
+        .replace(/<(think|thinking|reasoning)>[\s\S]*?<\/\1>/gi, '');
+    const marker = text.toLowerCase().lastIndexOf('</think>');
+    return marker === -1 ? text : text.slice(marker + '</think>'.length);
+}
+
 function cleanAnswer(value) {
     return String(value ?? '')
         .replace(/```[a-z]*\n?/gi, '')
@@ -45,13 +55,88 @@ function cleanAnswer(value) {
 
 const ARG_PAIR = /<arg_key>\s*([^<]+?)\s*<\/arg_key>\s*<arg_value>([\s\S]*?)<\/arg_value>/gi;
 
+// Every balanced {...} in the text, parsed as JSON when it is JSON. Walking the
+// braces (rather than using a regex) is what lets a nested "arguments" object
+// survive, which is the shape a tool call is usually printed in.
+function jsonObjects(text) {
+    const source = String(text ?? '');
+    const found = [];
+    for (let start = 0; start < source.length; start++) {
+        if (source[start] !== '{') continue;
+        let depth = 0;
+        let quoted = false;
+        let escaped = false;
+        for (let index = start; index < source.length; index++) {
+            const char = source[index];
+            if (quoted) {
+                if (escaped) escaped = false;
+                else if (char === '\\') escaped = true;
+                else if (char === '"') quoted = false;
+                continue;
+            }
+            if (char === '"') quoted = true;
+            else if (char === '{') depth += 1;
+            else if (char === '}') {
+                depth -= 1;
+                if (depth === 0) {
+                    try {
+                        found.push(JSON.parse(source.slice(start, index + 1)));
+                    } catch {
+                        // Not JSON, or cut off mid-object: nothing to recover.
+                    }
+                    start = index;
+                    break;
+                }
+            }
+        }
+    }
+    return found;
+}
+
+// Either {name, arguments} or the OpenAI shape {function: {name, arguments}}.
+function callFromObject(value) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+    const name = value.name ?? value.tool ?? value.tool_name ?? value.function?.name;
+    let args = value.arguments ?? value.parameters ?? value.args ?? value.input ?? value.function?.arguments;
+    if (typeof args === 'string') {
+        try {
+            args = JSON.parse(args);
+        } catch {
+            return null;
+        }
+    }
+    if (typeof name !== 'string' || !name.trim()) return null;
+    if (!args || typeof args !== 'object' || Array.isArray(args)) return null;
+    return { name: name.trim(), args };
+}
+
 // Smaller models sometimes print a tool call as text instead of using the
 // tool_calls field:
 //   run_bot_command<arg_key>command</arg_key><arg_value>ping</arg_value>
-// Turn that back into a real call so the command still runs.
+//   <tool_call>{"name":"run_bot_command","arguments":{"command":"list"}}</tool_call>
+//   {"name": "run_bot_command", "arguments": {"command": "list"}}
+// The server's own parser is the first line of defence; this is the second, so
+// a call the model clearly meant is run instead of being shown as chat.
 function inlineCalls(content, tools) {
     const text = String(content ?? '');
-    const calls = [];
+    const names = new Set(tools.map(tool => tool?.function?.name).filter(Boolean));
+    if (!names.size) return [];
+
+    const found = [];
+    const add = (name, args) => {
+        if (!names.has(name) || !args || typeof args !== 'object' || Array.isArray(args)) return;
+        const key = `${name}:${JSON.stringify(args)}`;
+        if (found.some(call => call.key === key)) return;
+        found.push({ key, name, args });
+    };
+
+    for (const object of jsonObjects(text)) {
+        const call = callFromObject(object);
+        if (call) add(call.name, call.args);
+    }
+
+    // The older <arg_key>/<arg_value> form carries the tool name as plain text
+    // next to the arguments, so the name is looked for in the same text.
     for (const tool of tools) {
         const name = tool?.function?.name;
         if (!name || !text.includes(name)) continue;
@@ -59,14 +144,14 @@ function inlineCalls(content, tools) {
         ARG_PAIR.lastIndex = 0;
         let match;
         while ((match = ARG_PAIR.exec(text))) args[match[1].trim()] = match[2].trim();
-        if (!Object.keys(args).length) continue;
-        calls.push({
-            id: `inline_${Date.now()}_${calls.length}`,
-            type: 'function',
-            function: { name, arguments: JSON.stringify(args) }
-        });
+        if (Object.keys(args).length) add(name, args);
     }
-    return calls;
+
+    return found.map((call, index) => ({
+        id: `inline_${Date.now()}_${index}`,
+        type: 'function',
+        function: { name: call.name, arguments: JSON.stringify(call.args) }
+    }));
 }
 
 function stripToolMarkup(value, tools) {
@@ -114,13 +199,21 @@ class AIClient {
         return this.models[0];
     }
 
-    async request(model, messages, tools, apiKey) {
-        const timeout = Math.max(1000, Number(this.config.timeoutMs) || (this.thinking ? 45000 : 30000));
+    async request(model, messages, tools, apiKey, options = {}) {
+        const thinking = options.thinking ?? this.thinking;
+        const timeout = Math.max(1000, Number(this.config.timeoutMs) || (thinking ? 45000 : 30000));
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), timeout);
         timer.unref?.();
 
         try {
+            const templateArgs = { enable_thinking: thinking };
+            // NVIDIA NIM asks for this whenever reasoning and tools are used
+            // together: without it the server can drop the tool call from the
+            // reply, and the model that wanted to run a command ends up
+            // looking like it only talked about it.
+            if (thinking && tools.length) templateArgs.force_nonempty_content = true;
+
             const body = {
                 model,
                 messages,
@@ -129,10 +222,11 @@ class AIClient {
                     : 0.6,
                 // Reasoning tokens count against this on the endpoints that
                 // put the thinking inside the completion, so leave room for an
-                // answer on top of it rather than cutting the reply off.
-                max_tokens: Math.max(64, Number(this.config.maxTokens) || (this.thinking ? 1000 : 700)),
+                // answer (and a tool call) on top of it rather than cutting the
+                // reply off at a sentence.
+                max_tokens: Math.max(64, Number(this.config.maxTokens) || (thinking ? 2000 : 700)),
                 stream: false,
-                chat_template_kwargs: { enable_thinking: this.thinking }
+                chat_template_kwargs: templateArgs
             };
             if (tools.length) {
                 body.tools = tools;
@@ -157,7 +251,16 @@ class AIClient {
                 throw error;
             }
 
-            const message = data?.choices?.[0]?.message;
+            const choice = data?.choices?.[0];
+            const message = choice?.message;
+            // A reasoning trace that fills the budget leaves a cut-off sentence
+            // where the answer (or the tool call) should be. One retry with the
+            // thinking off gets the whole budget for the real reply.
+            if (String(choice?.finish_reason ?? '') === 'length' && thinking) {
+                this.logger?.warn?.('[ai] the reply ran into max_tokens; asking again without thinking');
+                return this.request(model, messages, tools, apiKey, { thinking: false });
+            }
+
             const hasCalls = Array.isArray(message?.tool_calls) && message.tool_calls.length > 0;
             if (!message || (!String(message.content ?? '').trim() && !hasCalls)) {
                 throw new Error('the model returned no answer');
@@ -239,7 +342,7 @@ class AIClient {
             ];
 
             if (!calls.length) {
-                const answer = stripToolMarkup(cleanAnswer(reply.content), tools);
+                const answer = stripToolMarkup(cleanAnswer(stripReasoning(reply.content)), tools);
                 if (answer) return answer;
                 return usedTool ? 'Done.' : 'I did not get an answer for that.';
             }
@@ -273,4 +376,4 @@ class AIClient {
     }
 }
 
-module.exports = { AIClient, DEFAULT_BASE_URL, DEFAULT_MODEL, readKeys };
+module.exports = { AIClient, DEFAULT_BASE_URL, DEFAULT_MODEL, readKeys, inlineCalls, stripReasoning };

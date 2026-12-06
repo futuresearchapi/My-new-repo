@@ -122,6 +122,11 @@ function systemPrompt(ctx, commands) {
             'list below, and only when they asked for it. Never say something worked unless the tool returned ok:true; ' +
             'if it failed, say what the error said. A command\'s output stays with you unless you pass visible:true, ' +
             'which you do only when the player asked to see that output or needs the exact lines.',
+        'How to use a tool: call the tool in this turn. Never reply with a command, a plan, or a promise like ' +
+            '"running list now" instead of calling it, and never write a tool call as prose - if you need a command ' +
+            'run, call run_bot_command with it; if you need a fact, call the lookup tool. If the tool returns an ' +
+            'error, say what it said rather than guessing what would have happened. After the tool answers, give the ' +
+            'player the short version of what it returned.',
         'You can also look things up yourself: kaboom_wiki searches the Kaboom wiki at kaboom.wiki live and reads an ' +
             'article, web_search finds pages, web_fetch reads one, and run_code runs a short JavaScript snippet in a ' +
             'sandbox. Prefer them over guessing or over your own memory, which may be out of date. Say where something ' +
