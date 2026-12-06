@@ -39,13 +39,13 @@
     "enabled": true,
     "baseUrl": "https://integrate.api.nvidia.com/v1",
     "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
-    "fallbackModels": [],
+    "fallbackModels": ["mistralai/mistral-large-4-1t-a52b", "z-ai/glm-5.3-flash", "minimaxai/minimax-m3.1-flash"],
     "apiKeyEnv": "NVIDIA_API_KEY",
     "enableThinking": false,
     "temperature": 0.6,
     "maxTokens": 700,
     "timeoutMs": 30000,
-    "maxToolRounds": 4,
+    "maxToolRounds": #0,
     "historyMessages": 12
   },
   "selfCare": {
