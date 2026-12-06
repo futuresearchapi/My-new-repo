@@ -31,8 +31,9 @@ const RUN_COMMAND_TOOL = {
             'Use it whenever the player asks you to do something the bot has a command for, like checking who is ' +
             'online or making the bot speak. Pass the command exactly as the player would type it after the bot ' +
             'prefix: no prefix, no leading slash. ok:false means it did not run; read the error and tell the player. ' +
-            'The command\'s output comes back to you only; set visible:true when the player asked for that output ' +
-            'to see it themselves, and leave it out when you are just gathering information.',
+            'The command\'s output comes back to you only, never to the player, unless you set visible:true. ' +
+            'Default to leaving visible out: the player sees it only when they asked to see it, or when you ' +
+            'judge that showing it is necessary (for example they need the exact lines or numbers).',
         parameters: {
             type: 'object',
             properties: {
@@ -43,8 +44,9 @@ const RUN_COMMAND_TOOL = {
                 visible: {
                     type: 'boolean',
                     description:
-                        'true also prints the command\'s output in the player\'s chat. false (default) keeps it ' +
-                        'private to you, so looking things up does not spam the player.'
+                        'Leave this out to keep the command\'s output private to you: that is the default. ' +
+                        'Set true only when the player asked to see the output, or when showing it is ' +
+                        'necessary for what they asked.'
                 }
             },
             required: ['command']
@@ -82,9 +84,9 @@ function systemPrompt(ctx, commands) {
         'You can run this bot\'s commands for the player with the run_bot_command tool. Only use a command from the ' +
             'list below, and only when the player asked for it. Never claim something worked unless the tool returned ' +
             'ok:true. If a command fails, tell the player what the error said.',
-        'A command\'s output reaches you, not the player, unless you call it with visible:true. Look things up ' +
-            'privately with visible left out, and use visible:true only when the player asked to see that output ' +
-            'themselves. Your own answer is always shown to them.',
+        'By default a command\'s output reaches you, not the player: leave visible out and look things up ' +
+            'privately. Use visible:true only when the player asked to see that output, or when you judge that ' +
+            'showing it is necessary. Your own answer is always shown to them, so put what matters in it.',
         `You are talking to ${ctx.username || 'a player'} on server ${ctx.bot?.id || 'unknown'}. ` +
             `Their rank is ${ctx.levelName || levelName(ctx.level)}.`,
         `Commands ${ctx.username || 'this player'} may run:\n${list}`,
