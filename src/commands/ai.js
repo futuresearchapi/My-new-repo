@@ -34,9 +34,10 @@ const RUN_COMMAND_TOOL = {
             'Use it whenever the player asks you to do something the bot has a command for, like checking who is ' +
             'online or making the bot speak. Pass the command exactly as the player would type it after the bot ' +
             'prefix: no prefix, no leading slash. ok:false means it did not run; read the error and tell the player. ' +
-            'The command\'s output comes back to you only, never to the player, unless you set visible:true. ' +
-            'Default to leaving visible out: the player sees it only when they asked to see it, or when you ' +
-            'judge that showing it is necessary (for example they need the exact lines or numbers).',
+            'The command\'s output comes back to you only and stays private unless the player explicitly asked to ' +
+            'see it in their own words. Leave visible out by default; set it only when they said something like ' +
+            '"show me", "what did it say" or "give me the exact lines". A request you judge would be clearer with ' +
+            'the output is not enough: the player has to have asked for it.',
         parameters: {
             type: 'object',
             properties: {
@@ -47,15 +48,81 @@ const RUN_COMMAND_TOOL = {
                 visible: {
                     type: 'boolean',
                     description:
-                        'Leave this out to keep the command\'s output private to you: that is the default. ' +
-                        'Set true only when the player asked to see the output, or when showing it is ' +
-                        'necessary for what they asked.'
+                        'Leave this out to keep the command\'s output private to you: that is the default, and it ' +
+                        'is what you want unless the player explicitly asked to see the output. Setting it true ' +
+                        'when they did not ask does nothing: the output is kept private anyway.'
                 }
             },
             required: ['command']
         }
     }
 };
+
+// The output is only shown when the player asked for it in their own words.
+// The model's own judgement used to be enough, and that is exactly how command
+// output ended up in chat uninvited.
+const ASKS_FOR_OUTPUT = /\b(?:show|see|display|print|paste|output|visible|verbatim|exact(?:ly)?|raw|full|details?)\b/i;
+
+function playerAskedForOutput(prompt) {
+    return ASKS_FOR_OUTPUT.test(String(prompt ?? ''));
+}
+
+// Waiting needs the bot's own chat stream, not a lookup, so this tool lives
+// here rather than in ai-tools.
+const WAIT_TOOL = {
+    type: 'function',
+    function: {
+        name: 'wait_for_chat',
+        description:
+            'Wait for the next chat line on this server, up to 20 seconds, and get it. Use it when the answer ' +
+            'depends on the server reacting: after a command that makes the bot or a player say something, or ' +
+            'when you told the player you are waiting for someone. You can say a short line to the player first ' +
+            'in the same turn, then call this. It returns ok:false if nothing was said in time.',
+        parameters: {
+            type: 'object',
+            properties: {
+                from: { type: 'string', description: 'Only take a line from this player; leave out for anyone.' },
+                match: { type: 'string', description: 'Only take a line containing this text, case-insensitive.' },
+                timeoutMs: { type: 'number', description: 'How long to wait in milliseconds, at most 20000.' }
+            }
+        }
+    }
+};
+
+async function waitForChat(ctx, { from, match, timeoutMs } = {}) {
+    const bot = ctx.bot;
+    if (!bot || typeof bot.on !== 'function') return { ok: false, error: 'This bot has no chat stream to wait on.' };
+
+    const wait = Math.min(20000, Math.max(1000, Number(timeoutMs) || 10000));
+    const wantedFrom = String(from ?? '').trim().toLowerCase();
+    const wantedText = String(match ?? '').trim().toLowerCase();
+
+    return new Promise(resolve => {
+        let settled = false;
+        const finish = value => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            bot.off?.('chat', onChat);
+            resolve(value);
+        };
+        const onChat = event => {
+            const said = plain(event?.parsed?.message ?? event?.line ?? '').trim();
+            if (!said) return;
+            const who = String(event?.parsed?.username ?? '').trim();
+            if (wantedFrom && who.toLowerCase() !== wantedFrom) return;
+            if (wantedText && !said.toLowerCase().includes(wantedText)) return;
+            finish({ ok: true, waitedMs: wait, from: who || null, message: said.slice(0, 400) });
+        };
+        const timer = setTimeout(
+            () => finish({ ok: false, error: `nothing matching was said within ${Math.round(wait / 1000)}s` }),
+            wait
+        );
+        // Referenced on purpose: the wait is the work that is happening, so the
+        // timer counts as pending until it fires or the line arrives.
+        bot.on('chat', onChat);
+    });
+}
 
 // A reply may be a plain string or a tellraw component; the model only needs
 // the words, and colour codes are noise in a prompt.
@@ -127,6 +194,13 @@ function systemPrompt(ctx, commands) {
             'run, call run_bot_command with it; if you need a fact, call the lookup tool. If the tool returns an ' +
             'error, say what it said rather than guessing what would have happened. After the tool answers, give the ' +
             'player the short version of what it returned.',
+        'Talking while you act: if a line is worth saying before the work lands ("hang on", "checking"), say it ' +
+            'and call the tool in the same turn - the line reaches the player and then the tool runs. Use ' +
+            'wait_for_chat when the answer depends on the server reacting, for example after you made something ' +
+            'speak and need the reply. Tell the player you are waiting before you do it, and keep it to one wait.',
+        'Command output is private by default and only reaches the player when they asked to see it ("show me", ' +
+            '"what did it say"). Reading a command\'s output to answer them in your own words is the normal case: ' +
+            'summarise it, do not dump it.',
         'You can also look things up yourself: kaboom_wiki searches the Kaboom wiki at kaboom.wiki live and reads an ' +
             'article, web_search finds pages, web_fetch reads one, and run_code runs a short JavaScript snippet in a ' +
             'sandbox. Prefer them over guessing or over your own memory, which may be out of date. Say where something ' +
@@ -150,7 +224,7 @@ function stripPrefix(config, text) {
     return body.replace(/^[/!]+/, '').trim();
 }
 
-async function runBotCommand(ctx, raw, visible = false) {
+async function runBotCommand(ctx, raw, visible = false, allowVisible = false) {
     const registry = ctx.bot?.registry;
     if (!registry || typeof registry.dispatch !== 'function') {
         return { ok: false, error: 'Commands are not loaded.' };
@@ -187,14 +261,18 @@ async function runBotCommand(ctx, raw, visible = false) {
         real: true,
         raw: true,
         sink,
-        quiet: visible !== true
+        quiet: !(visible === true && allowVisible === true)
     });
     if (!handled) return { ok: false, error: `Nothing ran: ${body}` };
 
+    const shown = visible === true && allowVisible === true;
     return {
         ok: true,
         command: body,
-        visible: visible === true,
+        visible: shown,
+        ...(visible === true && !shown
+            ? { note: 'The player did not ask to see this output, so it stayed private. Summarise it instead.' }
+            : {}),
         output: lines.slice(0, 40).join('\n').slice(0, 4000) || `ran ${command.name}`
     };
 }
@@ -255,6 +333,12 @@ module.exports = {
         }
 
         const commands = commandsFor(ctx);
+        // Showing command output is the player's call, not the model's.
+        const allowVisible = playerAskedForOutput(prompt);
+        const say = text => {
+            const lines = String(text).split(/\n+/).map(line => line.trim()).filter(Boolean);
+            for (const line of lines.slice(0, MAX_REPLY_LINES)) ctx.reply(TAG + line.slice(0, 1000));
+        };
 
         try {
             const answer = await withNotice(ctx, `${TAG}Thinking...`, () => ai.ask({
@@ -262,9 +346,15 @@ module.exports = {
                 question: prompt,
                 examples: FEW_SHOT,
                 history,
-                tools: [...(commands.length ? [RUN_COMMAND_TOOL] : []), ...LOOKUP_TOOLS],
+                tools: [...(commands.length ? [RUN_COMMAND_TOOL] : []), WAIT_TOOL, ...LOOKUP_TOOLS],
+                // A line the model says on the way to a tool call is said now,
+                // so "hang on, checking" lands before the tool answers.
+                onText: say,
                 runTool: (name, args) => {
-                    if (name === 'run_bot_command') return runBotCommand(ctx, args.command, args.visible === true);
+                    if (name === 'run_bot_command') {
+                        return runBotCommand(ctx, args.command, args.visible === true, allowVisible);
+                    }
+                    if (name === 'wait_for_chat') return waitForChat(ctx, args);
                     return runLookupTool(name, args);
                 }
             }));
@@ -286,3 +376,6 @@ module.exports = {
 // examples are what carry the voice.
 module.exports.systemPrompt = systemPrompt;
 module.exports.FEW_SHOT = FEW_SHOT;
+module.exports.playerAskedForOutput = playerAskedForOutput;
+module.exports.runBotCommand = runBotCommand;
+module.exports.waitForChat = waitForChat;

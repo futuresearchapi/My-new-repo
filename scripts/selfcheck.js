@@ -2078,6 +2078,100 @@ async function main() {
         }
     });
 
+    await check('the ai keeps command output private unless the player asked for it', async () => {
+        const { runBotCommand, waitForChat, playerAskedForOutput } = require('../src/commands/ai');
+
+        assert.strictEqual(playerAskedForOutput('show me who is online'), true);
+        assert.strictEqual(playerAskedForOutput('what is the exact output of list'), true);
+        assert.strictEqual(playerAskedForOutput('who is online'), false);
+        assert.strictEqual(playerAskedForOutput('can you check the server for me'), false);
+
+        const quiet = [];
+        const registry = {
+            find: () => ({ name: 'list', level: 0 }),
+            dispatch: async options => { quiet.push(options.quiet); return true; }
+        };
+        const ctx = {
+            bot: { id: 'kaboom', registry },
+            config: { bot: { prefixes: ['v'] } },
+            username: 'steve',
+            level: 0,
+            levelName: 'PUBLIC'
+        };
+
+        // The bug this guards: the model set visible:true on its own judgement
+        // and the output went into chat uninvited.
+        const hidden = await runBotCommand(ctx, 'list', true, false);
+        assert.strictEqual(hidden.visible, false, 'not asked, so not shown');
+        assert.match(hidden.note, /did not ask to see this output/);
+        assert.deepStrictEqual(quiet, [true], 'the command ran quietly');
+
+        const shown = await runBotCommand(ctx, 'list', true, true);
+        assert.strictEqual(shown.visible, true, 'asked for, so shown');
+        assert.deepStrictEqual(quiet, [true, false]);
+
+        const own = await runBotCommand(ctx, 'list');
+        assert.strictEqual(own.visible, false, 'private by default');
+        assert.ok(!own.note, 'no lecture when the model kept it private itself');
+
+        // Waiting is how "say it, then wait for the server" finishes.
+        const { EventEmitter } = require('node:events');
+        const bot = new EventEmitter();
+        setTimeout(() => {
+            bot.emit('chat', { line: 'alex: done, 3 blocks left', parsed: { username: 'alex', message: 'done, 3 blocks left' } });
+        }, 10);
+        const heard = await waitForChat({ bot }, { from: 'alex', match: '3 blocks' });
+        assert.strictEqual(heard.ok, true, heard.error);
+        assert.strictEqual(heard.from, 'alex');
+        assert.match(heard.message, /3 blocks left/);
+
+        // A wait nobody answers ends instead of hanging the bot.
+        const missed = await waitForChat({ bot }, { match: 'never said', timeoutMs: 1000 });
+        assert.strictEqual(missed.ok, false);
+        assert.match(missed.error, /within 1s/);
+    });
+
+    await check('the model can say a line and call a tool in the same reply', async () => {
+        const { AIClient } = require('../src/ai');
+        const tools = [{
+            type: 'function',
+            function: { name: 'run_bot_command', description: 'd', parameters: { type: 'object', properties: {} } }
+        }];
+        const said = [];
+        const ran = [];
+        const realFetch = global.fetch;
+        let round = 0;
+        try {
+            global.fetch = async () => {
+                round += 1;
+                const message = round === 1
+                    ? {
+                        role: 'assistant',
+                        content: 'hang on, checking',
+                        tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'run_bot_command', arguments: '{"command":"list"}' } }]
+                    }
+                    : { role: 'assistant', content: 'three people on' };
+                return new Response(
+                    JSON.stringify({ choices: [{ message, finish_reason: 'stop' }] }),
+                    { status: 200, headers: { 'content-type': 'application/json' } }
+                );
+            };
+            const client = new AIClient({ config: { model: 'test/model' }, env: { NVIDIA_API_KEY: 'nvapi-test' } });
+            const answer = await client.ask({
+                system: 'sys',
+                question: 'who is online',
+                tools,
+                onText: text => { said.push(text); },
+                runTool: async (name, args) => { ran.push(`${name}:${args.command}`); return { ok: true }; }
+            });
+            assert.deepStrictEqual(said, ['hang on, checking'], 'the line before the call reaches the player');
+            assert.deepStrictEqual(ran, ['run_bot_command:list']);
+            assert.strictEqual(answer, 'three people on');
+        } finally {
+            global.fetch = realFetch;
+        }
+    });
+
     await check('the ai lookups parse the wiki, web search and sandbox offline', async () => {
         const tools = require('../src/ai-tools');
 

@@ -80,7 +80,7 @@ function jsonObjects(text) {
                 depth -= 1;
                 if (depth === 0) {
                     try {
-                        found.push(JSON.parse(source.slice(start, index + 1)));
+                        found.push({ value: JSON.parse(source.slice(start, index + 1)), start, end: index + 1 });
                     } catch {
                         // Not JSON, or cut off mid-object: nothing to recover.
                     }
@@ -130,8 +130,8 @@ function inlineCalls(content, tools) {
         found.push({ key, name, args });
     };
 
-    for (const object of jsonObjects(text)) {
-        const call = callFromObject(object);
+    for (const { value } of jsonObjects(text)) {
+        const call = callFromObject(value);
         if (call) add(call.name, call.args);
     }
 
@@ -154,14 +154,34 @@ function inlineCalls(content, tools) {
     }));
 }
 
+// Whatever the model said is chat text; a call it embedded there is not. Both
+// the tags and the JSON are cut out, so a reply that reads "calling "
+// does not hand the player the raw call as well as running it.
 function stripToolMarkup(value, tools) {
     const names = (tools || []).map(tool => tool?.function?.name).filter(Boolean);
-    if (!names.length) return value;
-    const pattern = new RegExp(`<\\/?tool_call>|<\\/?arg_(?:key|value)>|\\b(?:${names.join('|')})\\b\\s*[<{]`, 'i');
-    return String(value ?? '')
+    let text = String(value ?? '')
+        .replace(/[A-Za-z_][\w.-]*\s*<arg_key>[\s\S]*?<\/arg_value>/gi, ' ')
+        .replace(/<\/?tool_calls?>/gi, ' ')
+        .replace(/<\/?arg_(?:key|value)>/gi, ' ');
+    if (!names.length) return text.replace(/[ \t]+/g, ' ').trim();
+
+    const known = new Set(names);
+    if (text.includes('{')) {
+        const spans = jsonObjects(text)
+            .filter(({ value: object }) => {
+                const call = callFromObject(object);
+                return call && known.has(call.name);
+            })
+            .reverse();
+        for (const span of spans) text = `${text.slice(0, span.start)} ${text.slice(span.end)}`;
+    }
+
+    const pattern = new RegExp(`\\b(?:${names.join('|')})\\b\\s*[<{]`, 'i');
+    return text
         .split('\n')
         .filter(line => !pattern.test(line))
         .join('\n')
+        .replace(/[ \t]+/g, ' ')
         .trim();
 }
 
@@ -315,7 +335,7 @@ class AIClient {
     // `runTool(name, args)` returns what the model is told the tool returned.
     // `examples` are real turns that set the voice; they sit before the history
     // and are never cut by the history window, so the persona cannot fade.
-    async ask({ system, question, history = [], examples = [], tools = [], runTool, maxRounds }) {
+    async ask({ system, question, history = [], examples = [], tools = [], runTool, onText, maxRounds }) {
         const messages = [
             { role: 'system', content: String(system || '') },
             ...examples,
@@ -345,6 +365,18 @@ class AIClient {
                 const answer = stripToolMarkup(cleanAnswer(stripReasoning(reply.content)), tools);
                 if (answer) return answer;
                 return usedTool ? 'Done.' : 'I did not get an answer for that.';
+            }
+
+            // The model may talk and act in the same turn: whatever it said
+            // alongside the calls is meant for the player, so it goes out now
+            // rather than being swallowed by the history.
+            const said = stripToolMarkup(cleanAnswer(stripReasoning(reply.content)), tools);
+            if (said && typeof onText === 'function') {
+                try {
+                    await onText(said);
+                } catch {
+                    // The player's chat failing is not the model's problem.
+                }
             }
 
             messages.push({ role: 'assistant', content: reply.content ?? null, tool_calls: calls });
