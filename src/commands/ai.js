@@ -19,6 +19,7 @@ const { stripColors } = require('../minecraft/text');
 const MAX_PROMPT = 500;
 const MAX_HISTORY = 12;
 const MAX_REPLY_LINES = 8;
+const TAG = '&b[ai]&r ';
 const conversations = new Map();
 
 const RUN_COMMAND_TOOL = {
@@ -29,13 +30,21 @@ const RUN_COMMAND_TOOL = {
             'Run one of this Minecraft bot\'s commands as the player you are talking to, and get its reply back. ' +
             'Use it whenever the player asks you to do something the bot has a command for, like checking who is ' +
             'online or making the bot speak. Pass the command exactly as the player would type it after the bot ' +
-            'prefix: no prefix, no leading slash. ok:false means it did not run; read the error and tell the player.',
+            'prefix: no prefix, no leading slash. ok:false means it did not run; read the error and tell the player. ' +
+            'The command\'s output comes back to you only; set visible:true when the player asked for that output ' +
+            'to see it themselves, and leave it out when you are just gathering information.',
         parameters: {
             type: 'object',
             properties: {
                 command: {
                     type: 'string',
                     description: 'The command and its arguments, for example "list" or "ping Steve".'
+                },
+                visible: {
+                    type: 'boolean',
+                    description:
+                        'true also prints the command\'s output in the player\'s chat. false (default) keeps it ' +
+                        'private to you, so looking things up does not spam the player.'
                 }
             },
             required: ['command']
@@ -73,6 +82,9 @@ function systemPrompt(ctx, commands) {
         'You can run this bot\'s commands for the player with the run_bot_command tool. Only use a command from the ' +
             'list below, and only when the player asked for it. Never claim something worked unless the tool returned ' +
             'ok:true. If a command fails, tell the player what the error said.',
+        'A command\'s output reaches you, not the player, unless you call it with visible:true. Look things up ' +
+            'privately with visible left out, and use visible:true only when the player asked to see that output ' +
+            'themselves. Your own answer is always shown to them.',
         `You are talking to ${ctx.username || 'a player'} on server ${ctx.bot?.id || 'unknown'}. ` +
             `Their rank is ${ctx.levelName || levelName(ctx.level)}.`,
         `Commands ${ctx.username || 'this player'} may run:\n${list}`,
@@ -91,7 +103,7 @@ function stripPrefix(config, text) {
     return body.replace(/^[/!]+/, '').trim();
 }
 
-async function runBotCommand(ctx, raw) {
+async function runBotCommand(ctx, raw, visible = false) {
     const registry = ctx.bot?.registry;
     if (!registry || typeof registry.dispatch !== 'function') {
         return { ok: false, error: 'Commands are not loaded.' };
@@ -119,20 +131,23 @@ async function runBotCommand(ctx, raw) {
 
     // raw: the text already is the command. The dispatch re-checks the rank
     // from the player's name, so a command the model was not allowed to pick
-    // still cannot run above what the player holds.
+    // still cannot run above what the player holds. `quiet` keeps the output
+    // for the model alone unless it asked for the player to see it too.
     const handled = await registry.dispatch({
         bot: ctx.bot,
         parsed: { username: ctx.username, uuid: ctx.uuid, message: body },
         verified: ctx.verified === true,
         real: true,
         raw: true,
-        sink
+        sink,
+        quiet: visible !== true
     });
     if (!handled) return { ok: false, error: `Nothing ran: ${body}` };
 
     return {
         ok: true,
         command: body,
+        visible: visible === true,
         output: lines.slice(0, 40).join('\n').slice(0, 4000) || `ran ${command.name}`
     };
 }
@@ -164,7 +179,8 @@ module.exports = {
     description: 'Chat with the AI, and let it run bot commands for you',
     usage: 'ai <message>',
     level: 'public',
-    hover: 'reset: forget the conversation\nRemember the conversation per player and server',
+    hover: 'reset: forget the conversation\nRemember the conversation per player and server\n' +
+        'The AI runs commands for you and keeps their output to itself unless it decides you should see it',
 
     async execute(ctx) {
         const ai = new AIClient({ config: ctx.config?.ai, logger: ctx.logger });
@@ -194,26 +210,26 @@ module.exports = {
         const commands = commandsFor(ctx);
 
         try {
-            const answer = await withNotice(ctx, 'Thinking...', () => ai.ask({
+            const answer = await withNotice(ctx, `${TAG}&7Thinking...`, () => ai.ask({
                 system: systemPrompt(ctx, commands),
                 question: prompt,
                 history,
                 tools: commands.length ? [RUN_COMMAND_TOOL] : [],
                 runTool: (name, args) => {
                     if (name !== 'run_bot_command') return { ok: false, error: `Unknown tool "${name}".` };
-                    return runBotCommand(ctx, args.command);
+                    return runBotCommand(ctx, args.command, args.visible === true);
                 }
             }));
 
             remember(key, prompt, answer);
 
             const lines = String(answer).split(/\n+/).map(line => line.trim()).filter(Boolean);
-            for (const line of lines.slice(0, MAX_REPLY_LINES)) ctx.reply(line.slice(0, 1000));
-            if (!lines.length) ctx.reply('...');
+            for (const line of lines.slice(0, MAX_REPLY_LINES)) ctx.reply(TAG + line.slice(0, 1000));
+            if (!lines.length) ctx.reply(TAG + '...');
         } catch (error) {
             ctx.logger?.error?.(`ai command failed: ${error?.stack || error?.message || error}`);
             const reason = String(error?.message || error).slice(0, 180);
-            ctx.reply(`AI request failed: ${reason}`);
+            ctx.reply(`${TAG}&cAI request failed: ${reason}`);
         }
     }
 };

@@ -87,10 +87,35 @@ class CommandRegistry {
         return found;
     }
 
+    // "hey vojta_b <question>" in chat is how a player talks to the bot by
+    // name, so it becomes the ai command. Returns null for anything else.
+    addressBody(message) {
+        const match = /^\s*hey[\s,]+vojta_b\b[\s,:;.!?~-]*/i.exec(String(message ?? ''));
+        if (!match) return null;
+        const rest = String(message).slice(match[0].length).trim();
+        // A bare greeting still gets an answer; with nothing to say, the model
+        // is simply told hello rather than handed an empty prompt.
+        return rest ? `ai ${rest}` : 'ai hello';
+    }
+
     // `raw` takes the message as the command already, with no bot prefix to
     // strip (Discord's /sudo). `sink` sees every reply as it goes out, so a
-    // caller outside the game can keep the output; the player is still answered.
-    async dispatch({ bot, parsed, verified = true, real = true, trustedClicker = false, raw = false, sink = null }) {
+    // caller outside the game can keep the output; the player is still answered
+    // unless `quiet` is set, which sends the reply only to the sink (how the ai
+    // command collects information without filling the player's chat).
+    async dispatch({
+        bot, parsed, verified = true, real = true, trustedClicker = false, raw = false, sink = null, quiet = false
+    }) {
+        // Addressed by name, the line is rewritten as the typed command, so the
+        // rank check, signing rules and replies below are exactly the same as
+        // for `ai` itself. In-game command prefixes being off still turns it off.
+        if (!raw && this.config.bot?.inGamePrefixes !== false) {
+            const addressed = this.addressBody(parsed.message);
+            if (addressed !== null) {
+                parsed = { ...parsed, message: `${(this.config.bot?.prefixes || [])[0] || ''}${addressed}` };
+            }
+        }
+
         const prefix = raw ? '' : this.matchPrefix(parsed.message);
         if (prefix === null) return false;
 
@@ -104,6 +129,7 @@ class CommandRegistry {
             if (typeof sink === 'function') {
                 try { sink(text); } catch { /* a bad sink is not the command's problem */ }
             }
+            if (quiet) return null;
             return this.reply(bot, parsed.username, text, command?.name || label);
         };
 
