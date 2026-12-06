@@ -48,7 +48,6 @@ jobs:
           fi
 
       - name: Upload
-        if: ${{ secrets.SFTP_PASSWORD != '' }}
         env:
           LFTP_PASSWORD: ${{ secrets.SFTP_PASSWORD }}
           SFTP_HOST: ${{ secrets.SFTP_HOST || 'node001.infynix.de' }}
@@ -56,11 +55,21 @@ jobs:
           SFTP_PORT: ${{ secrets.SFTP_PORT || '43817' }}
           SFTP_PATH: ${{ secrets.SFTP_PATH || '.' }}
         run: |
+          # The secret cannot be tested in a step `if` (workflows reject the
+          # secrets context there), so an unset password is a skip, not a build
+          # step that fails.
+          if [ -z "$LFTP_PASSWORD" ]; then
+            echo "::warning::SFTP_PASSWORD is not set, so nothing was uploaded. Add it under Settings -> Secrets and variables -> Actions."
+            exit 0
+          fi
+
           {
             echo 'set sftp:connect-program "ssh -a -x -o StrictHostKeyChecking=accept-new"'
             echo 'set net:timeout 20'
             echo 'set net:max-retries 3'
-            echo 'set mirror:parallel-transfer-count 4'
+            # A failed login or a missing remote directory stops the run rather
+            # than letting mirror upload into whatever directory it landed in.
+            echo 'set cmd:fail-exit true'
             # --env-password takes the password from LFTP_PASSWORD, so it is
             # never in the script, the command line or the logs.
             echo "open --env-password -u \"$SFTP_USER\" \"sftp://$SFTP_HOST:$SFTP_PORT\""
@@ -77,8 +86,3 @@ jobs:
 
           echo "uploading $(git ls-files | wc -l) tracked files to $SFTP_HOST:$SFTP_PORT ($SFTP_PATH)"
           lftp -f "$RUNNER_TEMP/deploy.lftp" < /dev/null
-
-      - name: No password configured
-        if: ${{ secrets.SFTP_PASSWORD == '' }}
-        run: |
-          echo "::warning::SFTP_PASSWORD is not set, so nothing was uploaded. Add it under Settings -> Secrets and variables -> Actions."
