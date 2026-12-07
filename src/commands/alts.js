@@ -176,17 +176,18 @@ async function byPlayer(ctx, player, askedPage = 1) {
         const resolvedOthers = [];
         const seenAccounts = new Set();
         for (const other of others) {
-            const real = await ctx.resolveName(other.name);
-            const name = real || other.name;
+            const original = other.name;
+            const real = await ctx.resolveName(original);
+            const name = real || original;
             const key = String(name).toLowerCase();
             if (seenAccounts.has(key)) continue;
             seenAccounts.add(key);
-            resolvedOthers.push({ ...other, name });
+            resolvedOthers.push({ ...other, name, nick: original });
         }
         resolvedOthers.forEach((other, index) => {
             if (index) parts.push({ text: ', ', color: 'dark_gray' });
             const entryPart = account({ name: other.name, prefix: ctx.prefix, bot: ctx.bot });
-            if (online.has(other.name.toLowerCase())) {
+            if (online.has(String(other.nick || other.name).toLowerCase())) {
                 entryPart.color = ONLINE_COLOUR;
                 entryPart.hover.text += ' (online)';
             }
@@ -205,12 +206,13 @@ async function byIp(ctx, ip, askedPage = 1) {
     const seenAccounts = new Set();
     const accounts = [];
     for (const row of rawAccounts) {
-        const name = await ctx.resolveName(row.name || '');
-        const resolved = name || row.name || '(unknown)';
+        const original = row.name || '';
+        const name = await ctx.resolveName(original);
+        const resolved = name || original || '(unknown)';
         const key = String(resolved).toLowerCase();
         if (seenAccounts.has(key)) continue;
         seenAccounts.add(key);
-        accounts.push({ ...row, name: resolved });
+        accounts.push({ ...row, name: resolved, nick: original });
     }
     const pages = Math.max(1, Math.ceil(accounts.length / PER_PAGE_ACCOUNTS));
     const page = clampPage(askedPage, pages);
@@ -231,7 +233,7 @@ async function byIp(ctx, ip, askedPage = 1) {
     const online = onlineNames(ctx.bot);
     for (const row of shown) {
         const name = row.name || '(unknown)';
-        const isOnline = online.has(name.toLowerCase());
+        const isOnline = online.has(String(row.nick || row.name || name).toLowerCase());
         parts.push({ text: '\n' });
         parts.push(account({ name, prefix: ctx.prefix, bot: ctx.bot }));
         parts.push({ text: ` ${timeAgo(row.last_seen)}`, color: 'dark_gray' });

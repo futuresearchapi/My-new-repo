@@ -18,9 +18,10 @@ module.exports = {
     async execute(ctx) {
         const asked = String(ctx.args[0] || '').trim();
         const stop = asked.toLowerCase() === 'stop';
-        const target = stop
+        const rawTarget = stop
             ? String(ctx.args[1] || ctx.username || '').trim()
             : (asked || ctx.username || '');
+        const target = typeof ctx.resolveName === 'function' ? await ctx.resolveName(rawTarget) : rawTarget;
 
         if (!NAME.test(target)) return ctx.reply('That is not a Minecraft name.');
         const tag = `vbot_sit_${target.toLowerCase()}`;

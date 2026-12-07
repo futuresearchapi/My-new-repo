@@ -47,7 +47,8 @@ module.exports = {
     async execute(ctx) {
         const wanted = String(ctx.args[0] || ctx.username || '').trim();
         if (!wanted) return ctx.reply(`Usage: ${ctx.prefix}${this.usage}`);
-        const target = NAME.test(wanted) ? await ctx.resolveName(wanted) : wanted;
+        const resolved = typeof ctx.resolveName === 'function' ? await ctx.resolveName(wanted) : wanted;
+        const target = NAME.test(resolved) ? resolved : (NAME.test(wanted) ? wanted : resolved);
         if (!NAME.test(target)) return ctx.reply(`That is not a Minecraft name: ${target}`);
 
         const key = target.toLowerCase();

@@ -220,6 +220,7 @@ module.exports = {
 
         const spec = parseTarget(raw);
         if (!spec) return ctx.reply(`Invalid regex: ${raw}`);
+        if (spec.kind === 'name' && typeof ctx.resolveName === 'function') spec.value = await ctx.resolveName(spec.value);
 
         const bot = ctx.bot;
         if (!bot?.core) return ctx.reply('Core is not ready.');
