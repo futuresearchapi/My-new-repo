@@ -4,8 +4,12 @@ name: Deploy to host
 #
 # What lives only on the host is left alone: config.json, .env and everything
 # under data/ (the live SQLite database, filters, cloops, whitelists) are never
-# sent. The upload also never deletes remote files, so local extras survive and
-# node_modules stays whatever the host installed.
+# sent or deleted, and node_modules stays whatever the host installed.
+#
+# A push only sends the paths that commit added or changed, and deletes the ones
+# it removed (git diff --name-status between the pushed commits). A manual run,
+# or a push whose parent commit is not available, mirrors the whole repo with
+# --delete instead, so the host always ends up matching main.
 #
 # Repository secrets (Settings -> Secrets and variables -> Actions):
 #   SFTP_PASSWORD  required; without it the upload step is skipped
@@ -30,6 +34,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          # The delta needs the commit that was deployed before this push.
+          fetch-depth: 0
 
       - name: Install lftp
         run: sudo apt-get update -qq && sudo apt-get install -y -qq lftp
@@ -47,8 +54,26 @@ jobs:
             echo "::warning::could not read the host key; the first upload will accept it"
           fi
 
+      - name: Work out what changed
+        id: changes
+        run: |
+          base='${{ github.event.before }}'
+          head='${{ github.event.after }}'
+          if [ -z "$base" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+            # A manual run has no "before", and a force push or a rewritten
+            # branch may point at a commit this checkout does not have.
+            echo "mode=full" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          git diff --name-status -M "$base" "$head" > "$RUNNER_TEMP/changes.txt"
+          echo "mode=delta" >> "$GITHUB_OUTPUT"
+          echo "changed paths:"
+          cat "$RUNNER_TEMP/changes.txt"
+
       - name: Upload
         env:
+          MODE: ${{ steps.changes.outputs.mode }}
           LFTP_PASSWORD: ${{ secrets.SFTP_PASSWORD }}
           SFTP_HOST: ${{ secrets.SFTP_HOST || 'node001.infynix.de' }}
           SFTP_USER: ${{ secrets.SFTP_USER || 'qikseek.67c754e4' }}
@@ -63,26 +88,82 @@ jobs:
             exit 0
           fi
 
+          # Paths that belong to the host, not the repo. They are never uploaded
+          # or deleted, in a delta or in a full mirror.
+          is_excluded() {
+            case "$1" in
+              .git|.git/*|node_modules|node_modules/*|config.json|.env|data|data/*|*.log|.DS_Store)
+                return 0 ;;
+            esac
+            return 1
+          }
+
+          # A path for an lftp command: double-quoted, with the characters lftp
+          # would otherwise interpret escaped.
+          q() {
+            printf '%s' "$1" | sed 's/[\\"$`]/\\&/g'
+          }
+
+          # lftp's own quote/put pair: the directory has to exist first.
+          upload() {
+            local path="$1" dir
+            dir="$(dirname "$path")"
+            if [ "$dir" != "." ]; then
+              echo "mkdir -p -f \"$(q "$dir")\""
+            fi
+            echo "put -O \"$(q "$dir")\" \"$(q "$path")\""
+          }
+
           {
             echo 'set sftp:connect-program "ssh -a -x -o StrictHostKeyChecking=accept-new"'
             echo 'set net:timeout 20'
             echo 'set net:max-retries 3'
             # A failed login or a missing remote directory stops the run rather
-            # than letting mirror upload into whatever directory it landed in.
+            # than letting a mirror upload into whatever directory it landed in.
             echo 'set cmd:fail-exit true'
             # --env-password takes the password from LFTP_PASSWORD, so it is
             # never in the script, the command line or the logs.
             echo "open --env-password -u \"$SFTP_USER\" \"sftp://$SFTP_HOST:$SFTP_PORT\""
             echo "cd \"$SFTP_PATH\""
-            # -R uploads; there is no --delete on purpose. Excluded paths are not
-            # sent even if the repo carries a version of them (data/ is tracked).
-            echo 'mirror -R -v --parallel=4 ' \
-              '--exclude-glob ".git/*" --exclude-glob "node_modules/*" ' \
-              '--exclude-glob "config.json" --exclude-glob ".env" ' \
-              '--exclude-glob "data/*" --exclude-glob "data" ' \
-              '--exclude-glob "*.log" --exclude-glob ".DS_Store" . .'
+
+            if [ "$MODE" = "delta" ]; then
+              # Only the paths this push touched: A/M/T are uploaded, D is
+              # removed, and a rename is both. Excluded paths are neither.
+              while IFS=$'\t' read -r status first second; do
+                [ -n "$status" ] || continue
+                case "$status" in
+                  R*|C*)
+                    if ! is_excluded "$first"; then
+                      echo "rm -f \"$(q "$first")\""
+                    fi
+                    if ! is_excluded "$second"; then
+                      upload "$second"
+                    fi
+                    ;;
+                  D)
+                    if ! is_excluded "$first"; then
+                      echo "rm -f \"$(q "$first")\""
+                    fi
+                    ;;
+                  *)
+                    if ! is_excluded "$first"; then
+                      upload "$first"
+                    fi
+                    ;;
+                esac
+              done < "$RUNNER_TEMP/changes.txt"
+            else
+              # No usable parent: mirror main exactly. Excluded paths are not
+              # sent even if the repo carries a version of them (data/ is
+              # tracked), and --delete never touches them.
+              echo 'mirror -R -v --delete --parallel=4 ' \
+                '--exclude-glob ".git/*" --exclude-glob "node_modules/*" ' \
+                '--exclude-glob "config.json" --exclude-glob ".env" ' \
+                '--exclude-glob "data/*" --exclude-glob "data" ' \
+                '--exclude-glob "*.log" --exclude-glob ".DS_Store" . .'
+            fi
             echo 'bye'
           } > "$RUNNER_TEMP/deploy.lftp"
 
-          echo "uploading $(git ls-files | wc -l) tracked files to $SFTP_HOST:$SFTP_PORT ($SFTP_PATH)"
+          echo "mode: $MODE"
           lftp -f "$RUNNER_TEMP/deploy.lftp" < /dev/null
