@@ -207,8 +207,24 @@ class CommandRegistry {
         // The tab list keys players by the name it shows, which is the nick, so
         // presence is looked up by the seen name even when the real name is used
         // for everything else.
-        const key = String(parsed.seenName || parsed.username || '').toLowerCase();
-        const presence = bot.online?.get(key);
+        // Presence is keyed by the name the tab list shows. A nick or a
+        // renamed profile is not that name, so the account name (the one the
+        // tab list carries) is tried as well before calling the player vanished.
+        const seenKey = String(parsed.seenName || parsed.username || '').toLowerCase();
+        const accountKey = String(parsed.username || '').toLowerCase();
+        // A profile rename moves the tab-list entry to a new name that neither
+        // the seen name nor the account name is, so the uuid is the only stable
+        // key for finding who is actually online.
+        const onlineName = typeof bot.onlineNameForUUID === 'function'
+            ? bot.onlineNameForUUID(parsed.uuid || parsed.seenName || parsed.username)
+            : null;
+        const onlineKey = onlineName ? String(onlineName).toLowerCase() : null;
+        const presence = bot.online?.get(seenKey)
+            || (accountKey && accountKey !== seenKey ? bot.online?.get(accountKey) : undefined)
+            || (onlineKey ? bot.online?.get(onlineKey) : undefined);
+        const listedHit = bot.listed?.has(seenKey)
+            || (accountKey && accountKey !== seenKey ? bot.listed?.has(accountKey) : false)
+            || (onlineKey ? bot.listed?.has(onlineKey) : false);
         // The tab list is the only list the server keeps for itself. A player the
         // list does not carry is vanished - or already gone - so a line with
         // their name on it cannot be taken as coming from a listed account, and
@@ -216,7 +232,7 @@ class CommandRegistry {
         // A server that hides the tab list sends no entries at all, and then the
         // list is no evidence either way; only a list with someone on it counts.
         const tracksList = bot.listed instanceof Set && bot.listed.size > 0;
-        const vanished = presence?.vanished === true || (tracksList && !bot.listed.has(key));
+        const vanished = presence?.vanished === true || (tracksList && !listedHit);
         const rankUsable = !vanished && (trustedClicker || (real !== false && (verified || trustUnsigned)));
 
         // Custom chat can arrive without a uuid. The tab list still knows who
@@ -338,7 +354,14 @@ class CommandRegistry {
         }
 
         const version = bot?.client?.version || this.config.minecraft?.version || null;
-        return bot.chat(tellraw.command(username || '@a', component, version));
+        const command = tellraw.command(username || '@a', component, version);
+        // A reply has to reach the player even when the core is not ready to
+        // run it as a block command (a broken or not-yet-built core would
+        // otherwise swallow it silently). Plain chat is the fallback that still
+        // executes the tellraw on the server.
+        const sent = typeof bot?.chat === 'function' ? bot.chat(command) : false;
+        if (sent) return sent;
+        return typeof bot?.sendChat === 'function' ? bot.sendChat(command) : false;
     }
 
     // Runs a server command. Bot.chat decides whether it goes through a core
