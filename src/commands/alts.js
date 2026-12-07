@@ -116,7 +116,7 @@ function addPager(parts, ctx, { command, page, pages }) {
     }
 }
 
-function byPlayer(ctx, player, askedPage = 1) {
+async function byPlayer(ctx, player, askedPage = 1) {
     const lookup = ctx.bot.ipLookup;
     const known = lookup ? lookup.historyFor(player) : [];
     const ips = known.length ? known : [];
@@ -171,7 +171,19 @@ function byPlayer(ctx, player, askedPage = 1) {
         // Every other account on the address is listed: clicking the IP itself
         // is the paginated way to read a very crowded one.
         parts.push({ text: ' — also ', color: 'gray' });
-        others.forEach((other, index) => {
+        // A nick is not the account: show the real account name, and collapse
+        // two rows that resolve to the same account into one.
+        const resolvedOthers = [];
+        const seenAccounts = new Set();
+        for (const other of others) {
+            const real = await ctx.resolveName(other.name);
+            const name = real || other.name;
+            const key = String(name).toLowerCase();
+            if (seenAccounts.has(key)) continue;
+            seenAccounts.add(key);
+            resolvedOthers.push({ ...other, name });
+        }
+        resolvedOthers.forEach((other, index) => {
             if (index) parts.push({ text: ', ', color: 'dark_gray' });
             const entryPart = account({ name: other.name, prefix: ctx.prefix, bot: ctx.bot });
             if (online.has(other.name.toLowerCase())) {
@@ -186,8 +198,20 @@ function byPlayer(ctx, player, askedPage = 1) {
     ctx.reply(parts);
 }
 
-function byIp(ctx, ip, askedPage = 1) {
-    const accounts = ctx.store.playersForIp(ip);
+async function byIp(ctx, ip, askedPage = 1) {
+    const rawAccounts = ctx.store.playersForIp(ip);
+    // Nicks are not accounts: resolve each row to the real account name and
+    // drop rows that collapse onto one already shown.
+    const seenAccounts = new Set();
+    const accounts = [];
+    for (const row of rawAccounts) {
+        const name = await ctx.resolveName(row.name || '');
+        const resolved = name || row.name || '(unknown)';
+        const key = String(resolved).toLowerCase();
+        if (seenAccounts.has(key)) continue;
+        seenAccounts.add(key);
+        accounts.push({ ...row, name: resolved });
+    }
     const pages = Math.max(1, Math.ceil(accounts.length / PER_PAGE_ACCOUNTS));
     const page = clampPage(askedPage, pages);
 
@@ -234,7 +258,7 @@ module.exports = {
         }
 
         if (looksLikeIp(raw)) {
-            byIp(ctx, raw, page);
+            await byIp(ctx, raw, page);
             return;
         }
 
@@ -258,6 +282,6 @@ module.exports = {
             );
         }
 
-        byPlayer(ctx, target, page);
+        await byPlayer(ctx, target, page);
     }
 };

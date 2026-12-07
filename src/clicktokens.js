@@ -21,18 +21,19 @@ const CLEANUP_MS = 60 * 1000;
 
 // Servers word this line differently; the number is what must match.
 const PATTERNS = [
-    /([A-Za-z0-9_.-]{1,32})\s+issued server command:\s*\/random\s+value\s+(\d+)\.\.(\d+)/i,
-    /([A-Za-z0-9_.-]{1,32})\s+executed command:\s*\/random\s+value\s+(\d+)\.\.(\d+)/i,
-    /([A-Za-z0-9_.-]{1,32})\s+(?:ran|used) command:?\s*\/random\s+value\s+(\d+)\.\.(\d+)/i,
-    /^\s*(?:\[[^\]]{0,32}\]\s*)*([A-Za-z0-9_.-]{1,32})\s*[:>]\s*\/random\s+value\s+(\d+)\.\.(\d+)/i,
+    /(.+?)\s+issued server command:\s*\/random\s+value\s+(\d+)\.\.(\d+)/i,
+    /(.+?)\s+executed command:\s*\/random\s+value\s+(\d+)\.\.(\d+)/i,
+    /(.+?)\s+(?:ran|used) command:?\s*\/random\s+value\s+(\d+)\.\.(\d+)/i,
+    /^\s*(?:\[[^\]]{0,32}\]\s*)*(.+?)\s*[:>]\s*\/random\s+value\s+(\d+)\.\.(\d+)/i,
     // Last resort: the name is whatever comes before the command.
-    /([A-Za-z0-9_.-]{2,32})[^\n]{0,40}\/random\s+value\s+(\d+)\.\.(\d+)/i
+    /(.+?)[^\n]{0,40}\/random\s+value\s+(\d+)\.\.(\d+)/i
 ];
 
 class ClickTokens {
-    constructor({ logger, uuidFor = null, onCommand = null }) {
+    constructor({ logger, uuidFor = null, accountFor = null, onCommand = null }) {
         this.log = logger;
         this.uuidFor = uuidFor;
+        this.accountFor = accountFor;
         // Called as onCommand(suggestion, clicker) for a transformed button.
         this.onCommand = onCommand;
         this.tokens = new Map();
@@ -131,7 +132,7 @@ class ClickTokens {
             const match = pattern.exec(text);
             if (!match) continue;
 
-            const clicker = match[1];
+            const clicker = String(match[1] || '').trim();
             const command = `/random value ${match[2]}..${match[3]}`;
             const entry = this.resolve(command);
             if (!entry) {
@@ -146,7 +147,11 @@ class ClickTokens {
                 return false;
             }
 
-            const player = { name: clicker, uuid: this.uuidFor ? this.uuidFor(clicker) : null };
+            // A nick is not the account: resolve it so the action runs under the
+            // real account and its rank, while the name kept for the echo line is
+            // still the one the server printed.
+            const account = this.accountFor ? this.accountFor(clicker) : clicker;
+            const player = { name: clicker, uuid: this.uuidFor ? this.uuidFor(account || clicker) : null };
             Promise.resolve()
                 .then(() => entry.action(player))
                 .catch(error => this.log.error(`click action ${entry.source} failed: ${error.message}`));

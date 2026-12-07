@@ -135,21 +135,21 @@ class CommandRegistry {
         }
 
         // A display name (EssentialsX nick) is not the account name: tellraw to
-        // the nick reaches nobody and a store lookup misses it. The player scan
-        // resolves names on join, so the cache is usually warm here and the swap
-        // costs nothing. On a miss the command runs on the seen name and the
-        // lookup is warmed in the background for the next one: no command ever
-        // waits on the server to answer /realname. Skipped for raw dispatch
-        // (Discord /sudo).
+        // the nick reaches nobody and a store lookup misses it. Resolve it lazily
+        // here, when the player actually runs a command, so a freshly set nick
+        // works on the very next command instead of waiting for a background
+        // scan or the cache to warm up. Skipped for raw dispatch (Discord /sudo).
         if (!raw && parsed.username && bot.realNames) {
             const seen = parsed.username;
-            const known = bot.realNames.cached(seen);
-            if (known && known !== seen) {
+            let resolved = bot.realNames.cached(seen);
+            if (!resolved) {
+                try { resolved = await bot.realNames.resolve(seen); }
+                catch { resolved = seen; }
+            }
+            if (resolved && resolved !== seen) {
                 // Presence is keyed by the name the tab list shows (the nick), so
                 // keep it: only the name used for lookups and replies changes.
-                parsed = { ...parsed, username: known, seenName: seen };
-            } else if (!known) {
-                bot.realNames.resolve(seen).catch(() => {});
+                parsed = { ...parsed, username: resolved, seenName: seen };
             }
         }
 
@@ -173,7 +173,7 @@ class CommandRegistry {
                 try { sink(text); } catch { /* a bad sink is not the command's problem */ }
             }
             if (quiet) return null;
-            return this.reply(bot, parsed.username, text, command?.name || label);
+            return this.reply(bot, parsed.username, text, command?.name || label, parsed.seenName);
         };
 
         if (!command) {
@@ -343,14 +343,17 @@ class CommandRegistry {
     // formatting, and they go through the core like every other command. Text
     // may be a plain string or a tellraw component (an object or an array of
     // parts), which is how commands add colour and click events.
-    reply(bot, username, text, source = 'reply') {
+    reply(bot, username, text, source = 'reply', seenName = null) {
         let component = toComponent(text);
 
         // Every suggestion becomes a working button, the way the reference does
         // it: clicking runs the command as the player, through a click token that
         // only works for the player this reply is addressed to.
         if (bot.clickTokens?.transform) {
-            component = bot.clickTokens.transform(component, source, { player: username });
+            // The echo line carries the name the tab list shows (the nick), so
+            // the token has to be pinned to that name; the account name would
+            // never match it.
+            component = bot.clickTokens.transform(component, source, { player: seenName || username });
         }
 
         const version = bot?.client?.version || this.config.minecraft?.version || null;

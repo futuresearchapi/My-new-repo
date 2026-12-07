@@ -57,6 +57,7 @@ class Bot extends EventEmitter {
         this.clickTokens = new ClickTokens({
             logger: this.log,
             uuidFor: name => this.uuidFor(name),
+            accountFor: name => this.accountFor ? this.accountFor(name) : name,
             onCommand: (suggestion, clicker) => this.runSuggestion(suggestion, clicker)
         });
         this.selfCare = new SelfCare({

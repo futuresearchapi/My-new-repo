@@ -116,11 +116,14 @@ module.exports = {
                 ? `real name: ${real}\n`
                 : '';
 
+            const isNick = Boolean(real) && real.toLowerCase() !== player.name.toLowerCase();
             parts.push({
                 text: player.name,
                 color: vanished
                     ? 'dark_gray'
-                    : NAME_COLOURS[(start + index) % NAME_COLOURS.length],
+                    : isNick
+                        ? 'red'
+                        : NAME_COLOURS[(start + index) % NAME_COLOURS.length],
                 // The name is the way into its addresses: the click runs the
                 // alts command as the player who clicked it, with their rank.
                 hover: {
