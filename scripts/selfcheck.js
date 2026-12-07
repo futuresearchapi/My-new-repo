@@ -4553,7 +4553,6 @@ async function main() {
     });
 
     await check('servercrash switches methods and keeps the command valid', async () => {
-        config.chat = { ...(config.chat || {}), broadcastMethod: 'tellraw' };
         const commands = [];
         const crashBot = {
             // The real bot routes every leading slash into the core, replies
@@ -4594,7 +4593,6 @@ async function main() {
     });
 
     await check('crashchest seeds the chest and servercrash scoreboard reads it', async () => {
-        config.chat = { ...(config.chat || {}), broadcastMethod: 'tellraw' };
         const commands = [];
         const crashBot = {
             chat: text => {
@@ -4851,7 +4849,6 @@ async function main() {
     });
 
     await check('a hidden server never writes its address into a reply', async () => {
-        config.chat = { ...(config.chat || {}), broadcastMethod: 'tellraw' };
         const { serverLabel } = require(path.join(ROOT, 'src', 'minecraft', 'address.js'));
         const hidden = { id: 'kakaboom', host: 'kakaboom.pw', port: 25565, hidden: true };
 
@@ -4982,7 +4979,6 @@ async function main() {
     });
 
     await check('a raw dispatch runs as a player and answers both ways', async () => {
-        config.chat = { ...(config.chat || {}), broadcastMethod: 'tellraw' };
         sent.length = 0;
         const lines = [];
         const handled = await registry.dispatch({
@@ -4993,7 +4989,7 @@ async function main() {
         });
 
         assert.strictEqual(handled, true);
-        assert.ok(sent.some(line => line.startsWith('/tellraw @a ')), 'the player is answered in game');
+        assert.ok(sent.some(line => line.startsWith('/tellraw VojtaV12 ')), 'the player is answered in game');
         assert.strictEqual(lines.length, 1, 'and the same reply reaches the sink');
         assert.match(lines[0], /VojtaV12/);
     });
@@ -5067,7 +5063,7 @@ async function main() {
         await registry.dispatch({ bot: modernBot, parsed: parseChatLine('<Unranked> v:help') });
 
         // Clicking only works with the new field names, which is the whole point.
-        assert.match(sent[0], /^\/tellraw @a \[?\{text:'Commands'/);
+        assert.match(sent[0], /^\/tellraw Unranked \[?\{text:'Commands'/);
         assert.match(sent[0], /click_event:\{action:'suggest_command',command:'v:help /);
         assert.match(sent[0], /hover_event:\{action:'show_text',value:\{text:'/);
         assert.ok(!sent[0].includes('clickEvent'), 'the old field name is ignored by 1.21.5+');
@@ -5188,7 +5184,7 @@ async function main() {
     await check('replies are private tellraw, never chat', async () => {
         sent.length = 0;
         await registry.dispatch({ bot: fakeBot, parsed: parseChatLine('<Unranked> v:help') });
-        assert.match(sent[0], /^\/tellraw @a [[{]/);
+        assert.match(sent[0], /^\/tellraw Unranked [[{]/);
         assert.match(decodeReply(sent[0]), /Commands \(\d+\)/);
     });
 
@@ -5689,7 +5685,6 @@ async function main() {
     });
 
     await check('alts links accounts through their addresses', async () => {
-        config.chat = { ...(config.chat || {}), broadcastMethod: 'tellraw' };
         store.recordIp('Steve', '1.2.3.4', offlineUuid('Steve'));
         store.recordIp('Alex', '1.2.3.4', offlineUuid('Alex'));
         store.recordIp('Alex', '5.6.7.8', offlineUuid('Alex'));
@@ -7258,7 +7253,6 @@ async function main() {
     });
 
     await check('rtp teleports to a random spot through the core', async () => {
-        config.chat = { ...(config.chat || {}), broadcastMethod: 'tellraw' };
         const output = await run('<Unranked> v:rtp');
         assert.strictEqual(typeof output, 'string');
 

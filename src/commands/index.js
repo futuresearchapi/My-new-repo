@@ -4,7 +4,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { LEVEL, levelName, parseLevel } = require('../permissions');
 const tellraw = require('../minecraft/tellraw');
-const minimessage = require('../minecraft/minimessage');
 
 class CommandRegistry {
     constructor({ dir, config, permissions, store, logger, tokens = null }) {
@@ -128,57 +127,12 @@ class CommandRegistry {
 
         const [label, ...argv] = body.split(/\s+/);
         const command = this.find(label);
-        // Every command speaks to the whole server when broadcasting is on, so
-        // its output is visible to everyone - nothing a command says needs to
-        // stay private. Trusted and up are no exception. A command with no
-        // resolved entry (unknown) stays private, the way an error already is.
-        // Config can turn the broadcast off, or route it through Kaboom's /bcmm
-        // (MiniMessage).
-        const chatConfig = this.config.chat || {};
-        const broadcast = chatConfig.broadcastPublic !== false &&
-            command !== null;
-        const useBcmm = broadcast && chatConfig.broadcastMethod === 'bcmm';
-        const replyTarget = broadcast ? '@a' : (parsed.username || '@a');
-
         const reply = text => {
             if (typeof sink === 'function') {
                 try { sink(text); } catch { /* a bad sink is not the command's problem */ }
             }
             if (quiet) return null;
-            // Kaboom Extras' /bcmm carries MiniMessage: heads, custom colour
-            // codes, gradients, hover and click tags. Strings already are
-            // MiniMessage; tellraw components are converted so every command
-            // gets the same rich broadcast (heads, hex, hover/click) instead of
-            // falling back to plain tellraw.
-            if (useBcmm) {
-                let mmText = null;
-                try {
-                    // Strings that carry &a colour codes get colourised into
-                    // tellraw components first, so they become real MiniMessage
-                    // tags instead of literal "&a". Strings without colour codes
-                    // (including ones that are already MiniMessage) pass through
-                    // untouched, so their tags survive.
-                    let component = toComponent(text);
-                    // Turn suggestions into real run_command buttons, the same way
-                    // the tellraw path does, so clicks actually run.
-                    if (bot.clickTokens?.transform) {
-                        component = bot.clickTokens.transform(component, command?.name || label, { player: parsed.username });
-                    }
-                    mmText = minimessage.toMiniMessage(component, {
-                        clickTokens: bot.clickTokens,
-                        bot,
-                        source: command?.name || label,
-                        player: parsed.username,
-                        runSuggestion: (s, clicker) => (bot?.runSuggestion ? bot.runSuggestion(s, clicker) : null)
-                    });
-                } catch (error) {
-                    mmText = null;
-                }
-                if (mmText && String(mmText).trim()) {
-                    return this.runCommand(bot, `bcmm ${mmText}`);
-                }
-            }
-            return this.reply(bot, parsed.username, text, command?.name || label, replyTarget);
+            return this.reply(bot, parsed.username, text, command?.name || label);
         };
 
         if (!command) {
@@ -297,7 +251,7 @@ class CommandRegistry {
     // formatting, and they go through the core like every other command. Text
     // may be a plain string or a tellraw component (an object or an array of
     // parts), which is how commands add colour and click events.
-    reply(bot, username, text, source = 'reply', target = null) {
+    reply(bot, username, text, source = 'reply') {
         let component = toComponent(text);
 
         // Every suggestion becomes a working button, the way the reference does
@@ -308,7 +262,7 @@ class CommandRegistry {
         }
 
         const version = bot?.client?.version || this.config.minecraft?.version || null;
-        return bot.chat(tellraw.command(target || username || '@a', component, version));
+        return bot.chat(tellraw.command(username || '@a', component, version));
     }
 
     // Runs a server command. Bot.chat decides whether it goes through a core

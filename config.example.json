@@ -32,11 +32,6 @@
     "prefix": "&a[prefix: v\\]",
     "prefixEnabled": false
   },
-  "chat": {
-    "trustUnsigned": "auto",
-    "broadcastPublic": true,
-    "broadcastMethod": "bcmm"
-  },
   "ai": {
     "enabled": true,
     "baseUrl": "https://integrate.api.nvidia.com/v1",
