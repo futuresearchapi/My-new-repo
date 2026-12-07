@@ -53,6 +53,16 @@ CREATE TABLE IF NOT EXISTS player_servers (
     PRIMARY KEY (name_key, server_id)
 );
 
+CREATE TABLE IF NOT EXISTS player_server_ips (
+    name_key   TEXT NOT NULL,
+    server_id  TEXT NOT NULL,
+    ip         TEXT NOT NULL,
+    uuid       TEXT,
+    first_seen INTEGER NOT NULL,
+    last_seen  INTEGER NOT NULL,
+    PRIMARY KEY (name_key, server_id, ip)
+);
+
 CREATE TABLE IF NOT EXISTS payload_sizes (
     server_id  TEXT NOT NULL,
     size_key   TEXT NOT NULL,
@@ -93,6 +103,7 @@ const INDEXES = `
 CREATE INDEX IF NOT EXISTS idx_players_uuid ON players(uuid);
 CREATE INDEX IF NOT EXISTS idx_users_uuid ON users(uuid);
 CREATE INDEX IF NOT EXISTS idx_player_ips_ip ON player_ips(ip);
+CREATE INDEX IF NOT EXISTS idx_player_server_ips ON player_server_ips(server_id, ip);
 CREATE INDEX IF NOT EXISTS idx_mails_to ON mails(to_key);
 `;
 
@@ -302,6 +313,37 @@ class Store {
         if (!key) return [];
         return this.db.prepare(`
             SELECT server_id, first_seen, last_seen FROM player_servers
+            WHERE name_key = ? ORDER BY last_seen DESC
+        `).all(key);
+    }
+
+    // The address a player was seen from on one server. An address is only
+    // meaningful next to the server that reported it, so this is kept apart
+    // from the global player_ips list `alts` works from.
+    recordServerIp(name, serverId, ip, uuid = null) {
+        const key = Store.key(name);
+        const server = String(serverId || '').trim();
+        const address = String(ip || '').trim();
+        if (!key || !server || !address) return null;
+
+        if (!this.getPlayer(name)) this.touchPlayer(name, uuid);
+
+        const now = Date.now();
+        this.db.prepare(`
+            INSERT INTO player_server_ips (name_key, server_id, ip, uuid, first_seen, last_seen)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(name_key, server_id, ip) DO UPDATE SET
+                uuid      = COALESCE(excluded.uuid, player_server_ips.uuid),
+                last_seen = excluded.last_seen
+        `).run(key, server, address, uuid, now, now);
+        return { name_key: key, server_id: server, ip: address };
+    }
+
+    serverIpsFor(name) {
+        const key = Store.key(name);
+        if (!key) return [];
+        return this.db.prepare(`
+            SELECT server_id, ip, first_seen, last_seen FROM player_server_ips
             WHERE name_key = ? ORDER BY last_seen DESC
         `).all(key);
     }

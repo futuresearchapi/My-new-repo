@@ -152,7 +152,12 @@ class IpLookup {
 
         if (!ips.length) return;
         const knownUuid = uuid ?? (typeof this.bot.uuidFor === 'function' ? this.bot.uuidFor(name) : null);
-        for (const ip of ips) this.store.recordIp(name, ip, knownUuid);
+        for (const ip of ips) {
+            this.store.recordIp(name, ip, knownUuid);
+            // The lookup ran on this bot's own server, so the address belongs
+            // to that server in the per-server record `find` reads.
+            this.store.recordServerIp?.(name, this.bot.id, ip, knownUuid);
+        }
         this.log.info(`ip lookup of ${name}: ${ips.join(', ')}`);
     }
 

@@ -13,9 +13,14 @@ function onlineOn(bots, name) {
     for (const bot of bots?.values?.() || []) {
         const presence = bot?.online instanceof Map ? bot.online.get(key) : null;
         if (!presence) continue;
+        // An address belongs to the server that reported it, so the per-server
+        // record is preferred over the bot's global cache.
+        const displayed = presence.name || name;
+        const stored = bot.store?.serverIpsFor?.(displayed)?.find(row => row.server_id === String(bot.id));
         found.push({
             id: String(bot.id),
-            name: presence.name || name,
+            name: displayed,
+            ip: stored?.ip || bot.ipLookup?.ipFor?.(displayed) || null,
             vanished: presence.vanished === true
         });
     }

@@ -6,12 +6,16 @@
 // block: a player's addresses with the other accounts on each, or an address
 // with every account that used it. Clicking an IP opens its account list and
 // clicking an account opens its addresses, so you can walk a cluster.
+//
+// Nothing is capped: a long list is split into pages, and the page arrows are
+// ordinary suggestions that the registry turns into click tokens, the same way
+// `list` does it.
 
 const { looksLikeIp } = require('../ip');
 const { withNotice } = require('../notice');
 
-const MAX_IPS = 8;
-const MAX_ALTS = 10;
+const PER_PAGE_IPS = 8;
+const PER_PAGE_ACCOUNTS = 10;
 const MAX_SERVERS = 3;
 const ONLINE_COLOUR = 'green';
 const IP_COLOUR = 'aqua';
@@ -76,15 +80,59 @@ function account({ name, prefix, bot }) {
     };
 }
 
-async function byPlayer(ctx, player) {
+// `<target> 2` -> 2. Anything else is page one.
+function requestedPage(args, index = 1) {
+    const text = String((args || [])[index] || '');
+    if (!/^\d+$/.test(text)) return 1;
+    const page = Number.parseInt(text, 10);
+    return Number.isFinite(page) && page > 0 ? page : 1;
+}
+
+function clampPage(page, pages) {
+    return Math.min(Math.max(page, 1), pages);
+}
+
+// Previous/page/next, the same buttons `list` shows. The value is a suggestion,
+// so the registry turns it into a click token that runs it as the clicker.
+function addPager(parts, ctx, { command, page, pages }) {
+    if (pages <= 1) return;
+    parts.push({ text: '\n' });
+    if (page > 1) {
+        parts.push({
+            text: '◀ ',
+            color: 'aqua',
+            hover: { text: 'Previous page' },
+            click: { action: 'suggest_command', value: `${ctx.prefix}${command} ${page - 1}` }
+        });
+    }
+    parts.push({ text: `page ${page}/${pages}`, color: 'gray' });
+    if (page < pages) {
+        parts.push({
+            text: ' ▶',
+            color: 'aqua',
+            hover: { text: 'Next page' },
+            click: { action: 'suggest_command', value: `${ctx.prefix}${command} ${page + 1}` }
+        });
+    }
+}
+
+function byPlayer(ctx, player, askedPage = 1) {
     const lookup = ctx.bot.ipLookup;
     const known = lookup ? lookup.historyFor(player) : [];
     const ips = known.length ? known : [];
 
+    const pages = Math.max(1, Math.ceil(ips.length / PER_PAGE_IPS));
+    const page = clampPage(askedPage, pages);
+
     const parts = [
         { text: 'alts ', color: 'gold' },
         { text: player, color: 'white', hover: nameHover(ctx.bot, player, `Show the addresses of ${player}`) },
-        { text: ips.length ? ` — ${ips.length} address(es)` : ' — no addresses stored yet', color: 'gray' }
+        {
+            text: ips.length
+                ? ` — ${ips.length} address(es)${pages > 1 ? `, page ${page}/${pages}` : ''}`
+                : ' — no addresses stored yet',
+            color: 'gray'
+        }
     ];
 
     if (!ips.length) {
@@ -98,8 +146,10 @@ async function byPlayer(ctx, player) {
         return;
     }
 
+    const start = (page - 1) * PER_PAGE_IPS;
+    const shown = ips.slice(start, start + PER_PAGE_IPS);
     const online = onlineNames(ctx.bot);
-    for (const row of ips.slice(0, MAX_IPS)) {
+    for (const row of shown) {
         const others = ctx.store
             .playersForIp(row.ip)
             .filter(entry => entry.name && entry.name.toLowerCase() !== player.toLowerCase());
@@ -118,8 +168,10 @@ async function byPlayer(ctx, player) {
             continue;
         }
 
+        // Every other account on the address is listed: clicking the IP itself
+        // is the paginated way to read a very crowded one.
         parts.push({ text: ' — also ', color: 'gray' });
-        others.slice(0, MAX_ALTS).forEach((other, index) => {
+        others.forEach((other, index) => {
             if (index) parts.push({ text: ', ', color: 'dark_gray' });
             const entryPart = account({ name: other.name, prefix: ctx.prefix, bot: ctx.bot });
             if (online.has(other.name.toLowerCase())) {
@@ -128,24 +180,32 @@ async function byPlayer(ctx, player) {
             }
             parts.push(entryPart);
         });
-        if (others.length > MAX_ALTS) {
-            parts.push({ text: ` +${others.length - MAX_ALTS} more`, color: 'dark_gray' });
-        }
     }
 
+    addPager(parts, ctx, { command: `alts ${player}`, page, pages });
     ctx.reply(parts);
 }
 
-function byIp(ctx, ip) {
+function byIp(ctx, ip, askedPage = 1) {
     const accounts = ctx.store.playersForIp(ip);
+    const pages = Math.max(1, Math.ceil(accounts.length / PER_PAGE_ACCOUNTS));
+    const page = clampPage(askedPage, pages);
+
     const parts = [
         { text: 'ip ', color: 'gold' },
         { text: ip, color: IP_COLOUR },
-        { text: accounts.length ? ` — ${accounts.length} account(s)` : ' — nobody seen', color: 'gray' }
+        {
+            text: accounts.length
+                ? ` — ${accounts.length} account(s)${pages > 1 ? `, page ${page}/${pages}` : ''}`
+                : ' — nobody seen',
+            color: 'gray'
+        }
     ];
 
+    const start = (page - 1) * PER_PAGE_ACCOUNTS;
+    const shown = accounts.slice(start, start + PER_PAGE_ACCOUNTS);
     const online = onlineNames(ctx.bot);
-    for (const row of accounts.slice(0, MAX_ALTS)) {
+    for (const row of shown) {
         const name = row.name || '(unknown)';
         const isOnline = online.has(name.toLowerCase());
         parts.push({ text: '\n' });
@@ -154,10 +214,7 @@ function byIp(ctx, ip) {
         if (isOnline) parts.push({ text: ' (online)', color: ONLINE_COLOUR });
     }
 
-    if (accounts.length > MAX_ALTS) {
-        parts.push({ text: `\n+${accounts.length - MAX_ALTS} more`, color: 'dark_gray' });
-    }
-
+    addPager(parts, ctx, { command: `alts ${ip}`, page, pages });
     ctx.reply(parts);
 }
 
@@ -165,18 +222,19 @@ module.exports = {
     name: 'alts',
     aliases: ['a'],
     description: 'Show the addresses behind a player, or the accounts behind an address',
-    usage: 'alts <player|ip>',
+    usage: 'alts <player|ip> [page]',
     level: 'public',
 
     async execute(ctx) {
         const raw = String(ctx.args[0] || '').trim();
+        const page = requestedPage(ctx.args);
         if (!raw) {
-            ctx.reply(`Usage: ${ctx.prefix}alts <player|ip>`);
+            ctx.reply(`Usage: ${ctx.prefix}alts <player|ip> [page]`);
             return;
         }
 
         if (looksLikeIp(raw)) {
-            byIp(ctx, raw);
+            byIp(ctx, raw, page);
             return;
         }
 
@@ -190,8 +248,9 @@ module.exports = {
             return;
         }
 
-        if (lookup.usable) {
-            // A named lookup is the moment to ask the server, not before.
+        if (lookup.usable && page <= 1) {
+            // A named lookup is the moment to ask the server, not before, and
+            // paging through the answer is not a reason to ask again.
             await withNotice(
                 ctx,
                 `Looking up the addresses of ${target}...`,
@@ -199,6 +258,6 @@ module.exports = {
             );
         }
 
-        await byPlayer(ctx, target);
+        byPlayer(ctx, target, page);
     }
 };

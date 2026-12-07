@@ -1509,7 +1509,10 @@ async function main() {
             bot: {
                 online: new Map([['steve', { name: 'steve', uuid }]]),
                 ipLookup: { ipFor: () => '10.0.0.9' },
-                versions: { versionFor: name => (name === 'steve' ? { version: '26.3', at: Date.now() } : null) }
+                versions: { versionFor: name => (name === 'steve' ? { version: '26.3', at: Date.now() } : null) },
+                // The profile shows a username; the account behind it is only
+                // visible on the hover.
+                accountFor: name => (name === 'steve' ? 'SteveAccount' : name)
             }
         };
 
@@ -1519,6 +1522,7 @@ async function main() {
         assert.deepStrictEqual(name.click, { action: 'suggest_command', value: 'v\\alts steve' },
             'clicking the name runs alts for it');
         assert.match(name.hover.text, /version: 26\.3/, 'the hover carries the last known version');
+        assert.match(name.hover.text, /real name: SteveAccount/, 'and the account behind the username');
 
         const id = parts.find(part => part && part.text === uuid);
         assert.deepStrictEqual(id.click, { action: 'copy_to_clipboard', value: uuid }, 'clicking the uuid copies it');
@@ -4178,6 +4182,13 @@ async function main() {
             ['name_key', 'server_id', 'first_seen', 'last_seen']
         );
 
+        // The address is kept per server, so `find` can say where a player was
+        // seen from on each of them.
+        assert.deepStrictEqual(
+            columns('player_server_ips'),
+            ['name_key', 'server_id', 'ip', 'uuid', 'first_seen', 'last_seen']
+        );
+
         // The biggest payload a server took is kept per server and version, so a
         // repeat kick does not search for it again.
         assert.deepStrictEqual(
@@ -4199,7 +4210,7 @@ async function main() {
 
         assert.deepStrictEqual(
             tables.sort(),
-            ['mails', 'pastes', 'payload_sizes', 'player_ips', 'player_servers', 'players', 'users'],
+            ['mails', 'pastes', 'payload_sizes', 'player_ips', 'player_server_ips', 'player_servers', 'players', 'users'],
             `unexpected tables: ${tables}`
         );
         scratch.close();
@@ -4621,6 +4632,48 @@ async function main() {
         renamed.destroy();
     });
 
+    await check('a /username rename is remembered for the session and dropped when they leave', async () => {
+        const account = offlineUuid('NickTester');
+        const renamed = new Bot({
+            server: { id: 'renamed', host: '127.0.0.1', port: 1, username: 'vbot', auth: 'offline' },
+            config,
+            store,
+            permissions,
+            registry: { dispatch: async () => {} },
+            logger
+        });
+
+        store.touchPlayer('NickTester', account);
+        renamed.known.set('nicktester', account);
+
+        // The server echoes the command line, so the bot records what the name
+        // was before the change.
+        assert.strictEqual(renamed.noteUsernameChange('NickTester issued server command: /username a'), true);
+        assert.strictEqual(renamed.accountFor('a', account), 'NickTester', 'the new name answers as the old one');
+
+        // A second change chains back to the name they joined under.
+        assert.strictEqual(renamed.noteUsernameChange('a issued server command: /username b'), true);
+        assert.strictEqual(renamed.accountFor('b'), 'NickTester', 'the whole chain is followed');
+
+        // The tab list moving the uuid under a new name says the same thing even
+        // when the server does not echo commands.
+        renamed.online.set('b', { name: 'b', uuid: account });
+        renamed.listed.add('b');
+        permissions.grant('NickTester', LEVEL.TRUSTED, 'token', account);
+        renamed.handlePlayerInfo({ entries: [{ uuid: account, name: 'c' }] });
+        assert.strictEqual(renamed.accountFor('c', account), 'NickTester', 'the tab list records the rename');
+        assert.strictEqual(renamed.online.has('b'), false, 'the stale name is dropped from presence');
+        assert.strictEqual(permissions.levelFor({ uuid: account }), LEVEL.TRUSTED, 'a rename is not a rejoin that clears the rank');
+
+        // Leaving forgets the whole chain and the session rank.
+        renamed.handlePlayerRemove({ players: [{ uuid: account }] });
+        assert.strictEqual(renamed.renames.size, 0, 'every rename for them is gone');
+        assert.strictEqual(permissions.levelFor({ name: 'NickTester' }), LEVEL.PUBLIC);
+        assert.strictEqual(renamed.accountFor('c', account), 'NickTester', 'the stored account is still the fallback');
+        permissions.grant('NickTester', LEVEL.TRUSTED, 'selfcheck');
+        renamed.destroy();
+    });
+
     await check('a session rank from the last run is dropped at startup', () => {
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vbot-session-'));
         const scratch = new Store(path.join(dir, 'vbot.sqlite')).open();
@@ -5010,7 +5063,8 @@ async function main() {
         assert.strictEqual(registry.find('a').name, 'alts');
         assert.strictEqual(registry.find('h').name, 'help');
         assert.strictEqual(registry.find('l').name, 'list');
-        assert.strictEqual(registry.find('s').name, 'seen');
+        assert.strictEqual(registry.find('s').name, 'find');
+        assert.strictEqual(registry.find('seen').name, 'find', 'seen is the same command');
         assert.strictEqual(registry.find('fi').name, 'find');
         assert.strictEqual(registry.find('sc').name, 'serverchat');
 
@@ -5866,6 +5920,52 @@ async function main() {
         assert.doesNotMatch(alt.hover.text, /last seen on/, 'and not the other account\'s server');
     });
 
+    await check('alts pages long lists instead of capping them', async () => {
+        const alts = require('../src/commands/alts');
+        const ip = '7.7.7.7';
+        for (let i = 0; i < 12; i++) store.recordIp(`Page${i}`, ip);
+        for (let i = 0; i < 9; i++) store.recordIp('ManyIps', `9.9.9.${i}`);
+
+        let parts = null;
+        const run = async args => {
+            parts = null;
+            await alts.execute({
+                args,
+                prefix: 'v\\',
+                store,
+                resolveName: name => Promise.resolve(name),
+                reply: value => { parts = value; },
+                bot: {
+                    online: new Map(),
+                    store,
+                    ipLookup: { usable: false, historyFor: name => store.ipsFor(name) }
+                }
+            });
+            return parts;
+        };
+        const names = list => (list || []).filter(part => part && /^Page\d+$/.test(part.text || ''));
+
+        const first = await run(['7.7.7.7', '1']);
+        assert.match(first[2].text, /12 account\(s\), page 1\/2/);
+        assert.strictEqual(names(first).length, 10, 'ten accounts on the first page');
+        assert.strictEqual(first.find(part => part.text === ' ▶').click.value, 'v\\alts 7.7.7.7 2',
+            'the arrow runs the next page');
+
+        const second = await run(['7.7.7.7', '2']);
+        assert.match(second[2].text, /page 2\/2/);
+        assert.strictEqual(names(second).length, 2, 'the rest are on page two, not dropped');
+        assert.strictEqual(second.find(part => part.text === '◀ ').click.value, 'v\\alts 7.7.7.7 1',
+            'and the other arrow goes back');
+
+        // A player's addresses page the same way instead of stopping at eight.
+        const playerFirst = await run(['ManyIps', '1']);
+        assert.match(playerFirst[2].text, /9 address\(es\), page 1\/2/);
+        assert.strictEqual(playerFirst.filter(part => part && /^9\.9\.9\./.test(part.text || '')).length, 8);
+        const playerSecond = await run(['ManyIps', '2']);
+        assert.strictEqual(playerSecond.filter(part => part && /^9\.9\.9\./.test(part.text || '')).length, 1,
+            'the ninth address is on page two');
+    });
+
     await check('find answers with the live server, then the last one seen', async () => {
         const find = require('../src/commands/find');
 
@@ -5894,25 +5994,34 @@ async function main() {
                 return typeof last === 'string' ? last : JSON.stringify(last);
         };
 
+        // The address is stored next to the server that reported it.
+        store.recordServerIp('FindGuy', 'kaboom', '1.1.1.1');
+        store.recordServerIp('FindGuy', 'norat', '2.2.2.2');
+
         const online = await run('FindGuy', [[
-            'kaboom', { id: 'kaboom', online: new Map([['findguy', { name: 'FindGuy' }]]) }
+            'kaboom', { id: 'kaboom', store, online: new Map([['findguy', { name: 'FindGuy' }]]) }
         ]]);
-        assert.match(online, /is online on /, 'a live player answers with where they are');
+        assert.match(online, /is on /, 'a live player answers with where they are');
         assert.match(online, /kaboom/);
+        assert.match(online, /1\.1\.1\.1/, 'with the address they are there from');
         assert.doesNotMatch(online, /norat/, 'the live answer is the only server named');
+        assert.doesNotMatch(online, /2\.2\.2\.2/, 'and only its own server\'s address');
 
         const offline = await run('FindGuy', [['norat', { id: 'norat', online: new Map() }]]);
         assert.match(offline, /was last seen on /, 'otherwise the newest recorded server');
         assert.match(offline, /norat/);
+        assert.match(offline, /from /);
+        assert.match(offline, /2\.2\.2\.2/, 'with the address recorded on that server');
         assert.match(offline, /also seen on /, 'with the other servers behind it');
         assert.match(offline, /kaboom/);
+        assert.match(offline, /1\.1\.1\.1/, 'and that server\'s address');
 
         assert.match(await run('NobodyAtAll', []), /No record of NobodyAtAll/);
         assert.match(await run('', []), /Usage: v\\find <player>/);
     });
 
-    await check('seen is cross server, and names the server it last saw', async () => {
-        const seen = require('../src/commands/seen');
+    await check('seen is find, and another server still counts as online', async () => {
+        const seen = require('../src/commands/find');
 
         store.recordServer('SeenGuy', 'kaboom');
 
@@ -5927,20 +6036,24 @@ async function main() {
                 bots: new Map(bots),
                 reply: value => replies.push(value)
             });
-            return String(replies.at(-1));
+            const last = replies.at(-1);
+            return typeof last === 'string'
+                ? last
+                : (last || []).map(part => part?.text ?? '').join('');
         };
 
         // Online somewhere other than the bot the command was typed on.
         const live = await run('SeenGuy', [
             ['norat', { id: 'norat', online: new Map([['seenguy', { name: 'SeenGuy' }]]) }]
         ]);
-        assert.match(live, /is online on norat/, 'another server still counts as online');
+        assert.match(live, /is on /, 'another server still counts as online');
+        assert.match(live, /norat/);
 
         const stored = await run('SeenGuy', []);
         assert.match(stored, /was last seen on kaboom/, 'the stored record names its server');
 
         assert.match(await run('NobodyAtAll2', []), /No record of NobodyAtAll2/);
-        assert.match(await run('', []), /Usage: v\\seen <player>/);
+        assert.match(await run('', []), /Usage: v\\find <player>/);
     });
 
     await check('slow work says it is running before the answer arrives', async () => {

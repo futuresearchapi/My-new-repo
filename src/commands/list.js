@@ -107,6 +107,14 @@ module.exports = {
             const known = bot.versions?.versionFor?.(player.name);
             const vanished = player.vanished === true;
             const server = player.server || 'unknown';
+            // The name shown is whatever the profile shows now; the account
+            // behind it is what a rename (`/nick`, Extras' `/username`) hides.
+            const real = typeof bot.accountFor === 'function'
+                ? bot.accountFor(player.name, uuid)
+                : null;
+            const realLine = real && real.toLowerCase() !== player.name.toLowerCase()
+                ? `real name: ${real}\n`
+                : '';
 
             parts.push({
                 text: player.name,
@@ -116,7 +124,7 @@ module.exports = {
                 // The name is the way into its addresses: the click runs the
                 // alts command as the player who clicked it, with their rank.
                 hover: {
-                    text: `${player.name}\n${uuid || 'uuid unknown'}\nserver: ${server}\nip: ${ip || 'not known yet'}\n` +
+                    text: `${player.name}\n${realLine}${uuid || 'uuid unknown'}\nserver: ${server}\nip: ${ip || 'not known yet'}\n` +
                         `version: ${known?.version || 'unknown'}\n` +
                         `click: the addresses of ${player.name}` +
                         (vanished ? '\nvanished: hidden from the tab list' : '')

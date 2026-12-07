@@ -18,6 +18,7 @@ const { Tor } = require('../tor');
 const { FilterGuard } = require('../filterguard');
 const { IpLookup } = require('../iplookup');
 const { RealName, cleanName } = require('../realname');
+const { stripColors } = require('../minecraft/text');
 const { VersionLookup } = require('../versions');
 const { PingLookup } = require('../ping');
 const { MailNotice } = require('../mailnotice');
@@ -33,6 +34,14 @@ const CHAT_PACKETS = ['chat', 'player_chat', 'profileless_chat', 'system_chat', 
 // A vanished player is dropped from the tab list but not from a selector, so the
 // bot asks @a who is really online and reads the answer back out of chat.
 const PLAYER_LIST_MARKER = '[PLAYER_LIST]';
+
+// Servers word the command echo differently; the player and the new name are
+// what must match.
+const USERNAME_PATTERNS = [
+    /^\s*(?:\[[^\]]{0,64}\]\s*)*([A-Za-z0-9_.-]{1,32})\s+issued server command:\s*\/username\s+(\S+)/i,
+    /^\s*(?:\[[^\]]{0,64}\]\s*)*([A-Za-z0-9_.-]{1,32})\s+executed command:\s*\/username\s+(\S+)/i,
+    /^\s*(?:\[[^\]]{0,64}\]\s*)*([A-Za-z0-9_.-]{1,32})\s+(?:ran|used) command:?\s*\/username\s+(\S+)/i
+];
 
 class Bot extends EventEmitter {
     constructor({ server, config, store, permissions, registry, logger }) {
@@ -157,6 +166,11 @@ class Bot extends EventEmitter {
         this.online = new Map();
         // Who the tab list itself lists, to tell a vanished player from a listed one.
         this.listed = new Set();
+        // Session profile renames: lower-case new name -> { from, to, uuid, at }.
+        // Extras' `/username` rewrites the game profile and leaves no account
+        // record behind, so the only truth is what the player was called before
+        // the change. It is kept until they leave.
+        this.renames = new Map();
         // The first tab list of a session is everyone already online, not a set
         // of joins, so only entries after it are treated as arrivals.
         this.onlinePrimed = false;
@@ -570,6 +584,8 @@ class Bot extends EventEmitter {
             this.registries = { item: null, components: null };
             this.online.clear();
             this.listed.clear();
+            // A rename belongs to the session it happened in, like a rank.
+            this.renames.clear();
             this.onlinePrimed = false;
             this.mailNotice?.destroy();
             if (this.scanTimer) clearInterval(this.scanTimer);
@@ -613,6 +629,11 @@ class Bot extends EventEmitter {
         if (this.config.logging?.chat) {
             this.log.info(`${chat.verified ? '' : '(system) '}${chat.ansi || chat.line}`);
         }
+
+        // A profile rename is announced as a server command line. Only system
+        // chat counts: a player can type that sentence themselves, and a fake
+        // rename would redirect replies and could borrow another account's rank.
+        if (!chat.verified && this.noteUsernameChange(chat.line)) return;
 
         // A button was clicked: the matching /random line names the clicker and
         // the action, and never needs to be dispatched as a command.
@@ -679,10 +700,21 @@ class Bot extends EventEmitter {
 
         // A rank redeemed with a token belongs to the session it was redeemed
         // in, so it goes with the player instead of waiting for them to come
-        // back and take it again.
+        // back and take it again. A profile rename is session state too.
         for (const name of leaving) {
+            this.forgetRename(name);
             if (this.clearSessionRank(name)) {
                 this.log.debug(`cleared the session rank of ${name} after they left`);
+            }
+        }
+
+        // A rename recorded for a uuid that just left goes too, even if the tab
+        // list never carried the name it was under (so nothing was in `leaving`).
+        for (const [newKey, change] of [...this.renames]) {
+            const id = change.uuid ? String(change.uuid) : null;
+            const names = [newKey, String(change.from).toLowerCase()];
+            if ((id && gone.has(id)) || names.some(name => gone.has(name))) {
+                this.renames.delete(newKey);
             }
         }
     }
@@ -767,6 +799,18 @@ class Bot extends EventEmitter {
             }
 
             const isNew = !this.online.has(key);
+            // A tab list entry can move to a new name without the uuid ever
+            // changing: that is Extras' `/username` rewriting the game profile.
+            // Remember what the player was called, drop the stale entry, and do
+            // not treat the new name as a fresh join that clears their rank.
+            const previousName = isNew ? this.onlineNameForUUID(uuid, name) : null;
+            if (previousName) {
+                this.noteRename(previousName, name, uuid);
+                const oldKey = previousName.toLowerCase();
+                this.online.delete(oldKey);
+                this.listed.delete(oldKey);
+                this.log.debug(`renamed ${previousName} -> ${name}`);
+            }
             this.online.set(key, { name, uuid });
             this.listed.add(key);
             if (isNew) {
@@ -780,10 +824,11 @@ class Bot extends EventEmitter {
                 });
                 // A rank redeemed with a token belongs to the session it was
                 // redeemed in, so joining again starts at public instead of
-                // carrying an old rank back in.
-                if (this.clearSessionRank(name, uuid)) {
+                // carrying an old rank back in. A rename is not a join.
+                if (!previousName && this.clearSessionRank(name, uuid)) {
                     this.log.debug(`cleared the session rank of ${name} after a rejoin`);
                 }
+                if (!previousName) this.forgetRename(name);
             }
 
             if (this.known.get(key) !== uuid) {
@@ -816,14 +861,105 @@ class Bot extends EventEmitter {
 
     // The name a player's uuid is known by. Extras' `/username` rewrites the
     // game profile, so the name on the chat line (and in the tab list) is the
-    // one the player chose, not the account's own; the uuid does not change,
-    // and the first name it was seen under is the account. `/nick` leaves the
-    // profile alone, and there the resolved name and the account agree anyway.
+    // one the player chose, not the account's own. `/nick` leaves the profile
+    // alone, and there the resolved name and the account agree anyway.
+    //
+    // The session's rename chain is the answer while the player is online: the
+    // server announced the change, so it is exact and needs no stored uuid row.
+    // The first name a uuid was ever seen under is only the fallback for a
+    // rename that happened before the bot watched.
     accountFor(name, uuid = null) {
-        const id = normalizeUuid(uuid) || this.uuidFor(name);
+        const seen = String(name || '').trim();
+        if (!seen) return name;
+
+        let current = seen;
+        const visited = new Set();
+        for (let step = 0; step < 8; step++) {
+            const key = current.toLowerCase();
+            if (visited.has(key)) break;
+            visited.add(key);
+            const change = this.renames.get(key);
+            if (!change?.from) break;
+            current = change.from;
+        }
+        if (current.toLowerCase() !== seen.toLowerCase()) return current;
+
+        const id = normalizeUuid(uuid) || this.uuidFor(seen);
         if (!id || typeof this.store?.accountNameByUUID !== 'function') return name;
         const stored = this.store.accountNameByUUID(id);
         return stored?.name || name;
+    }
+
+    // The name this uuid is online under, when it is not `except`.
+    onlineNameForUUID(uuid, except = null) {
+        const id = normalizeUuid(uuid);
+        if (!id) return null;
+        for (const player of this.online.values()) {
+            if (player.uuid !== id) continue;
+            if (String(player.name).toLowerCase() === String(except || '').toLowerCase()) continue;
+            return player.name;
+        }
+        return null;
+    }
+
+    // Records a profile rename for this session. `to` is the name shown now,
+    // `from` the one the player had before it.
+    noteRename(from, to, uuid = null) {
+        const oldName = String(from || '').trim();
+        const newName = String(to || '').trim();
+        if (!oldName || !newName) return false;
+        if (oldName.toLowerCase() === newName.toLowerCase()) return false;
+        // A second rename in the same session inherits the uuid from the first:
+        // the name it came from is one the bot made up, not a profile it knows.
+        const previous = this.renames.get(oldName.toLowerCase());
+        this.renames.set(newName.toLowerCase(), {
+            from: oldName,
+            to: newName,
+            uuid: normalizeUuid(uuid) || previous?.uuid || this.uuidFor(oldName),
+            at: Date.now()
+        });
+        return true;
+    }
+
+    // Drops every rename that mentions a name, so a departed (or rejoined)
+    // player starts from their real name again. The chain is followed back:
+    // NickTester -> a -> b forgets all of it when b leaves.
+    forgetRename(name) {
+        const key = String(name || '').toLowerCase();
+        if (!key) return false;
+        let dropped = false;
+        const seen = new Set();
+        let current = key;
+        while (current && !seen.has(current)) {
+            seen.add(current);
+            const change = this.renames.get(current);
+            if (!change) break;
+            this.renames.delete(current);
+            dropped = true;
+            current = String(change.from).toLowerCase();
+        }
+        // A link still pointing at a forgotten name is stale too.
+        for (const [newKey, change] of [...this.renames]) {
+            if (!seen.has(String(change.from).toLowerCase())) continue;
+            this.renames.delete(newKey);
+            dropped = true;
+        }
+        return dropped;
+    }
+
+    // "<player> issued server command: /username <new>" is how a profile rename
+    // reaches the bot when the server echoes player commands into chat.
+    noteUsernameChange(line) {
+        const text = stripColors(String(line || '')).trim();
+        if (!text || !/\/username\b/i.test(text)) return false;
+        const match = USERNAME_PATTERNS.map(pattern => pattern.exec(text)).find(Boolean);
+        if (!match) return false;
+        const from = cleanName(match[1]);
+        const to = cleanName(match[2]);
+        if (!from || !to) return false;
+        if (!this.noteRename(from, to)) return false;
+        this.log.debug(`saw /username: ${from} -> ${to}`);
+        return true;
     }
 
     // A session rank is dropped under the name the player was seen as and under
