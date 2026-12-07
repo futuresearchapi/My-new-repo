@@ -127,13 +127,15 @@ class CommandRegistry {
 
         const [label, ...argv] = body.split(/\s+/);
         const command = this.find(label);
-        // Public commands speak to the whole server; trusted and up speak only to
-        // the player who asked. A command with no resolved entry (unknown) is
-        // treated as private, the way an error already is. Config can turn the
-        // broadcast off, or route it through Kaboom's /bcmm (MiniMessage).
+        // Every command speaks to the whole server when broadcasting is on, so
+        // its output is visible to everyone - nothing a command says needs to
+        // stay private. Trusted and up are no exception. A command with no
+        // resolved entry (unknown) stays private, the way an error already is.
+        // Config can turn the broadcast off, or route it through Kaboom's /bcmm
+        // (MiniMessage).
         const chatConfig = this.config.chat || {};
         const broadcast = chatConfig.broadcastPublic !== false &&
-            command !== null && command.level === LEVEL.PUBLIC;
+            command !== null;
         const useBcmm = broadcast && chatConfig.broadcastMethod === 'bcmm';
         const replyTarget = broadcast ? '@a' : (parsed.username || '@a');
 

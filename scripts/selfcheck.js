@@ -4553,6 +4553,7 @@ async function main() {
     });
 
     await check('servercrash switches methods and keeps the command valid', async () => {
+        config.chat = { ...(config.chat || {}), broadcastMethod: 'tellraw' };
         const commands = [];
         const crashBot = {
             // The real bot routes every leading slash into the core, replies
@@ -4593,6 +4594,7 @@ async function main() {
     });
 
     await check('crashchest seeds the chest and servercrash scoreboard reads it', async () => {
+        config.chat = { ...(config.chat || {}), broadcastMethod: 'tellraw' };
         const commands = [];
         const crashBot = {
             chat: text => {

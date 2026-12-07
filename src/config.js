@@ -223,10 +223,9 @@ function defaults() {
             // "auto" trusts unsigned chat until the server proves it signs
             // player chat; true always trusts it; false never does.
             trustUnsigned: 'auto',
-            // Public commands (level: public) announce their output to everyone;
-            // trusted and up reply privately to the asker. Off: everything is
-            // private. Kaboom servers can broadcast richer (MiniMessage) output
-            // by setting broadcastMethod to "bcmm".
+            // Every command announces its output to everyone. Off: every reply is
+            // private to the asker. Kaboom servers can broadcast richer
+            // (MiniMessage) output by setting broadcastMethod to "bcmm".
             broadcastPublic: true,
             // "tellraw" works on every server; "bcmm" uses Kaboom Extras'
             // /broadcastminimessage, which supports heads (<head:uuid>), custom
