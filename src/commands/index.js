@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { LEVEL, levelName, parseLevel } = require('../permissions');
 const tellraw = require('../minecraft/tellraw');
+const minimessage = require('../minecraft/minimessage');
 
 class CommandRegistry {
     constructor({ dir, config, permissions, store, logger, tokens = null }) {
@@ -145,10 +146,37 @@ class CommandRegistry {
             }
             if (quiet) return null;
             // Kaboom Extras' /bcmm carries MiniMessage: heads, custom colour
-            // codes, gradients, hover and click tags. Only plain text can go
-            // through it; anything else falls back to tellraw.
-            if (useBcmm && typeof text === 'string') {
-                return this.runCommand(bot, `bcmm ${text}`);
+            // codes, gradients, hover and click tags. Strings already are
+            // MiniMessage; tellraw components are converted so every command
+            // gets the same rich broadcast (heads, hex, hover/click) instead of
+            // falling back to plain tellraw.
+            if (useBcmm) {
+                let mmText = null;
+                try {
+                    // Strings that carry &a colour codes get colourised into
+                    // tellraw components first, so they become real MiniMessage
+                    // tags instead of literal "&a". Strings without colour codes
+                    // (including ones that are already MiniMessage) pass through
+                    // untouched, so their tags survive.
+                    let component = toComponent(text);
+                    // Turn suggestions into real run_command buttons, the same way
+                    // the tellraw path does, so clicks actually run.
+                    if (bot.clickTokens?.transform) {
+                        component = bot.clickTokens.transform(component, command?.name || label, { player: parsed.username });
+                    }
+                    mmText = minimessage.toMiniMessage(component, {
+                        clickTokens: bot.clickTokens,
+                        bot,
+                        source: command?.name || label,
+                        player: parsed.username,
+                        runSuggestion: (s, clicker) => (bot?.runSuggestion ? bot.runSuggestion(s, clicker) : null)
+                    });
+                } catch (error) {
+                    mmText = null;
+                }
+                if (mmText && String(mmText).trim()) {
+                    return this.runCommand(bot, `bcmm ${mmText}`);
+                }
             }
             return this.reply(bot, parsed.username, text, command?.name || label, replyTarget);
         };
