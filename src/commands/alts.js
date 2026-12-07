@@ -152,7 +152,10 @@ function mmByPlayer(ctx, player, ips) {
         const others = ctx.store.playersForIp(row.ip)
             .filter(e => e.name && e.name.toLowerCase() !== player.toLowerCase());
         const ipColor = online.has(player.toLowerCase()) ? '#ffff55' : '#55ffff';
-        msg += `\n<click:suggest_command:'${ctx.prefix}alts ${row.ip}'><hover:show_text:'Show every account on ${row.ip}'>${mmColor(ipColor, row.ip)}</hover></click> <dark_gray>(${timeAgo(row.last_seen)})</dark_gray>`;
+        const ipCmd = `${ctx.prefix}alts ${row.ip}`;
+        const ipToken = (typeof ctx.clickToken === 'function') ? ctx.clickToken('alts', clicker => (ctx.bot?.runSuggestion ? ctx.bot.runSuggestion(ipCmd, clicker) : null)) : null;
+        const ipClick = ipToken ? `run_command:'${ipToken}'` : `suggest_command:'${ipCmd}'`;
+        msg += `\n<click:${ipClick}><hover:show_text:'Show every account on ${row.ip}'>${mmColor(ipColor, row.ip)}</hover></click> <dark_gray>(${timeAgo(row.last_seen)})</dark_gray>`;
         if (!others.length) { msg += ` <dark_gray>— no other accounts</dark_gray>`; continue; }
         msg += ` <gray>— also</gray> `;
         others.slice(0, MAX_ALTS).forEach((other, index) => {
@@ -161,7 +164,9 @@ function mmByPlayer(ctx, player, ips) {
             const head = other.uuid ? `<head:${other.uuid}> ` : '';
             const nameColor = isOn ? '#55ff55' : '#ffffff';
             const cmd = `${ctx.prefix}alts ${other.name}`;
-            msg += `${head}<click:suggest_command:'${cmd}'><hover:show_text:'Show the addresses of ${other.name}'>${mmColor(nameColor, other.name)}</hover></click>`;
+            const token = (typeof ctx.clickToken === 'function') ? ctx.clickToken('alts', clicker => (ctx.bot?.runSuggestion ? ctx.bot.runSuggestion(cmd, clicker) : null)) : null;
+            const clickAttr = token ? `run_command:'${token}'` : `suggest_command:'${cmd}'`;
+            msg += `${head}<click:${clickAttr}><hover:show_text:'Show the addresses of ${other.name}'>${mmColor(nameColor, other.name)}</hover></click>`;
         });
         if (others.length > MAX_ALTS) msg += ` <dark_gray>+${others.length - MAX_ALTS} more</dark_gray>`;
     }
@@ -178,7 +183,9 @@ function mmByIp(ctx, ip) {
         const head = row.uuid ? `<head:${row.uuid}> ` : '';
         const nameColor = isOn ? '#55ff55' : '#ffffff';
         const cmd = `${ctx.prefix}alts ${name}`;
-        msg += `\n${head}<click:suggest_command:'${cmd}'><hover:show_text:'Show the addresses of ${name}'>${mmColor(nameColor, name)}</hover></click> <dark_gray>${timeAgo(row.last_seen)}</dark_gray>`;
+        const token = (typeof ctx.clickToken === 'function') ? ctx.clickToken('alts', clicker => (ctx.bot?.runSuggestion ? ctx.bot.runSuggestion(cmd, clicker) : null)) : null;
+        const clickAttr = token ? `run_command:'${token}'` : `suggest_command:'${cmd}'`;
+        msg += `\n${head}<click:${clickAttr}><hover:show_text:'Show the addresses of ${name}'>${mmColor(nameColor, name)}</hover></click> <dark_gray>${timeAgo(row.last_seen)}</dark_gray>`;
         if (isOn) msg += ` <green>(online)</green>`;
     }
     if (accounts.length > MAX_ALTS) msg += `\n<dark_gray>+${accounts.length - MAX_ALTS} more</dark_gray>`;
