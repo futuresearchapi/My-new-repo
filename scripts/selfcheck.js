@@ -830,6 +830,22 @@ async function main() {
         assert.deepStrictEqual(parseChatLine(system.line), { username: 'Steve', message: '|>whoami' });
     });
 
+    await check('a nick resolves to the real name through /realname', () => {
+        const { parseRealName } = require('../src/realname');
+        assert.strictEqual(parseRealName('a is Steve', 'a'), 'Steve');
+        assert.strictEqual(parseRealName('§7[Owner]§a~a §7is §fSteve', 'a'), 'Steve');
+        assert.strictEqual(parseRealName('[Owner]a is Steve', 'a'), 'Steve');
+        // The command prints "<display name> is <real name>", but the side that
+        // is not the name asked for is the answer either way.
+        assert.strictEqual(parseRealName('Steve is a', 'a'), 'Steve');
+        // /realname matches names containing the query, so only the exact nick
+        // counts: a substring hit must not be used.
+        assert.strictEqual(parseRealName('alex is Alex\na is Steve', 'a'), 'Steve');
+        // One nick carried by two accounts has no single answer.
+        assert.strictEqual(parseRealName('a is One\na is Two', 'a'), null);
+        assert.strictEqual(parseRealName('Steve is Steve', 'Steve'), 'Steve');
+    });
+
     await check('the chat prefix is styled and per server wins', () => {
         // The example config ships the chat tag off, so nothing is sent.
         assert.strictEqual(config.bot.prefixEnabled, false);

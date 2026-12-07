@@ -9,10 +9,9 @@
 // /realname prints "<nick> is <real name>", one line per matching account, so a
 // nick shared by two players is ambiguous and is left alone.
 
-const { stripColors } = require('./minecraft/text');
+const { stripColors, flatten } = require('./minecraft/text');
 
 const DEFAULT_CACHE_MS = 5 * 60 * 1000;
-const LINE = /^\s*(.+?)\s+is\s+([A-Za-z0-9_.-]{1,16})\s*$/;
 
 class RealName {
     constructor({ bot, config = {}, logger }) {
@@ -63,6 +62,9 @@ class RealName {
 
         const run = this.ask(original)
             .then(real => {
+                // undefined means the command was never asked (no ready core):
+                // nothing is cached, so the next attempt can still resolve it.
+                if (real === undefined) return original;
                 const resolved = real || original;
                 this.cache.set(key, { name: resolved, at: Date.now() });
                 if (real && real.toLowerCase() !== key) {
@@ -78,7 +80,9 @@ class RealName {
 
     async ask(name) {
         const core = this.bot?.core;
-        if (!core || core.ready !== true || typeof core.runTracked !== 'function') return null;
+        // undefined (not null): nothing was asked, so the caller must not cache
+        // the seen name as if it were the answer.
+        if (!core || core.ready !== true || typeof core.runTracked !== 'function') return undefined;
 
         const command = this.template.replace(/\{player\}/gi, name).replace(/^\/+/, '');
         let output;
@@ -98,24 +102,58 @@ class RealName {
     }
 }
 
-// Pulls the real name out of /realname output. A nick that names several
-// accounts has no single answer, so only an exact-nick line or a lone line is
-// trusted.
-function parseRealName(output, queried = '') {
-    const matches = [];
-    for (const line of stripColors(String(output || '')).split('\n')) {
-        const match = LINE.exec(line);
-        if (match) matches.push({ nick: match[1].trim(), real: match[2].trim() });
-    }
-    if (!matches.length) return null;
+// One side of a "<nick> is <real name>" line, reduced to the name itself: the
+// rank tag in front ([Owner], <rank>) and the nick prefix (~) are not part of
+// it, and a display name may carry both.
+function cleanName(text) {
+    let value = stripColors(String(text || '')).trim();
+    // Tags in front of the name belong to the rank, with or without a space
+    // after them: "[Owner] Alex" and "[Owner]Alex" are both Alex.
+    value = value.replace(/^(?:(?:\[[^\]]*\]|<[^>]*>|\{[^}]*\})\s*)+/g, '');
+    value = value.replace(/^[\s"'`\[\]{}()<>]+|[\s"'`\[\]{}()<>]+$/g, '');
+    const words = value.split(/\s+/).filter(Boolean);
+    const last = words.length ? words[words.length - 1] : '';
+    return last.replace(/^~+/, '').trim();
+}
 
-    const want = String(queried || '').trim().toLowerCase().replace(/^~+/, '');
-    const exact = matches.filter(entry => entry.nick.toLowerCase().replace(/^~+/, '') === want);
-    // One nick carried by two accounts has no single answer; leave it alone.
-    if (exact.length === 1) return exact[0].real;
-    if (exact.length > 1) return null;
-    if (matches.length === 1) return matches[0].real;
-    return null;
+// The command block's last output can be a JSON text component rather than a
+// plain line; flatten it when it is one.
+function lineText(line) {
+    const raw = String(line || '').trim();
+    if (raw.startsWith('{') || raw.startsWith('[')) {
+        try {
+            return flatten(JSON.parse(raw));
+        } catch { /* plain text that merely starts with a brace */ }
+    }
+    return raw;
+}
+
+// Pulls the real name out of /realname output. EssentialsX prints
+// "<display name> is <real name>", but the answer is always the side that is
+// not the name we asked for, so the other order works too. It also matches by
+// substring, so unrelated lines are ignored rather than guessed at; a nick
+// carried by two accounts has no single answer and is left alone.
+function parseRealName(output, queried = '') {
+    const want = cleanName(queried).toLowerCase();
+    if (!want) return null;
+
+    const answers = new Set();
+    for (const raw of String(output || '').split('\n')) {
+        // Colour codes sit between the words, so they must go before the
+        // separator can be found.
+        const text = stripColors(lineText(raw));
+        const at = text.toLowerCase().lastIndexOf(' is ');
+        if (at === -1) continue;
+
+        const left = cleanName(text.slice(0, at));
+        const right = cleanName(text.slice(at + 4));
+        if (!left || !right) continue;
+
+        if (left.toLowerCase() === want) answers.add(right);
+        else if (right.toLowerCase() === want) answers.add(left);
+    }
+
+    return answers.size === 1 ? [...answers][0] : null;
 }
 
 function positive(value, fallback) {

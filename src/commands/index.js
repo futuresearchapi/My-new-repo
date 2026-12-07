@@ -126,16 +126,21 @@ class CommandRegistry {
         if (!body) return false;
 
         // A display name (EssentialsX nick) is not the account name: tellraw to
-        // the nick reaches nobody and a store lookup misses it. Resolve it once
-        // here so every command, and the reply target, sees the real account
-        // name. Cached, and skipped for raw dispatch (Discord /sudo).
+        // the nick reaches nobody and a store lookup misses it. The player scan
+        // resolves names on join, so the cache is usually warm here and the swap
+        // costs nothing. On a miss the command runs on the seen name and the
+        // lookup is warmed in the background for the next one: no command ever
+        // waits on the server to answer /realname. Skipped for raw dispatch
+        // (Discord /sudo).
         if (!raw && parsed.username && bot.realNames) {
             const seen = parsed.username;
-            const resolved = await bot.realNames.resolve(seen);
-            if (resolved && resolved !== seen) {
+            const known = bot.realNames.cached(seen);
+            if (known && known !== seen) {
                 // Presence is keyed by the name the tab list shows (the nick), so
                 // keep it: only the name used for lookups and replies changes.
-                parsed = { ...parsed, username: resolved, seenName: seen };
+                parsed = { ...parsed, username: known, seenName: seen };
+            } else if (!known) {
+                bot.realNames.resolve(seen).catch(() => {});
             }
         }
 
@@ -192,15 +197,23 @@ class CommandRegistry {
         const vanished = presence?.vanished === true || (tracksList && !bot.listed.has(key));
         const rankUsable = !vanished && (trustedClicker || (real !== false && (verified || trustUnsigned)));
 
+        // Custom chat can arrive without a uuid. The tab list still knows who
+        // the name belongs to, so the rank follows the account through a rename
+        // even then.
+        const rankUuid = parsed.uuid
+            ?? (typeof bot.uuidFor === 'function'
+                ? bot.uuidFor(parsed.seenName || parsed.username)
+                : null);
+
         let level = rankUsable
-            ? this.permissions.levelFor({ name: parsed.username, uuid: parsed.uuid })
+            ? this.permissions.levelFor({ name: parsed.username, uuid: rankUuid })
             : LEVEL.PUBLIC;
 
         // A rank may have been granted under the nick (the name the player was
         // seen as) rather than the real account name, so fall back to it before
         // deciding the player is public.
         if (rankUsable && parsed.seenName && level === LEVEL.PUBLIC) {
-            level = this.permissions.levelFor({ name: parsed.seenName, uuid: parsed.uuid });
+            level = this.permissions.levelFor({ name: parsed.seenName, uuid: rankUuid });
         }
 
         // Why a rank was or was not used is the one thing worth a line in the
