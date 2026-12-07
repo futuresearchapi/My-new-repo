@@ -4849,6 +4849,7 @@ async function main() {
     });
 
     await check('a hidden server never writes its address into a reply', async () => {
+        config.chat = { ...(config.chat || {}), broadcastMethod: 'tellraw' };
         const { serverLabel } = require(path.join(ROOT, 'src', 'minecraft', 'address.js'));
         const hidden = { id: 'kakaboom', host: 'kakaboom.pw', port: 25565, hidden: true };
 
@@ -4979,6 +4980,7 @@ async function main() {
     });
 
     await check('a raw dispatch runs as a player and answers both ways', async () => {
+        config.chat = { ...(config.chat || {}), broadcastMethod: 'tellraw' };
         sent.length = 0;
         const lines = [];
         const handled = await registry.dispatch({
@@ -5685,6 +5687,7 @@ async function main() {
     });
 
     await check('alts links accounts through their addresses', async () => {
+        config.chat = { ...(config.chat || {}), broadcastMethod: 'tellraw' };
         store.recordIp('Steve', '1.2.3.4', offlineUuid('Steve'));
         store.recordIp('Alex', '1.2.3.4', offlineUuid('Alex'));
         store.recordIp('Alex', '5.6.7.8', offlineUuid('Alex'));
@@ -7253,6 +7256,7 @@ async function main() {
     });
 
     await check('rtp teleports to a random spot through the core', async () => {
+        config.chat = { ...(config.chat || {}), broadcastMethod: 'tellraw' };
         const output = await run('<Unranked> v:rtp');
         assert.strictEqual(typeof output, 'string');
 

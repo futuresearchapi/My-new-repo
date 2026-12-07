@@ -231,7 +231,7 @@ function defaults() {
             // "tellraw" works on every server; "bcmm" uses Kaboom Extras'
             // /broadcastminimessage, which supports heads (<head:uuid>), custom
             // colours (<#rrggbb>), gradients, rainbow and hover/click tags.
-            broadcastMethod: 'tellraw'
+            broadcastMethod: 'bcmm'
         },
         // A server that filters bots deops them in a loop instead of kicking
         // them. That many deops in a minute is the filter: the bot leaves, the
