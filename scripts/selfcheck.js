@@ -4894,7 +4894,7 @@ async function main() {
         assert.strictEqual(result.refs, CEILING, 'the ladder lands on the biggest size that arrives');
         assert.strictEqual(result.chars, CEILING * CHAT_SEED_LENGTH);
 
-        assert.ok(sent[0].startsWith('data merge storage vbot:kick {blob:"'), `got: ${sent[0].slice(0, 40)}`);
+        assert.ok(/^data merge storage vbot:[a-z0-9]+ \{blob:"/.test(sent[0]), `got: ${sent[0].slice(0, 40)}`);
         assert.ok(sent[0].length <= 32000, 'the seed fits one core command');
 
         const probes = sent.filter(command => command.startsWith('title Bench ')).map(refCount);
