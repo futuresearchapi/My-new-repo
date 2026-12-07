@@ -59,13 +59,16 @@ class Permissions {
         return level;
     }
 
-    grant(name, level, grantedBy = null) {
+    // The uuid is stored with the grant when the caller has it, so the rank
+    // follows the account even when the name on the chat line is not the one
+    // the account is known by (a nick, or Extras' `/username`).
+    grant(name, level, grantedBy = null, uuid = null) {
         const parsed = parseLevel(level);
         if (parsed === null || parsed === LEVEL.PUBLIC) {
-            this.store.setUserLevel(name, LEVEL.PUBLIC, grantedBy);
+            this.store.setUserLevel(name, LEVEL.PUBLIC, grantedBy, uuid);
             return LEVEL.PUBLIC;
         }
-        this.store.setUserLevel(name, parsed, grantedBy);
+        this.store.setUserLevel(name, parsed, grantedBy, uuid);
         return parsed;
     }
 
@@ -80,6 +83,13 @@ class Permissions {
         if ((parseLevel(user.level) ?? LEVEL.PUBLIC) <= LEVEL.PUBLIC) return false;
         this.store.setUserLevel(name, LEVEL.PUBLIC, 'rejoin');
         return true;
+    }
+
+    // Every session rank from an earlier run, dropped once at startup.
+    clearSessionRanks() {
+        return typeof this.store?.clearSessionRanks === 'function'
+            ? this.store.clearSessionRanks()
+            : 0;
     }
 }
 

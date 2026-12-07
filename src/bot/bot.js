@@ -668,12 +668,23 @@ class Bot extends EventEmitter {
         }
         if (!gone.size) return;
 
+        const leaving = new Set();
         for (const [key, player] of this.online) {
             if (!gone.has(key) && !gone.has(player.uuid)) continue;
             this.online.delete(key);
             this.listed.delete(key);
+            if (player.name) leaving.add(player.name);
         }
         for (const key of gone) this.listed.delete(key);
+
+        // A rank redeemed with a token belongs to the session it was redeemed
+        // in, so it goes with the player instead of waiting for them to come
+        // back and take it again.
+        for (const name of leaving) {
+            if (this.clearSessionRank(name)) {
+                this.log.debug(`cleared the session rank of ${name} after they left`);
+            }
+        }
     }
 
     // Online-mode servers send real UUIDs in the player list; offline-mode
@@ -770,7 +781,7 @@ class Bot extends EventEmitter {
                 // A rank redeemed with a token belongs to the session it was
                 // redeemed in, so joining again starts at public instead of
                 // carrying an old rank back in.
-                if (this.permissions?.clearSessionRank?.(name)) {
+                if (this.clearSessionRank(name, uuid)) {
                     this.log.debug(`cleared the session rank of ${name} after a rejoin`);
                 }
             }
@@ -801,6 +812,30 @@ class Bot extends EventEmitter {
         this.realNames.resolve(name)
             .then(real => write(real || name))
             .catch(() => write(name));
+    }
+
+    // The name a player's uuid is known by. Extras' `/username` rewrites the
+    // game profile, so the name on the chat line (and in the tab list) is the
+    // one the player chose, not the account's own; the uuid does not change,
+    // and the first name it was seen under is the account. `/nick` leaves the
+    // profile alone, and there the resolved name and the account agree anyway.
+    accountFor(name, uuid = null) {
+        const id = normalizeUuid(uuid) || this.uuidFor(name);
+        if (!id || typeof this.store?.accountNameByUUID !== 'function') return name;
+        const stored = this.store.accountNameByUUID(id);
+        return stored?.name || name;
+    }
+
+    // A session rank is dropped under the name the player was seen as and under
+    // the account behind the uuid, so a nick or a renamed profile cannot hide it.
+    clearSessionRank(name, uuid = null) {
+        if (!name || typeof this.permissions?.clearSessionRank !== 'function') return false;
+        let cleared = this.permissions.clearSessionRank(name);
+        const account = this.accountFor(name, uuid);
+        if (account && String(account).toLowerCase() !== String(name).toLowerCase()) {
+            cleared = this.permissions.clearSessionRank(account) || cleared;
+        }
+        return cleared;
     }
 
     // Resolution order: seen in the player list, already stored, then the

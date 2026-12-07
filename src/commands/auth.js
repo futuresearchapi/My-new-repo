@@ -21,7 +21,9 @@ module.exports = {
             return;
         }
 
-        ctx.permissions.grant(ctx.username, granted, 'token');
+        // The rank is stored under the account name with its uuid, so it is still
+        // found when the player is showing a nick or a renamed profile.
+        ctx.permissions.grant(ctx.account || ctx.username, granted, 'token', ctx.uuid);
         ctx.reply(`Authenticated as ${levelName(granted)}.`);
     }
 };

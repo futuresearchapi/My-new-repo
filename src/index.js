@@ -50,6 +50,11 @@ async function main() {
     const storePath = path.resolve(__dirname, '..', config.storage.path);
     const store = new Store(storePath).open();
     const permissions = new Permissions({ config, store, logger });
+    // A rank redeemed with a token belonged to the last connection, and this run
+    // is past its session: everyone starts at public again instead of carrying
+    // an old unlock back in when the bot restarts under a live player.
+    const staleRanks = permissions.clearSessionRanks();
+    if (staleRanks) logger.info(`cleared ${staleRanks} session rank(s) left by the last run`);
     const tokens = new Tokens({ keys: config.permissions.keys, logger });
     const registry = new CommandRegistry({
         dir: path.join(__dirname, 'commands'),

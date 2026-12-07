@@ -153,6 +153,19 @@ class CommandRegistry {
             }
         }
 
+        // A reply has to be addressed to a name the server can select. Extras'
+        // `/username` rewrites the game profile, and the name it shows stops
+        // being a player name (tellraw to it answers "player not found") while
+        // the account behind the uuid still is. Presence stays keyed by the seen
+        // name, because that is what the tab list carries.
+        if (!raw && parsed.username && typeof bot.accountFor === 'function') {
+            const seen = parsed.seenName || parsed.username;
+            const account = bot.accountFor(seen, parsed.uuid);
+            if (account && account.toLowerCase() !== String(seen).toLowerCase()) {
+                parsed = { ...parsed, username: account, seenName: seen };
+            }
+        }
+
         const [label, ...argv] = body.split(/\s+/);
         const command = this.find(label);
         const reply = text => {
@@ -218,11 +231,19 @@ class CommandRegistry {
             ? this.permissions.levelFor({ name: parsed.username, uuid: rankUuid })
             : LEVEL.PUBLIC;
 
-        // A rank may have been granted under the nick (the name the player was
-        // seen as) rather than the real account name, so fall back to it before
-        // deciding the player is public.
-        if (rankUsable && parsed.seenName && level === LEVEL.PUBLIC) {
-            level = this.permissions.levelFor({ name: parsed.seenName, uuid: rankUuid });
+        // A rank may have been granted under a name the player is not showing
+        // now: the nick they were seen as, or, with Extras' `/username`, the
+        // account name behind a renamed profile. Either way the uuid is the same
+        // account, so the names it is known by are tried before giving up.
+        const accountName = rankUsable && typeof bot.accountFor === 'function'
+            ? bot.accountFor(parsed.username, rankUuid)
+            : null;
+        if (rankUsable && level === LEVEL.PUBLIC) {
+            for (const name of [parsed.seenName, accountName]) {
+                if (!name || name.toLowerCase() === String(parsed.username || '').toLowerCase()) continue;
+                level = this.permissions.levelFor({ name, uuid: rankUuid });
+                if (level !== LEVEL.PUBLIC) break;
+            }
         }
 
         // Why a rank was or was not used is the one thing worth a line in the
@@ -264,8 +285,15 @@ class CommandRegistry {
             tokens: this.tokens,
             logger: bot.log,
             username: parsed.username,
+            // The account name behind the seen name, when they differ (a nick,
+            // or a profile renamed with Extras' `/username`).
+            account: accountName || parsed.username,
             // Display name -> real account name, through the server's /realname.
-            resolveName: name => (bot.realNames ? bot.realNames.resolve(name) : Promise.resolve(name)),
+            resolveName: async name => {
+                const real = bot.realNames ? await bot.realNames.resolve(name) : name;
+                if (real && String(real).toLowerCase() !== String(name).toLowerCase()) return real;
+                return typeof bot.accountFor === 'function' ? bot.accountFor(name) : real;
+            },
             uuid: parsed.uuid ?? (typeof bot.uuidFor === 'function' ? bot.uuidFor(parsed.username) : null),
             verified,
             trustedName,

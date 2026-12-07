@@ -4570,6 +4570,70 @@ async function main() {
         assert.match(text, /NickTester/, 'under the real name');
     });
 
+    await check('a profile renamed with /username keeps its rank and is answered by the name it shows', async () => {
+        const account = offlineUuid('NickTester');
+        const renamed = new Bot({
+            server: { id: 'renamed', host: '127.0.0.1', port: 1, username: 'vbot', auth: 'offline' },
+            config,
+            store,
+            permissions,
+            registry: { dispatch: async () => {} },
+            logger
+        });
+
+        // Extras' `/username` rewrites the game profile: the tab list carries the
+        // new name with the account's uuid, and `/realname` knows nothing of it.
+        store.touchPlayer('NickTester', account);
+        store.touchPlayer('a', account);
+        renamed.known.set('a', account);
+        renamed.online.set('a', { name: 'a', uuid: account });
+        renamed.listed.add('a');
+        assert.strictEqual(renamed.accountFor('a'), 'NickTester', 'the uuid names the account');
+
+        permissions.grant('NickTester', LEVEL.TRUSTED, 'token', account);
+        assert.strictEqual(permissions.levelFor({ uuid: account }), LEVEL.TRUSTED, 'the grant carries the uuid');
+
+        const replies = [];
+        await registry.dispatch({
+            bot: {
+                ...fakeBot,
+                accountFor: (name, uuid) => renamed.accountFor(name, uuid),
+                uuidFor: () => account,
+                online: renamed.online,
+                listed: renamed.listed,
+                chat: text => replies.push(text)
+            },
+            parsed: { username: 'a', message: 'v:whoami', uuid: account },
+            verified: false
+        });
+
+        // The renamed profile answers to the account name, not to the name it
+        // shows: the server refuses `tellraw a` once `/username` has rewritten it.
+        const reply = String(replies[0] || '');
+        assert.match(reply, /^\/tellraw NickTester /, `the reply goes to the account (got ${reply.slice(0, 60)})`);
+        assert.match(decodeReply(reply), /trusted/, 'and the rank follows the uuid');
+        assert.strictEqual(renamed.online.has('a'), true, 'presence stays under the name the tab list shows');
+
+        // Leaving drops the session rank, under the account name as well.
+        renamed.handlePlayerRemove({ players: [{ uuid: account }] });
+        assert.strictEqual(permissions.levelFor({ name: 'NickTester' }), LEVEL.PUBLIC, 'a leave clears it');
+        permissions.grant('NickTester', LEVEL.TRUSTED, 'selfcheck');
+        renamed.destroy();
+    });
+
+    await check('a session rank from the last run is dropped at startup', () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vbot-session-'));
+        const scratch = new Store(path.join(dir, 'vbot.sqlite')).open();
+        const fresh = new Permissions({ config, store: scratch, logger });
+        fresh.grant('Dana', LEVEL.ADMIN, 'token');
+        fresh.grant('Eve', LEVEL.TRUSTED, 'discord:1');
+
+        assert.strictEqual(fresh.clearSessionRanks(), 1, 'only the session rank is cleared');
+        assert.strictEqual(fresh.levelFor({ name: 'Dana' }), LEVEL.PUBLIC);
+        assert.strictEqual(fresh.levelFor({ name: 'Eve' }), LEVEL.TRUSTED, 'a Discord rank is not a session unlock');
+        scratch.close();
+    });
+
     await check('a /sudo line counts as public even for the owner', async () => {
         store.setUserLevel('VojtaV12', LEVEL.OWNER, 'selfcheck');
         const listed = { listed: new Set(['vojtav12']) };

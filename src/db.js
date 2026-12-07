@@ -242,6 +242,18 @@ class Store {
         ).get(uuid) || null;
     }
 
+    // The first name a uuid was seen under. A player can change the name the
+    // server shows and accepts (Extras' `/username` rewrites the game profile)
+    // while the account, and its uuid, stay the same; the uuid is the identity,
+    // and the earliest name is the account's own.
+    accountNameByUUID(uuid) {
+        if (!uuid) return null;
+        return this.db.prepare(`
+            SELECT name, uuid FROM players WHERE uuid = ?
+            ORDER BY first_seen ASC, rowid ASC LIMIT 1
+        `).get(uuid) || null;
+    }
+
     // An IP is the only thing that links two accounts, so it is the one extra
     // fact worth keeping. Both name and ip identify the row.
     recordIp(name, ip, uuid = null) {
@@ -453,19 +465,30 @@ class Store {
         ).get(uuid) || null;
     }
 
-    setUserLevel(name, level, grantedBy = null) {
+    setUserLevel(name, level, grantedBy = null, uuid = null) {
         const key = Store.key(name);
         if (!key) return null;
         this.db.prepare(`
             INSERT INTO users (name_key, name, uuid, level, granted_by, granted_at)
-            VALUES (?, ?, NULL, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?)
             ON CONFLICT(name_key) DO UPDATE SET
                 name       = excluded.name,
+                uuid       = COALESCE(excluded.uuid, users.uuid),
                 level      = excluded.level,
                 granted_by = excluded.granted_by,
                 granted_at = excluded.granted_at
-        `).run(key, name, level, grantedBy, Date.now());
+        `).run(key, name, uuid, level, grantedBy, Date.now());
         return this.getUser(name);
+    }
+
+    // A rank redeemed with `auth` belongs to the connection it was redeemed in,
+    // so the start of a run is past its session: everyone it was given to starts
+    // at public again. Ranks from Discord or from the config are not touched.
+    clearSessionRanks() {
+        const info = this.db.prepare(
+            "UPDATE users SET level = 0, granted_by = 'restart' WHERE level > 0 AND granted_by = 'token'"
+        ).run();
+        return Number(info.changes || 0);
     }
 
     listUsers(level = null) {
