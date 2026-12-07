@@ -6,10 +6,11 @@ name: Deploy to host
 # under data/ (the live SQLite database, filters, cloops, whitelists) are never
 # sent or deleted, and node_modules stays whatever the host installed.
 #
-# A push only sends the paths that commit added or changed, and deletes the ones
-# it removed (git diff --name-status between the pushed commits). A manual run,
-# or a push whose parent commit is not available, mirrors the whole repo with
-# --delete instead, so the host always ends up matching main.
+# Every run compares the host with the repo: a file missing on the host is put
+# back, a file gone from the repo is deleted, and unchanged files are skipped.
+# On a push the paths that commit added or changed are also sent explicitly
+# (git diff --name-status), so a same-size edit is not missed by the size-only
+# comparison. Excluded paths are never uploaded or deleted either way.
 #
 # Repository secrets (Settings -> Secrets and variables -> Actions):
 #   SFTP_PASSWORD  required; without it the upload step is skipped
@@ -127,8 +128,9 @@ jobs:
             echo "cd \"$SFTP_PATH\""
 
             if [ "$MODE" = "delta" ]; then
-              # Only the paths this push touched: A/M/T are uploaded, D is
-              # removed, and a rename is both. Excluded paths are neither.
+              # The paths this push touched: A/M/T are uploaded, D is removed,
+              # and a rename is both. They are sent whatever their size, because
+              # the mirror below compares size only. Excluded paths are neither.
               while IFS=$'\t' read -r status first second; do
                 [ -n "$status" ] || continue
                 case "$status" in
@@ -152,16 +154,22 @@ jobs:
                     ;;
                 esac
               done < "$RUNNER_TEMP/changes.txt"
-            else
-              # No usable parent: mirror main exactly. Excluded paths are not
-              # sent even if the repo carries a version of them (data/ is
-              # tracked), and --delete never touches them.
-              echo 'mirror -R -v --delete --parallel=4 ' \
-                '--exclude-glob ".git/*" --exclude-glob "node_modules/*" ' \
-                '--exclude-glob "config.json" --exclude-glob ".env" ' \
-                '--exclude-glob "data/*" --exclude-glob "data" ' \
-                '--exclude-glob "*.log" --exclude-glob ".DS_Store" . .'
             fi
+
+            # Compare the host with the repo on every run, not just on a push:
+            # a file deleted on the host is restored, a file gone from the repo
+            # is deleted, and a file whose size is unchanged is left alone.
+            # Excluded paths are never sent even if the repo carries a version
+            # of them (data/ is tracked), and --delete never touches them.
+            # --ignore-time makes the comparison size-based, so a file missing
+            # on the host or with different contents is sent whatever the clock
+            # says; same-size files are left alone (a push sends its own edits
+            # explicitly above, so a same-size change is not lost).
+            echo 'mirror -R --delete --ignore-time --parallel=4 ' \
+              '--exclude-glob ".git/*" --exclude-glob "node_modules/*" ' \
+              '--exclude-glob "config.json" --exclude-glob ".env" ' \
+              '--exclude-glob "data/*" --exclude-glob "data" ' \
+              '--exclude-glob "*.log" --exclude-glob ".DS_Store" . .'
             echo 'bye'
           } > "$RUNNER_TEMP/deploy.lftp"
 
