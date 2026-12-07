@@ -7566,8 +7566,8 @@ async function main() {
             bot,
             run: command => {
                 sent.push(String(command));
-                if (command.startsWith('title vbot ') && refCount(command) <= CEILING) {
-                    client.emit('set_title_text', { content: 'x'.repeat(200000) });
+                if (command.startsWith('tellraw vbot ') && refCount(command) <= CEILING) {
+                    client.emit('system_chat', { content: 'x'.repeat(200000) });
                 }
                 return true;
             },
@@ -7580,18 +7580,18 @@ async function main() {
             'the teleport method is not mixed in');
         assert.ok(!bot.kickLoops, 'no repeat loop is left behind');
 
-        const shots = sent.filter(command => command.startsWith('title Steve '));
+        const shots = sent.filter(command => command.startsWith('tellraw Steve '));
         assert.strictEqual(shots.length, 3, 'three shots at the target');
         assert.deepStrictEqual(shots.map(refCount), [CEILING, CEILING, CEILING],
             'the size the probe found is the size fired');
 
         const ack = sent.findIndex(line => /^\[reply\] Kicking 1 with method chat/.test(line));
         assert.ok(ack >= 0, 'the caller is told the target and method before the probe runs');
-        assert.ok(ack < sent.findIndex(line => line.startsWith('title vbot ')),
+        assert.ok(ack < sent.findIndex(line => line.startsWith('tellraw vbot ')),
             'and the acknowledgement goes out before the first probe');
 
         const reply = sent[sent.length - 1];
-        assert.match(reply, /Kicking 1: oversized silent title, 250 refs/);
+        assert.match(reply, /Kicking 1: oversized silent tellraw, 250 refs/);
         assert.match(reply, /that connection only: Steve/);
         assert.strictEqual(bot.payloadQuiet, false, 'the relay guard is lifted again');
     });
@@ -7614,9 +7614,9 @@ async function main() {
             bot,
             run: command => {
                 sent.push(String(command));
-                if (command.startsWith('title vbot ') &&
+                if (command.startsWith('tellraw vbot ') &&
                     command.split('{"nbt":"blob"').length - 1 <= 250) {
-                    client.emit('set_title_text', { content: 'x'.repeat(200000) });
+                    client.emit('system_chat', { content: 'x'.repeat(200000) });
                 }
                 return true;
             },
@@ -7637,7 +7637,7 @@ async function main() {
 
         sent.length = 0;
         await run(['Steve', '--method=chat']);
-        assert.ok(sent.some(command => command.startsWith('title Steve ')), 'the equals form works too');
+        assert.ok(sent.some(command => command.startsWith('tellraw Steve ')), 'the equals form works too');
         assert.ok(!sent.some(command => command.startsWith('essentials:tppos')), 'and does not mix methods');
     });
 

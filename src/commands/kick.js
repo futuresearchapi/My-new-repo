@@ -138,10 +138,10 @@ function parseMethod(args) {
 // itself on the bot's own connection, so one call is all a target needs. Several
 // targets are several calls, and the first refusal stops the rest instead of
 // firing at a server that has already said no.
-async function runChatKick(ctx, targets) {
+async function runChatKick(ctx, targets, tellraw = false) {
     const done = [];
     for (const target of targets) {
-        const result = await chatKick(ctx, target);
+        const result = await chatKick(ctx, target, { tellraw });
         if (!result.ok) return { ok: false, error: result.error, done };
         done.push({
             target,
@@ -154,11 +154,12 @@ async function runChatKick(ctx, targets) {
     return { ok: true, done };
 }
 
-function chatReply(done) {
+function chatReply(done, tellraw = false) {
     const first = done[0];
     const names = done.map(entry => entry.target).join(', ');
     const remembered = done.every(entry => entry.cached) ? ' (remembered)' : '';
-    return `Kicking ${done.length}: oversized silent title, ${first.refs} refs ` +
+    const kind = tellraw ? 'tellraw' : 'title';
+    return `Kicking ${done.length}: oversized silent ${kind}, ${first.refs} refs ` +
         `(~${(first.bytes / 1048576).toFixed(1)} MB)${remembered} at the biggest size this server ` +
         `delivers, that connection only: ${names}`;
 }
@@ -167,14 +168,16 @@ function chatReply(done) {
 // a miss waits out its timeout, so the caller hears the target and the method
 // at once instead of sitting through the search.
 function chatAck(method, targets) {
-    return `Kicking ${targets.length} with method ${method}: sizing the oversized silent title ` +
+    const kind = method === 'chat' ? 'tellraw' : 'title';
+    return `Kicking ${targets.length} with method ${method}: sizing the oversized silent ${kind} ` +
         `on this connection, then firing it at ${targets.join(', ')}...`;
 }
 
 // A size found by an earlier kick is checked, not searched for, so the greeting
 // says which of the two is about to happen.
 function chatAckFor(ctx, method, targets) {
-    const remembered = rememberedChatRefs(ctx);
+    const tellraw = method === 'chat';
+    const remembered = rememberedChatRefs(ctx, tellraw);
     if (!remembered) return chatAck(method, targets);
     return `Kicking ${targets.length} with method ${method}: reusing the ${remembered}-ref size ` +
         `this server delivered last time, then firing it at ${targets.join(', ')}...`;
@@ -234,9 +237,9 @@ module.exports = {
 
             if (CHAT_METHODS.has(method)) {
                 ctx.reply(chatAckFor(ctx, method, [spec.value]));
-                const result = await runChatKick(ctx, [spec.value]);
+                const result = await runChatKick(ctx, [spec.value], method === 'chat');
                 if (!result.ok) return ctx.reply(result.error);
-                return ctx.reply(chatReply(result.done));
+                return ctx.reply(chatReply(result.done, method === 'chat'));
             }
 
             const base = spec.value.slice(0, 2);
@@ -267,9 +270,9 @@ module.exports = {
         if (CHAT_METHODS.has(method)) {
             const names = hits.map(player => player.name);
             ctx.reply(chatAckFor(ctx, method, names));
-            const result = await runChatKick(ctx, names);
+            const result = await runChatKick(ctx, names, method === 'chat');
             if (!result.ok) return ctx.reply(result.error);
-            return ctx.reply(chatReply(result.done));
+            return ctx.reply(chatReply(result.done, method === 'chat'));
         }
 
         // The nether teleport once per tick per match, until they are gone: a
