@@ -9,7 +9,7 @@
 
 const NAME = /^[A-Za-z0-9_]{1,16}$/;
 
-const VS = 0.125; // voxel size in blocks (1 skin pixel)
+const VS = 0.25; // voxel size in blocks (2 skin pixels)
 
 // A small palette of blocks with approximate RGB colours. Nearest colour wins.
 const PALETTE = [
@@ -204,8 +204,6 @@ const ARM_L_UV = { // left arm
     front: [36, 52], back: [44, 52], top: [36, 48], bottom: [40, 48],
     left: [32, 52], right: [40, 52]
 };
-const ARM_R_UV_ALEX = { front: [44, 20], back: [52, 20], top: [44, 16], bottom: [48, 16], right: [40, 20], left: [48, 20] };
-const ARM_L_UV_ALEX = { front: [36, 52], back: [44, 52], top: [36, 48], bottom: [40, 48], left: [32, 52], right: [40, 52] };
 const LEG_R_UV = {
     front: [4, 20], back: [12, 20], top: [4, 16], bottom: [8, 16],
     right: [0, 20], left: [8, 20]
@@ -216,23 +214,13 @@ const LEG_L_UV = {
 };
 
 function buildVoxels(skin) {
-    // Detect Alex (slim) arms: the 4th column of the right arm front is empty.
-    let alex = true;
-    for (let v = 20; v < 32; v++) {
-        const i = (v * 64 + 47) * 4 + 3; // alpha at (47, v)
-        if (skin.data[i] > 128) { alex = false; break; }
-    }
-    const armR = alex ? ARM_R_UV_ALEX : ARM_R_UV;
-    const armL = alex ? ARM_L_UV_ALEX : ARM_L_UV;
-    const armW = alex ? 3 : 4;
-
     const parts = [
-        partFaces([-4, 24, -2], [8, 8, 8], HEAD_UV),
-        partFaces([-4, 12, 0], [8, 12, 4], BODY_UV),
-        partFaces([4, 12, 0], [armW, 12, 4], armR),
-        partFaces([-4 - armW, 12, 0], [armW, 12, 4], armL),
-        partFaces([0, 0, 0], [4, 12, 4], LEG_R_UV),
-        partFaces([-4, 0, 0], [4, 12, 4], LEG_L_UV)
+        partFaces([-2, 12, -1], [4, 4, 4], HEAD_UV),
+        partFaces([-2, 6, 0], [4, 6, 2], BODY_UV),
+        partFaces([2, 6, 0], [2, 6, 2], ARM_R_UV),
+        partFaces([-4, 6, 0], [2, 6, 2], ARM_L_UV),
+        partFaces([0, 0, 0], [2, 6, 2], LEG_R_UV),
+        partFaces([-2, 0, 0], [2, 6, 2], LEG_L_UV)
     ];
 
     const displays = [];
@@ -241,9 +229,9 @@ function buildVoxels(skin) {
             const [W, H, D] = part.size;
             for (let vi = 0; vi < face.h; vi++) {
                 for (let ui = 0; ui < face.w; ui++) {
-                    const su = face.u0 + (face.flipU ? (face.w - 1 - ui) : ui) * 1;
-                    const sv = face.v0 + (face.flipV ? (face.h - 1 - vi) : vi) * 1;
-                    const c = sample(skin, su, sv, 1);
+                    const su = face.u0 + (face.flipU ? (face.w - 1 - ui) : ui) * 2;
+                    const sv = face.v0 + (face.flipV ? (face.h - 1 - vi) : vi) * 2;
+                    const c = sample(skin, su, sv, 2);
                     if (c.a < 128) continue;
 
                     // voxel coordinate (geometry in natural order; flips apply to
