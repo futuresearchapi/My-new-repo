@@ -161,4 +161,4 @@ function positive(value, fallback) {
     return Number.isFinite(number) && number > 0 ? number : fallback;
 }
 
-module.exports = { RealName, parseRealName };
+module.exports = { RealName, parseRealName, cleanName };

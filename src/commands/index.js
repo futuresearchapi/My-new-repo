@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { LEVEL, levelName, parseLevel } = require('../permissions');
 const tellraw = require('../minecraft/tellraw');
+const { cleanName } = require('../realname');
 
 class CommandRegistry {
     constructor({ dir, config, permissions, store, logger, tokens = null }) {
@@ -124,6 +125,14 @@ class CommandRegistry {
         const text = String(parsed.message ?? '');
         const body = (raw ? text : text.slice(prefix.length)).trim();
         if (!body) return false;
+
+        // Chat decoration puts the rank in front of the name ("[OP] a"), and a
+        // name like that is neither a reply target nor a lookup key. The name on
+        // the line is the last word, without the tag or the nick prefix.
+        if (parsed.username) {
+            const bare = cleanName(parsed.username);
+            if (bare && bare !== parsed.username) parsed = { ...parsed, username: bare };
+        }
 
         // A display name (EssentialsX nick) is not the account name: tellraw to
         // the nick reaches nobody and a store lookup misses it. The player scan

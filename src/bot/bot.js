@@ -17,7 +17,7 @@ const { Warp, clientGone } = require('../warp');
 const { Tor } = require('../tor');
 const { FilterGuard } = require('../filterguard');
 const { IpLookup } = require('../iplookup');
-const { RealName } = require('../realname');
+const { RealName, cleanName } = require('../realname');
 const { VersionLookup } = require('../versions');
 const { PingLookup } = require('../ping');
 const { MailNotice } = require('../mailnotice');
@@ -631,6 +631,11 @@ class Bot extends EventEmitter {
             : parseChatLine(chat.line);
 
         if (parsed) {
+            // The rank sits in front of the name on the line ("[OP] a"); the
+            // account is the bare name, and that is what a reply or a lookup
+            // needs.
+            const bare = cleanName(parsed.username);
+            if (bare) parsed.username = bare;
             const uuid = chat.uuid || (chat.verified ? null : null) || this.uuidFor(parsed.username);
             parsed.uuid = uuid;
             this.resolveStore(parsed.username, real => {

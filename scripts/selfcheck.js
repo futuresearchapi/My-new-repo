@@ -4546,6 +4546,30 @@ async function main() {
         assert.ok(!/token/i.test(listed), `a listed player keeps the rank, got: ${listed}`);
     });
 
+    await check('a rank tag on the chat name still replies to the account', async () => {
+        permissions.grant('NickTester', LEVEL.TRUSTED, 'selfcheck');
+        const replies = [];
+        const nicked = {
+            ...fakeBot,
+            online: new Map([['a', { name: 'a', uuid: offlineUuid('NickTester') }]]),
+            realNames: {
+                usable: true,
+                cached: () => 'NickTester',
+                resolve: async () => 'NickTester'
+            },
+            chat: text => replies.push(text)
+        };
+
+        // The server draws the rank in front of the nick: "[OP] a".
+        await registry.dispatch({ bot: nicked, parsed: { username: '[OP] a', message: 'v:whoami' }, verified: false });
+
+        const reply = String(replies[0] || '');
+        assert.match(reply, /^\/tellraw NickTester /, `the reply goes to the account, not the decorated name (got ${reply.slice(0, 60)})`);
+        const text = decodeReply(reply);
+        assert.match(text, /trusted/, 'and the rank still applies');
+        assert.match(text, /NickTester/, 'under the real name');
+    });
+
     await check('a /sudo line counts as public even for the owner', async () => {
         store.setUserLevel('VojtaV12', LEVEL.OWNER, 'selfcheck');
         const listed = { listed: new Set(['vojtav12']) };
