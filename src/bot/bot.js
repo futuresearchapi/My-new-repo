@@ -172,6 +172,11 @@ class Bot extends EventEmitter {
         // record behind, so the only truth is what the player was called before
         // the change. It is kept until they leave.
         this.renames = new Map();
+        // Profile renames can arrive as a hide-old + show-new pair in the player
+        // list, so the old name is gone by the time the new one is processed.
+        // The name being hidden is remembered here, keyed by uuid, so the pair
+        // can still be linked into a rename.
+        this.pendingRenames = new Map();
         // The first tab list of a session is everyone already online, not a set
         // of joins, so only entries after it are treated as arrivals.
         this.onlinePrimed = false;
@@ -587,6 +592,7 @@ class Bot extends EventEmitter {
             this.listed.clear();
             // A rename belongs to the session it happened in, like a rank.
             this.renames.clear();
+            this.pendingRenames.clear();
             this.onlinePrimed = false;
             this.mailNotice?.destroy();
             if (this.scanTimer) clearInterval(this.scanTimer);
@@ -670,6 +676,19 @@ class Bot extends EventEmitter {
             });
         }
 
+        // A player running Extras' /username rewrites their game profile. The
+        // server announces it in the tab list only later (and the old entry is
+        // already gone by then), so record the rename from the command itself.
+        if (parsed && parsed.username && parsed.message) {
+            const match = String(parsed.message).trim().match(/^\/username\s+(\S+)/i);
+            if (match) {
+                const target = cleanName(match[1]);
+                if (target && this.noteRename(parsed.username, target)) {
+                    this.log.debug(`saw /username command: ${parsed.username} -> ${target}`);
+                }
+            }
+        }
+
         this.emit('chat', { line: chat.line, ansi: chat.ansi, parsed, verified: chat.verified });
 
         if (parsed) {
@@ -706,7 +725,20 @@ class Bot extends EventEmitter {
         // A rank redeemed with a token belongs to the session it was redeemed
         // in, so it goes with the player instead of waiting for them to come
         // back and take it again. A profile rename is session state too.
+        for (const [uuid, pending] of [...this.pendingRenames]) {
+            if (gone.has(uuid) || gone.has(String(pending?.name || '').toLowerCase())) {
+                this.pendingRenames.delete(uuid);
+            }
+        }
         for (const name of leaving) {
+            // A profile rename keeps a rename pointing at the old name, so an
+            // old name that is still referenced must not be forgotten (nor its
+            // session rank cleared) just because the tab list dropped it.
+            const recentRename = [...this.renames.values()].some(
+                change => String(change?.from || '').toLowerCase() === String(name).toLowerCase()
+                    && Date.now() - Number(change?.at || 0) < 10000
+            );
+            if (recentRename) continue;
             this.forgetRename(name);
             if (this.clearSessionRank(name)) {
                 this.log.debug(`cleared the session rank of ${name} after they left`);
@@ -718,9 +750,11 @@ class Bot extends EventEmitter {
         for (const [newKey, change] of [...this.renames]) {
             const id = change.uuid ? String(change.uuid) : null;
             const names = [newKey, String(change.from).toLowerCase()];
-            if ((id && gone.has(id)) || names.some(name => gone.has(name))) {
-                this.renames.delete(newKey);
-            }
+            if (!((id && gone.has(id)) || names.some(name => gone.has(name)))) continue;
+            // A rename recorded moments ago is a profile rename in progress;
+            // do not wipe it just because the old name left the tab list.
+            if (Date.now() - Number(change?.at || 0) < 10000) continue;
+            this.renames.delete(newKey);
         }
     }
 
@@ -776,6 +810,12 @@ class Bot extends EventEmitter {
             if (!uuid) continue;
             for (const [key, player] of this.online) {
                 if (player.uuid !== uuid) continue;
+                if (!this.pendingRenames.has(uuid)) {
+                    this.pendingRenames.set(uuid, { name: player.name, at: Date.now() });
+                }
+            }
+            for (const [key, player] of this.online) {
+                if (player.uuid !== uuid) continue;
                 this.online.delete(key);
                 this.listed.delete(key);
             }
@@ -808,7 +848,17 @@ class Bot extends EventEmitter {
             // changing: that is Extras' `/username` rewriting the game profile.
             // Remember what the player was called, drop the stale entry, and do
             // not treat the new name as a fresh join that clears their rank.
-            const previousName = isNew ? this.onlineNameForUUID(uuid, name) : null;
+            let previousName = null;
+            if (isNew) {
+                const pending = this.pendingRenames.get(uuid);
+                if (pending && Date.now() - pending.at < 10000) {
+                    previousName = pending.name;
+                    this.pendingRenames.delete(uuid);
+                } else {
+                    if (pending) this.pendingRenames.delete(uuid);
+                    previousName = this.onlineNameForUUID(uuid, name);
+                }
+            }
             if (previousName) {
                 this.noteRename(previousName, name, uuid);
                 const oldKey = previousName.toLowerCase();
@@ -833,7 +883,10 @@ class Bot extends EventEmitter {
                 if (!previousName && this.clearSessionRank(name, uuid)) {
                     this.log.debug(`cleared the session rank of ${name} after a rejoin`);
                 }
-                if (!previousName) this.forgetRename(name);
+                // A rename recorded from the command itself (or anywhere else)
+                // must survive the tab-list update, which otherwise forgets it
+                // because the old entry is already gone.
+                if (!previousName && !this.renames.has(String(name).toLowerCase())) this.forgetRename(name);
             }
 
             if (this.known.get(key) !== uuid) {
@@ -967,9 +1020,11 @@ class Bot extends EventEmitter {
             dropped = true;
             current = String(change.from).toLowerCase();
         }
-        // A link still pointing at a forgotten name is stale too.
+        // A link still pointing at a forgotten name is stale too, but a rename
+        // recorded moments ago (a profile rename in progress) must survive.
         for (const [newKey, change] of [...this.renames]) {
             if (!seen.has(String(change.from).toLowerCase())) continue;
+            if (Date.now() - Number(change?.at || 0) < 10000) continue;
             this.renames.delete(newKey);
             dropped = true;
         }
