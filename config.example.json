@@ -1,89 +1,98 @@
 {
-  "minecraft": {
-    "servers": [
-      {
-        "id": "onionboom",
+    "minecraft": {
+        "servers": [
+            {
+                "id": "onionboom",
+                "enabled": true,
+                "host": "onionboomvvlc44qd3rfqyyeqj6wktvdl5xdvalmqph2rz3b3sopjsid.onion",
+                "port": 25565,
+                "randomName": true,
+                "auth": "offline"
+            }
+        ],
+        "discovery": {
+            "enabled": true,
+            "url": "https://api.optmstc.dev/server-list/v1/servers",
+            "prune": true
+        },
+        "connection": {
+            "autoReconnect": true
+        }
+    },
+    "tor": {
         "enabled": true,
-        "host": "onionboomvvlc44qd3rfqyyeqj6wktvdl5xdvalmqph2rz3b3sopjsid.onion",
-        "port": 25565,
-        "randomName": true,
-        "auth": "offline"
-      }
-    ],
-    "discovery": {
-      "enabled": true,
-      "url": "https://api.optmstc.dev/server-list/v1/servers",
-      "prune": true
+        "country": "us"
     },
-    "connection": {
-      "autoReconnect": true
+    "bot": {
+        "prefixes": [
+            "\\",
+            "\u00b0"
+        ],
+        "inGamePrefixes": true,
+        "prefix": "&a[prefix: v\\]",
+        "prefixEnabled": false
+    },
+    "chat": {
+        "trustUnsigned": "auto",
+        "broadcastPublic": true,
+        "broadcastMethod": "bcmm"
+    },
+    "ai": {
+        "enabled": true,
+        "baseUrl": "https://integrate.api.nvidia.com/v1",
+        "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+        "fallbackModels": [
+            "mistralai/mistral-large-4-1t-a52b",
+            "z-ai/glm-5.3-flash",
+            "minimaxai/minimax-m3.1-flash"
+        ],
+        "apiKeyEnv": "NVIDIA_API_KEY",
+        "enableThinking": true,
+        "temperature": 0.6,
+        "maxTokens": 2000,
+        "timeoutMs": 45000,
+        "maxToolRounds": 20,
+        "historyMessages": 20
+    },
+    "selfCare": {
+        "vanish": true
+    },
+    "permissions": {
+        "keys": {
+            "owner": "",
+            "admin": "",
+            "trusted": ""
+        },
+        "owner": []
+    },
+    "discord": {
+        "enabled": true,
+        "token": "",
+        "guildId": "",
+        "autoChannels": true,
+        "categoryId": "",
+        "category": "minecraft",
+        "trustedId": "1450509583360725002",
+        "adminId": "1450487330409287832",
+        "ownerId": "1450509314648178908"
+    },
+    "core": {
+        "enabled": true,
+        "minicore": {
+            "method": "fill",
+            "hotbarSlot": 0
+        },
+        "name": "{\"text\":\"\u00a7lstone.png\",\"color\":\"dark_gray\"}",
+        "area": {
+            "size": 16,
+            "y": -30
+        },
+        "joinRtp": {
+            "enabled": true
+        },
+        "refill": {
+            "enabled": true,
+            "miniSize": 2
+        }
     }
-  },
-  "tor": {
-    "enabled": true,
-    "country": "us"
-  },
-  "bot": {
-    "prefixes": [
-      "\\",
-      "\u00b0"
-    ],
-    "inGamePrefixes": true,
-    "prefix": "&a[prefix: v\\]",
-    "prefixEnabled": false
-  },
-  "ai": {
-    "enabled": true,
-    "baseUrl": "https://integrate.api.nvidia.com/v1",
-    "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
-    "fallbackModels": ["mistralai/mistral-large-4-1t-a52b", "z-ai/glm-5.3-flash", "minimaxai/minimax-m3.1-flash"],
-    "apiKeyEnv": "NVIDIA_API_KEY",
-    "enableThinking": true,
-    "temperature": 0.6,
-    "maxTokens": 2000,
-    "timeoutMs": 45000,
-    "maxToolRounds": 20,
-    "historyMessages": 20
-  },
-  "selfCare": {
-    "vanish": true
-  },
-  "permissions": {
-    "keys": {
-      "owner": "",
-      "admin": "",
-      "trusted": ""
-    },
-    "owner": []
-  },
-  "discord": {
-    "enabled": true,
-    "token": "",
-    "guildId": "",
-    "autoChannels": true,
-    "categoryId": "",
-    "category": "minecraft",
-    "trustedId": "1450509583360725002",
-    "adminId": "1450487330409287832",
-    "ownerId": "1450509314648178908"
-  },
-  "core": {
-    "enabled": true,
-    "minicore": {
-      "method": "fill",
-      "hotbarSlot": 0
-    },
-    "name": "{\"text\":\"\u00a7lstone.png\",\"color\":\"dark_gray\"}",
-    "area": {
-      "size": 16,
-      "y": -30
-    },
-    "joinRtp": {
-      "enabled": true
-    },
-    "refill": {
-      "enabled": true,
-      "miniSize": 2
-    }
-  }
 }
