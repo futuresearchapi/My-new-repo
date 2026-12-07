@@ -265,6 +265,17 @@ class Store {
         `).get(uuid) || null;
     }
 
+    // Every stored name that shares a uuid, oldest first. Used to pick the
+    // account name without a single earliest row misleading the caller when a
+    // display name was stored under the account's uuid.
+    playersByUUID(uuid) {
+        if (!uuid) return [];
+        return this.db.prepare(`
+            SELECT name, uuid, first_seen, last_seen FROM players WHERE uuid = ?
+            ORDER BY first_seen ASC, rowid ASC
+        `).all(uuid) || [];
+    }
+
     // An IP is the only thing that links two accounts, so it is the one extra
     // fact worth keeping. Both name and ip identify the row.
     recordIp(name, ip, uuid = null) {

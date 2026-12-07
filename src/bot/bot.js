@@ -622,7 +622,11 @@ class Bot extends EventEmitter {
 
         if (chat.verified && chat.username && chat.uuid) {
             this.known.set(chat.username.toLowerCase(), chat.uuid);
-            this.store.linkPlayer(chat.username, chat.uuid);
+            // Link the uuid under the account name, not under a display name, so
+            // a nick never becomes a player row carrying the account's uuid (which
+            // would make `accountNameByUUID` answer with the nick instead of the
+            // account and redirect replies to a name the server cannot select).
+            this.resolveStore(chat.username, real => this.store.linkPlayer(real, chat.uuid));
         }
 
         // The console shows the line the way the server drew it.
@@ -885,7 +889,31 @@ class Bot extends EventEmitter {
         if (current.toLowerCase() !== seen.toLowerCase()) return current;
 
         const id = normalizeUuid(uuid) || this.uuidFor(seen);
-        if (!id || typeof this.store?.accountNameByUUID !== 'function') return name;
+        if (!id) return name;
+
+        // Prefer a name the nick resolver already settled on, so a display name
+        // never wins over the account.
+        if (this.realNames && typeof this.realNames.cached === 'function') {
+            const cached = this.realNames.cached(seen);
+            if (cached && cached.toLowerCase() !== seen.toLowerCase()) return cached;
+        }
+
+        const rows = typeof this.store?.playersByUUID === 'function'
+            ? this.store.playersByUUID(id)
+            : [];
+        if (rows.length) {
+            // If one of the rows is the resolved account name, use it.
+            if (this.realNames && typeof this.realNames.cached === 'function') {
+                const cached = this.realNames.cached(seen);
+                if (cached) {
+                    const match = rows.find(row => String(row.name).toLowerCase() === cached.toLowerCase());
+                    if (match) return match.name;
+                }
+            }
+            return rows[0].name || name;
+        }
+
+        if (typeof this.store?.accountNameByUUID !== 'function') return name;
         const stored = this.store.accountNameByUUID(id);
         return stored?.name || name;
     }
