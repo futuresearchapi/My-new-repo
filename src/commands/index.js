@@ -350,10 +350,9 @@ class CommandRegistry {
         // it: clicking runs the command as the player, through a click token that
         // only works for the player this reply is addressed to.
         if (bot.clickTokens?.transform) {
-            // The echo line carries the name the tab list shows (the nick), so
-            // the token has to be pinned to that name; the account name would
-            // never match it.
-            component = bot.clickTokens.transform(component, source, { player: seenName || username });
+            // The server's echo line uses the player's real account name even
+            // when they are nicked, so the token must be pinned to that name.
+            component = bot.clickTokens.transform(component, source, { player: username });
         }
 
         const version = bot?.client?.version || this.config.minecraft?.version || null;

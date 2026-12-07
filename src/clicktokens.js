@@ -14,6 +14,7 @@
 // because a chat button can be clicked more than once.
 
 const { stripColors } = require('./minecraft/text');
+const { cleanName: cleanPlayerName } = require('./realname');
 
 const TOKEN_TTL_MS = 3 * 60 * 1000;
 const RANGE_MAX = 2_000_000_000;
@@ -58,9 +59,12 @@ class ClickTokens {
     register(source, action, { player = null } = {}) {
         this.prune();
         const command = this.makeToken();
+        // The echo line is stripped of colour and may carry a rank tag, so the
+        // stored name is normalised the same way the echo line is parsed.
+        const normalizedPlayer = player ? cleanPlayerName(player) : null;
         this.tokens.set(command, {
             source: String(source || 'unknown').toLowerCase(),
-            player: player ? String(player).toLowerCase() : null,
+            player: normalizedPlayer ? String(normalizedPlayer).toLowerCase() : null,
             action,
             createdAt: Date.now()
         });
@@ -132,7 +136,7 @@ class ClickTokens {
             const match = pattern.exec(text);
             if (!match) continue;
 
-            const clicker = String(match[1] || '').trim();
+            const clicker = cleanPlayerName(match[1]);
             const command = `/random value ${match[2]}..${match[3]}`;
             const entry = this.resolve(command);
             if (!entry) {
