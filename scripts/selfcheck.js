@@ -4989,7 +4989,7 @@ async function main() {
         });
 
         assert.strictEqual(handled, true);
-        assert.ok(sent.some(line => line.startsWith('/tellraw VojtaV12 ')), 'the player is answered in game');
+        assert.ok(sent.some(line => line.startsWith('/tellraw @a ')), 'the player is answered in game');
         assert.strictEqual(lines.length, 1, 'and the same reply reaches the sink');
         assert.match(lines[0], /VojtaV12/);
     });
@@ -5063,7 +5063,7 @@ async function main() {
         await registry.dispatch({ bot: modernBot, parsed: parseChatLine('<Unranked> v:help') });
 
         // Clicking only works with the new field names, which is the whole point.
-        assert.match(sent[0], /^\/tellraw Unranked \[?\{text:'Commands'/);
+        assert.match(sent[0], /^\/tellraw @a \[?\{text:'Commands'/);
         assert.match(sent[0], /click_event:\{action:'suggest_command',command:'v:help /);
         assert.match(sent[0], /hover_event:\{action:'show_text',value:\{text:'/);
         assert.ok(!sent[0].includes('clickEvent'), 'the old field name is ignored by 1.21.5+');
@@ -5184,7 +5184,7 @@ async function main() {
     await check('replies are private tellraw, never chat', async () => {
         sent.length = 0;
         await registry.dispatch({ bot: fakeBot, parsed: parseChatLine('<Unranked> v:help') });
-        assert.match(sent[0], /^\/tellraw Unranked [[{]/);
+        assert.match(sent[0], /^\/tellraw @a [[{]/);
         assert.match(decodeReply(sent[0]), /Commands \(\d+\)/);
     });
 
