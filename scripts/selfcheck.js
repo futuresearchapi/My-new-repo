@@ -4246,6 +4246,7 @@ async function main() {
             prefix: 'v\\',
             username: who,
             store: scratch,
+            resolveName: name => Promise.resolve(name),
             reply: value => (replies.push(value), value)
         });
 
@@ -5735,6 +5736,7 @@ async function main() {
             args: ['VersionGuy'],
             prefix: 'v\\',
             store,
+            resolveName: name => Promise.resolve(name),
             reply: value => { parts = value; },
             bot: {
                 online: new Map(),
@@ -5817,6 +5819,7 @@ async function main() {
                 argString,
                 prefix: 'v\\',
                 store,
+                resolveName: name => Promise.resolve(name),
                 bots: new Map(bots),
                 reply: value => replies.push(value)
             });

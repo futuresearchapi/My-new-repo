@@ -125,6 +125,20 @@ class CommandRegistry {
         const body = (raw ? text : text.slice(prefix.length)).trim();
         if (!body) return false;
 
+        // A display name (EssentialsX nick) is not the account name: tellraw to
+        // the nick reaches nobody and a store lookup misses it. Resolve it once
+        // here so every command, and the reply target, sees the real account
+        // name. Cached, and skipped for raw dispatch (Discord /sudo).
+        if (!raw && parsed.username && bot.realNames) {
+            const seen = parsed.username;
+            const resolved = await bot.realNames.resolve(seen);
+            if (resolved && resolved !== seen) {
+                // Presence is keyed by the name the tab list shows (the nick), so
+                // keep it: only the name used for lookups and replies changes.
+                parsed = { ...parsed, username: resolved, seenName: seen };
+            }
+        }
+
         const [label, ...argv] = body.split(/\s+/);
         const command = this.find(label);
         const reply = text => {
@@ -163,7 +177,10 @@ class CommandRegistry {
         // does not carry a rank it could have borrowed from someone else's name.
         // The same goes for a vanished player: they are online by selector only,
         // so nothing they send can be taken as coming from a listed account.
-        const key = String(parsed.username || '').toLowerCase();
+        // The tab list keys players by the name it shows, which is the nick, so
+        // presence is looked up by the seen name even when the real name is used
+        // for everything else.
+        const key = String(parsed.seenName || parsed.username || '').toLowerCase();
         const presence = bot.online?.get(key);
         // The tab list is the only list the server keeps for itself. A player the
         // list does not carry is vanished - or already gone - so a line with
@@ -178,6 +195,13 @@ class CommandRegistry {
         let level = rankUsable
             ? this.permissions.levelFor({ name: parsed.username, uuid: parsed.uuid })
             : LEVEL.PUBLIC;
+
+        // A rank may have been granted under the nick (the name the player was
+        // seen as) rather than the real account name, so fall back to it before
+        // deciding the player is public.
+        if (rankUsable && parsed.seenName && level === LEVEL.PUBLIC) {
+            level = this.permissions.levelFor({ name: parsed.seenName, uuid: parsed.uuid });
+        }
 
         // Why a rank was or was not used is the one thing worth a line in the
         // log: it is what a player reporting "my command did nothing" needs.
@@ -218,6 +242,8 @@ class CommandRegistry {
             tokens: this.tokens,
             logger: bot.log,
             username: parsed.username,
+            // Display name -> real account name, through the server's /realname.
+            resolveName: name => (bot.realNames ? bot.realNames.resolve(name) : Promise.resolve(name)),
             uuid: parsed.uuid ?? (typeof bot.uuidFor === 'function' ? bot.uuidFor(parsed.username) : null),
             verified,
             trustedName,

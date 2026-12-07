@@ -47,7 +47,7 @@ module.exports = {
     level: 'trusted',
 
     async execute(ctx) {
-        const name = ctx.args[0] || ctx.username;
+        const name = await ctx.resolveName(ctx.args[0] || ctx.username);
         const player = ctx.store.getPlayer(name);
 
         const lookup = ctx.bot.ipLookup;

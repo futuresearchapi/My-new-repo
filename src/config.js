@@ -114,6 +114,16 @@ function defaults() {
             timeoutMs: 3000,
             rescanMs: 60000
         },
+        // A display name (EssentialsX nick) is not the account name. Commands
+        // resolve it through the server's own /realname so replies and lookups
+        // reach the account behind the nick. A nick shared by two players is
+        // ambiguous and is left alone.
+        realname: {
+            enabled: true,
+            command: 'realname {player}',
+            cacheMs: 300000,
+            timeoutMs: 3000
+        },
         // The version each player joins on, read from ViaVersion: it is not in
         // the tab list, so `/viaver player <name>` is asked and the answer is
         // kept as the last version seen. `alts` shows it on the name's hover.

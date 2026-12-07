@@ -169,16 +169,20 @@ module.exports = {
     level: 'public',
 
     async execute(ctx) {
-        const target = String(ctx.args[0] || '').trim();
-        if (!target) {
+        const raw = String(ctx.args[0] || '').trim();
+        if (!raw) {
             ctx.reply(`Usage: ${ctx.prefix}alts <player|ip>`);
             return;
         }
 
-        if (looksLikeIp(target)) {
-            byIp(ctx, target);
+        if (looksLikeIp(raw)) {
+            byIp(ctx, raw);
             return;
         }
+
+        // A nick is not the account name: resolve it so the stored addresses of
+        // the real account are the ones shown.
+        const target = await ctx.resolveName(raw);
 
         const lookup = ctx.bot.ipLookup;
         if (!lookup) {

@@ -17,6 +17,7 @@ const { Warp, clientGone } = require('../warp');
 const { Tor } = require('../tor');
 const { FilterGuard } = require('../filterguard');
 const { IpLookup } = require('../iplookup');
+const { RealName } = require('../realname');
 const { VersionLookup } = require('../versions');
 const { PingLookup } = require('../ping');
 const { MailNotice } = require('../mailnotice');
@@ -76,6 +77,13 @@ class Bot extends EventEmitter {
             bot: this,
             store,
             config: config.alts || {},
+            logger: this.log
+        });
+        // A nick is a display name, not an account name: replies and lookups
+        // resolve it back through the server's /realname first.
+        this.realNames = new RealName({
+            bot: this,
+            config: config.realname || {},
             logger: this.log
         });
         // The version each player joins on, for the hover `alts` shows.
@@ -625,8 +633,10 @@ class Bot extends EventEmitter {
         if (parsed) {
             const uuid = chat.uuid || (chat.verified ? null : null) || this.uuidFor(parsed.username);
             parsed.uuid = uuid;
-            this.store.touchPlayer(parsed.username, uuid);
-            this.store.recordServer(parsed.username, this.id);
+            this.resolveStore(parsed.username, real => {
+                this.store.touchPlayer(real, uuid);
+                this.store.recordServer(real, this.id);
+            });
         }
 
         this.emit('chat', { line: chat.line, ansi: chat.ansi, parsed, verified: chat.verified });
@@ -744,10 +754,14 @@ class Bot extends EventEmitter {
             this.online.set(key, { name, uuid });
             this.listed.add(key);
             if (isNew) {
-                this.store.recordServer(name, this.id);
-                this.ipLookup?.queue(name);
-                this.versions?.queue(name);
-                if (this.onlinePrimed) this.mailNotice?.note(name);
+                this.resolveStore(name, real => {
+                    this.store.recordServer(real, this.id);
+                    // Queue the lookups under the real name too, so they do not
+                    // create a player row for the nick.
+                    this.ipLookup?.queue(real);
+                    this.versions?.queue(real);
+                    if (this.onlinePrimed) this.mailNotice?.note(real);
+                });
                 // A rank redeemed with a token belongs to the session it was
                 // redeemed in, so joining again starts at public instead of
                 // carrying an old rank back in.
@@ -758,7 +772,7 @@ class Bot extends EventEmitter {
 
             if (this.known.get(key) !== uuid) {
                 this.known.set(key, uuid);
-                this.store.linkPlayer(name, uuid);
+                this.resolveStore(name, real => this.store.linkPlayer(real, uuid));
                 this.log.debug(`identity ${name} -> ${uuid}`);
                 this.emit('player', { name, uuid });
             }
@@ -767,6 +781,21 @@ class Bot extends EventEmitter {
         // Everything in this packet was already there when the session began.
         this.onlinePrimed = true;
         this.log.debug(`player list: ${entries.length} entries, ${this.online.size} online`);
+    }
+
+    // Writing under the real account name keeps a nick from becoming a player
+    // row of its own. The lookup is cached and best effort: when it cannot be
+    // resolved (no nick, or the command is unavailable) the seen name is used.
+    resolveStore(name, write) {
+        // Nothing can resolve without a ready core, so write straight away and
+        // keep the scan synchronous: no core means no /realname to ask.
+        if (!this.realNames?.usable || !name || this.core?.ready !== true) {
+            write(name);
+            return;
+        }
+        this.realNames.resolve(name)
+            .then(real => write(real || name))
+            .catch(() => write(name));
     }
 
     // Resolution order: seen in the player list, already stored, then the
@@ -835,12 +864,16 @@ class Bot extends EventEmitter {
                 uuid: existing?.uuid ?? this.uuidFor(name),
                 vanished: !this.listed.has(key)
             });
-            this.store.recordServer(name, this.id);
+            this.resolveStore(name, real => this.store.recordServer(real, this.id));
             if (!existing) {
-                this.ipLookup?.queue(name);
-                this.versions?.queue(name);
                 // A vanished player only shows up here, so this is their join.
-                if (this.onlinePrimed) this.mailNotice?.note(name);
+                // The lookups are queued under the real name so neither creates
+                // a player row for the nick.
+                this.resolveStore(name, real => {
+                    this.ipLookup?.queue(real);
+                    this.versions?.queue(real);
+                    if (this.onlinePrimed) this.mailNotice?.note(real);
+                });
             }
             added += 1;
         }
@@ -1008,6 +1041,7 @@ class Bot extends EventEmitter {
         this.cspy?.destroy();
         this.filterGuard?.destroy();
         this.ipLookup?.destroy();
+        this.realNames?.destroy();
         this.versions?.destroy();
         this.pingLookup?.destroy();
         this.mailNotice?.destroy();

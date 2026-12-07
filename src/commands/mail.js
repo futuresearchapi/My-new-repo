@@ -50,8 +50,10 @@ module.exports = {
             if (text.length > MAX_MESSAGE) {
                 return ctx.reply(`Keep the message under ${MAX_MESSAGE} characters.`);
             }
-            if (!store.sendMail(who, to, text)) return ctx.reply('The message could not be stored.');
-            return ctx.reply(`Message sent to ${to}.`);
+            // A nick is not the account name; the mailbox follows the account.
+            const target = await ctx.resolveName(to);
+            if (!store.sendMail(who, target, text)) return ctx.reply('The message could not be stored.');
+            return ctx.reply(`Message sent to ${target}.`);
         }
 
         if (sub === 'read') {

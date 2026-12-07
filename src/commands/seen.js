@@ -33,8 +33,9 @@ module.exports = {
     level: 'public',
 
     async execute(ctx) {
-        const name = ctx.argString.trim();
-        if (!name) return ctx.reply(`Usage: ${ctx.prefix}seen <player>`);
+        const wanted = ctx.argString.trim();
+        if (!wanted) return ctx.reply(`Usage: ${ctx.prefix}seen <player>`);
+        const name = await ctx.resolveName(wanted);
 
         // Every bot is asked, not just the one this was typed on: a player is
         // online wherever any of them holds them, and on several at once.

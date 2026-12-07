@@ -10,7 +10,7 @@ module.exports = {
     level: 'public',
 
     async execute(ctx) {
-        const name = ctx.args[0] || ctx.username;
+        const name = await ctx.resolveName(ctx.args[0] || ctx.username);
         const player = ctx.store.getPlayer(name);
         const known = normalizeUuid(player?.uuid ?? null);
         const derived = offlineUuid(name);
