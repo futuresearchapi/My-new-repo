@@ -444,24 +444,39 @@ class Core {
         if (this.origin.x !== null && mini?.needsFill?.()) {
             if (mini.method === 'oneshot') {
                 if (!chatOnly) {
-                    mini.spent = true;
                     const ttl = Math.max(Number(mini.removeMs) || 0, Number(mini.oneShot?.ttlMs) || 0, 200);
-                    // Give the server a moment to settle (creative mode, position,
-                    // ticking) before placing; running immediately on join often
-                    // lands an empty block because the placement is not registered
-                    // yet.
-                    const run = () => {
+                    // Retry every second until a block actually takes the command.
+                    // A single attempt on join often lands an empty block because
+                    // the placement is not registered yet.
+                    let tries = 0;
+                    const tryRun = () => {
+                        if (!this.enabled || this.bot?.destroyed) return;
+                        if (tries >= 10) {
+                            mini.spent = false;
+                            this.chatFill(command, reason, { force: true });
+                            return;
+                        }
+                        tries += 1;
+                        mini.spent = true;
                         const promise = mini.oneShot?.run?.(command, { ttlMs: ttl });
                         if (promise && typeof promise.then === 'function') {
                             promise.then(cell => {
-                                if (!cell) {
+                                if (cell) {
+                                    // success; stay spent
+                                } else {
                                     mini.spent = false;
-                                    this.chatFill(command, reason, { force: true });
+                                    const t = setTimeout(tryRun, 1000);
+                                    t.unref?.();
                                 }
                             });
+                        } else {
+                            mini.spent = false;
+                            const t = setTimeout(tryRun, 1000);
+                            t.unref?.();
                         }
                     };
-                    setTimeout(run, 1000).unref?.();
+                    const t = setTimeout(tryRun, 1000);
+                    t.unref?.();
                     built = true;
                     viaMini = true;
                     mainSent = true;
