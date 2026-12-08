@@ -168,12 +168,21 @@ class CommandRegistry {
 
         const [label, ...argv] = body.split(/\s+/);
         const command = this.find(label);
+        // Public commands speak to the whole server; trusted and up speak only to
+        // the player who asked. A command with no resolved entry (unknown) is
+        // treated as private, the way an error already is. Config can turn the
+        // broadcast off, or route it through Kaboom's /bcmm (MiniMessage).
+        const chatConfig = this.config.chat || {};
+        const broadcast = chatConfig.broadcastPublic !== false &&
+            command !== null && command.level === LEVEL.PUBLIC;
+        const replyTarget = broadcast ? '@a' : (parsed.username || '@a');
+
         const reply = text => {
             if (typeof sink === 'function') {
                 try { sink(text); } catch { /* a bad sink is not the command's problem */ }
             }
             if (quiet) return null;
-            return this.reply(bot, parsed.username, text, command?.name || label, parsed.seenName);
+            return this.reply(bot, parsed.username, text, command?.name || label, parsed.seenName, replyTarget);
         };
 
         if (!command) {
@@ -343,7 +352,7 @@ class CommandRegistry {
     // formatting, and they go through the core like every other command. Text
     // may be a plain string or a tellraw component (an object or an array of
     // parts), which is how commands add colour and click events.
-    reply(bot, username, text, source = 'reply', seenName = null) {
+    reply(bot, username, text, source = 'reply', seenName = null, target = null) {
         let component = toComponent(text);
 
         // Every suggestion becomes a working button, the way the reference does
@@ -356,7 +365,7 @@ class CommandRegistry {
         }
 
         const version = bot?.client?.version || this.config.minecraft?.version || null;
-        const command = tellraw.command(username || '@a', component, version);
+        const command = tellraw.command(target || username || '@a', component, version);
         // A reply has to reach the player even when the core is not ready to
         // run it as a block command (a broken or not-yet-built core would
         // otherwise swallow it silently). Plain chat is the fallback that still
