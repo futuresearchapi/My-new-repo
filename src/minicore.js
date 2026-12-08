@@ -339,6 +339,18 @@ class MiniCore {
         if (sent === false) return false;
         this.placedAt = { ...cell };
         this.flushedAt = Date.now();
+        // `oneshot`: the command is written once the block appears, but the server
+        // does not always send that block update (a proxy, an unwatched chunk, a
+        // teleport that moved the bot away). Fall back to writing it after a
+        // short delay so the block is not left empty.
+        if (this.method === 'oneshot') {
+            const target = { ...cell };
+            const timer = setTimeout(() => {
+                if (this.method !== 'oneshot' || !this.queued) return;
+                if (this.writeAll(target, this.queued, null, { keep: true })) this.queued = null;
+            }, 200);
+            timer.unref?.();
+        }
         return true;
     }
 
