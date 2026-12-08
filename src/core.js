@@ -475,8 +475,7 @@ class Core {
                             t.unref?.();
                         }
                     };
-                    const t = setTimeout(tryRun, 1000);
-                    t.unref?.();
+                    tryRun();
                     built = true;
                     viaMini = true;
                     mainSent = true;

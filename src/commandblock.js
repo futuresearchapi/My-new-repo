@@ -407,7 +407,8 @@ class OneShot {
     async run(command = this.command, { ttlMs = this.ttlMs } = {}) {
         const attempts = this.attempts();
         if (!attempts.length) return null;
-        if (!this.give(command)) return null;
+        const gave = this.give(command);
+        if (!gave) return null;
 
         for (const attempt of attempts) {
             const cell = attempt.cell;

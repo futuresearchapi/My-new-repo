@@ -141,5 +141,13 @@
         "ips": [],
         "regex": null,
         "mutes": []
+    },
+    "local": {
+        "enabled": true,
+        "players": [],
+        "uuids": [],
+        "ips": [],
+        "regex": null,
+        "mutes": []
     }
 }

@@ -100,5 +100,11 @@
         "players": [],
         "uuids": [],
         "ips": []
+    },
+    "local": {
+        "enabled": false,
+        "players": [],
+        "uuids": [],
+        "ips": []
     }
 }

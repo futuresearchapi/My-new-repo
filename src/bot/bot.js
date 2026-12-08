@@ -564,6 +564,7 @@ class Bot extends EventEmitter {
             this.core?.onBlockChange(packet);
             // A one-shot block is only known to be down when the server shows it.
             this.oneShot?.noteBlockChange(packet);
+            this.core?.fillItem?.oneShot?.noteBlockChange?.(packet);
         });
         client.on('entity_status', packet => this.selfCare?.onEntityStatus(packet));
         client.on('entity_status', packet => this.filterGuard?.onEntityStatus(packet));
