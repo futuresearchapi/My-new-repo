@@ -442,7 +442,25 @@ class Core {
         // fill command is written into it on the next pass, once the server has
         // shown the block there.
         if (this.origin.x !== null && mini?.needsFill?.()) {
-            if (mini.method === 'place' || mini.method === 'oneshot') {
+            if (mini.method === 'oneshot') {
+                // A one-shot block carries (or receives) the fill command and
+                // runs it itself, then breaks: it does not need a cube, a
+                // survivor, or a separate write. Use the same placement that
+                // `bot.oneShot.run` uses, so the retry loop over every cell
+                // beside the bot runs instead of a single fragile cell.
+                if (!chatOnly) {
+                    mini.spent = true;
+                    const promise = mini.oneShot?.run?.(command);
+                    if (promise && typeof promise.then === 'function') {
+                        promise.then(cell => {
+                            if (!cell) mini.spent = false;
+                        });
+                    }
+                    built = true;
+                    viaMini = true;
+                    mainSent = true;
+                }
+            } else if (mini.method === 'place') {
                 // A chat-only refill never writes a packet, and placing is two of
                 // them. The fill still goes out as chat below.
                 if (!chatOnly) {
@@ -468,10 +486,14 @@ class Core {
         // now - a block of the cube, or as chat when nothing is left.
         // The cell that just took the cube's fill is held back for a moment: the
         // fill has to run before anything is written over it.
-        if (miniCell) mini.busy?.(miniCell, 500);
+        // A one-shot block already ran the fill command itself, so there is
+        // nothing more to write into the mini core or a survivor.
+        if (mini?.method !== 'oneshot') {
+            if (miniCell) mini.busy?.(miniCell, 500);
+        }
 
         const used = miniCell ? new Set([keyOf(miniCell)]) : null;
-        if (!viaChat || chatOnly) {
+        if (mini?.method !== 'oneshot' && (!viaChat || chatOnly)) {
             if (!chatOnly && mini && (usedSurvivor = mini.run(command))) {
                 viaCore = true;
                 viaMini = true;
