@@ -442,7 +442,7 @@ class Core {
         // fill command is written into it on the next pass, once the server has
         // shown the block there.
         if (this.origin.x !== null && mini?.needsFill?.()) {
-            if (mini.method === 'place') {
+            if (mini.method === 'place' || mini.method === 'oneshot') {
                 // A chat-only refill never writes a packet, and placing is two of
                 // them. The fill still goes out as chat below.
                 if (!chatOnly) {
