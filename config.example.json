@@ -71,7 +71,8 @@
     "enabled": true,
     "minicore": {
       "method": "fill",
-      "hotbarSlot": 0
+      "hotbarSlot": 0,
+      "removeMs": 200
     },
     "name": "{\"text\":\"\u00a7lstone.png\",\"color\":\"dark_gray\"}",
     "area": {

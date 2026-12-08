@@ -6651,25 +6651,42 @@ async function main() {
         assert.ok(encoded.includes(Buffer.from('say hi')), 'and so is the command');
 
         // Place, then break 200ms later, all through the hotbar slot it went into.
-        assert.deepStrictEqual(shot.run('say hi'), CELL);
+        // A placement only counts once the server shows the block, which the bot
+        // hands over as a block update.
+        const running = shot.run('say hi');
+        await new Promise(resolve => setTimeout(resolve, 20));
+        // The first spot tried is the empty cell beside the feet, on the top face
+        // of the block under it: the block lands level with the bot.
+        const first = shot.attempts()[0];
+        assert.deepStrictEqual(first.cell, CELL, 'the cell beside the feet');
+        assert.deepStrictEqual(first.click, { x: 11, y: 63, z: -4 }, 'on the ground under that cell');
+        assert.strictEqual(first.direction, 1, 'its top face');
+        // A block that is not a command block is not a placement: the item the
+        // server made of the slot packet was the wrong one.
+        assert.strictEqual(shot.isOwnState(25846), false,
+            'a block that is not a command block is not counted as landed');
+        assert.strictEqual(shot.isOwnState(0), false, 'nor is air');
+        assert.strictEqual(shot.isOwnState(mcData.blocksByName.command_block.defaultState), true);
+        shot.noteBlockChange({ location: first.cell, type: mcData.blocksByName.command_block.defaultState });
+        assert.deepStrictEqual(await running, first.cell);
         assert.strictEqual(writes.filter(entry => entry.name === 'held_item_slot').pop().payload.slotId, 2);
         const place = writes.filter(entry => entry.name === 'block_place').pop();
-        assert.deepStrictEqual(place.payload.location, { x: CELL.x, y: CELL.y - 1, z: CELL.z },
-            'placed against the top face of the block under it');
-        assert.strictEqual(place.payload.direction, 1, 'the top face');
+        assert.deepStrictEqual(place.payload.location, first.click,
+            'placed against the block under the feet');
+        assert.strictEqual(place.payload.direction, first.direction, 'on the face that leads to the cell');
         assert.strictEqual(writes.filter(entry => entry.name === 'block_dig').length, 0,
             'nothing is broken while it runs');
 
         await new Promise(resolve => setTimeout(resolve, 260));
         const digs = writes.filter(entry => entry.name === 'block_dig');
         assert.strictEqual(digs.length, 2, 'the block is broken again after its 200ms');
-        assert.deepStrictEqual(digs[0].payload.location, CELL);
+        assert.deepStrictEqual(digs[0].payload.location, first.cell);
         assert.strictEqual(shot.timer, null, 'nothing is left on a timer');
 
         // No socket, no block: the caller gets null instead of a packet into nothing.
         const mute = new OneShot({ bot: { client: { version: '1.21.4' }, position: { x: 0, y: 64, z: 0 } } });
         assert.strictEqual(mute.give('say hi'), false);
-        assert.strictEqual(mute.run('say hi'), null);
+        assert.strictEqual(await mute.run('say hi'), null);
 
         // Components are the 1.20.5+ shape; older protocols keep the plain nbt field.
         assert.strictEqual(usesComponents(mcData, '1.21.4'), true);

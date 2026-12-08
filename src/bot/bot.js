@@ -20,6 +20,10 @@ const { FilterGuard } = require('../filterguard');
 const { IpLookup } = require('../iplookup');
 const { RealName, cleanName } = require('../realname');
 const { stripColors } = require('../minecraft/text');
+
+// How long one client tick lasts. 1.21.4+ ends every tick with `tick_end`, and a
+// server takes interactions only from a player whose tick it has seen end.
+const TICK_MS = 50;
 const { VersionLookup } = require('../versions');
 const { PingLookup } = require('../ping');
 const { MailNotice } = require('../mailnotice');
@@ -192,6 +196,10 @@ class Bot extends EventEmitter {
         // world is done; block placement is ignored until then.
         this.loadedSent = false;
         this.supportsPlayerLoaded = false;
+        // Where the bot is looking, kept from the server's own position packets so
+        // the tick loop below can repeat it instead of turning the bot around.
+        this.rotation = { yaw: 0, pitch: 0 };
+        this.tickTimer = null;
     }
 
     get connection() {
@@ -506,6 +514,7 @@ class Bot extends EventEmitter {
             this.filterGuard?.onReady();
             this.loadedSent = false;
             this.supportsPlayerLoaded = this.supportsPacket('player_loaded');
+            this.startTicking();
             this.emit('ready');
             this.applyPrefixTag();
             this.onlinePrimed = false;
@@ -526,6 +535,9 @@ class Bot extends EventEmitter {
             client.on(event, packet => {
                 if (Number.isFinite(packet?.x) && Number.isFinite(packet?.y) && Number.isFinite(packet?.z)) {
                     this.position = { x: packet.x, y: packet.y, z: packet.z };
+                    if (Number.isFinite(packet?.yaw) && Number.isFinite(packet?.pitch)) {
+                        this.rotation = { yaw: packet.yaw, pitch: packet.pitch };
+                    }
                     // The core needs the position and gets one attempt of its own:
                     // a server that sends it late (a queue, a proxy, a slow
                     // world) would otherwise leave the bot without a core, which
@@ -548,7 +560,11 @@ class Bot extends EventEmitter {
         }
 
         client.on('registry_data', packet => this.noteRegistry(packet));
-        client.on('block_change', packet => this.core?.onBlockChange(packet));
+        client.on('block_change', packet => {
+            this.core?.onBlockChange(packet);
+            // A one-shot block is only known to be down when the server shows it.
+            this.oneShot?.noteBlockChange(packet);
+        });
         client.on('entity_status', packet => this.selfCare?.onEntityStatus(packet));
         client.on('entity_status', packet => this.filterGuard?.onEntityStatus(packet));
         client.on('game_state_change', packet => this.selfCare?.onGameStateChange(packet));
@@ -590,6 +606,7 @@ class Bot extends EventEmitter {
             this.emit('disconnect', this.disconnectReason);
             this.prefixSent = false;
             this.loadedSent = false;
+            this.stopTicking();
             this.registries = { item: null, components: null };
             this.online.clear();
             this.listed.clear();
@@ -1201,6 +1218,38 @@ class Bot extends EventEmitter {
         }
     }
 
+    // 1.21.4+ puts an interaction inside the client's tick: the server ends a
+    // tick when the client says so, and takes a placement only from a player
+    // whose tick it saw end, with that tick's look. A bot that never ticks has
+    // every block it places ignored, however correct the packet is - so the tick
+    // here is what makes a placed command block land at all on those versions.
+    startTicking() {
+        this.stopTicking();
+        if (!this.supportsPacket('tick_end')) return false;
+        this.tickTimer = setInterval(() => {
+            if (this.state !== 'ready' || !this.position) return;
+            const at = this.position;
+            this.write('position_look', {
+                x: at.x,
+                y: at.y,
+                z: at.z,
+                yaw: Number(this.rotation?.yaw) || 0,
+                pitch: Number(this.rotation?.pitch) || 0,
+                flags: { onGround: true }
+            });
+            this.write('tick_end', {});
+        }, TICK_MS);
+        this.tickTimer.unref?.();
+        return true;
+    }
+
+    stopTicking() {
+        if (!this.tickTimer) return false;
+        clearInterval(this.tickTimer);
+        this.tickTimer = null;
+        return true;
+    }
+
     // A server ignores block placement and interaction until the client reports
     // that the world has loaded; vanilla clients send this once, after chunks.
     sendPlayerLoaded() {
@@ -1292,6 +1341,7 @@ class Bot extends EventEmitter {
     destroy() {
         this.destroyed = true;
         this.stop('destroyed');
+        this.stopTicking();
         if (this.scanTimer) {
             clearInterval(this.scanTimer);
             this.scanTimer = null;

@@ -288,12 +288,19 @@ function defaults() {
             // How the bot gets its own command block down. `place` puts one block
             // from its hand (the item in `hotbarSlot`) on the ground beside it and
             // writes the fill into it; break and place that block again to run the
-            // fill a second time. `fill` is the old way: a cube of command blocks
-            // with one /fill, nothing taken from the inventory.
+            // fill a second time. `oneshot` is the same block, but nothing has to
+            // be in the inventory: the creative slot packet gives it, it is placed,
+            // runs the fill, and is broken again `removeMs` later - a fresh one is
+            // given and placed when a refill is needed. `fill` is the old way: a
+            // cube of command blocks with one /fill, nothing taken from the
+            // inventory.
             minicore: {
                 method: 'place',
                 // Hotbar slot (0-8) the command block is held in.
-                hotbarSlot: 0
+                hotbarSlot: 0,
+                // `oneshot`: how long the block stands after its command has run,
+                // in milliseconds. 200ms is long enough for the fill to land.
+                removeMs: 200
             },
             // Raw SNBT component for the blocks' CustomName, or null for none.
             // Example: {"text":"vbot","color":"green"}

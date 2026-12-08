@@ -188,19 +188,7 @@ class Core {
         // The bot's own command blocks: a small cube above its head that runs
         // the `/fill` rebuilding the main area when no core block is left to run
         // it. Commands never go into it.
-        this.fillItem = this.config.refill?.item === false
-            ? null
-            : new MiniCore({
-                bot,
-                logger,
-                config: {
-                    ...this.config.refill,
-                    block: this.block,
-                    name: this.config.refill?.miniName,
-                    method: this.config.minicore?.method,
-                    hotbarSlot: this.config.minicore?.hotbarSlot
-                }
-            });
+        this.fillItem = this.makeFillItem();
         // A server that drops the fill - or one the bot cannot get a block into -
         // leaves nothing to write into. The last path is plain chat, rate-limited
         // so an ignored command cannot become a flood.
@@ -225,6 +213,38 @@ class Core {
         this.queries = new Map();
         // Log throttling to avoid console spam under load.
         this._lastLog = new Map();
+    }
+
+    // The bot's own block backend: the mini core, built from the config so the
+    // `config` command can build it again with another method.
+    makeFillItem() {
+        if (this.config.refill?.item === false) return null;
+        return new MiniCore({
+            bot: this.bot,
+            logger: this.log,
+            config: {
+                ...this.config.refill,
+                block: this.block,
+                name: this.config.refill?.miniName,
+                method: this.config.minicore?.method,
+                hotbarSlot: this.config.minicore?.hotbarSlot,
+                removeMs: this.config.minicore?.removeMs
+            }
+        });
+    }
+
+    // A live config change: the mini core is built again when its method
+    // changes, so `config core.minicore.method oneshot` takes effect now.
+    applyConfig(config = {}) {
+        if (!config || typeof config !== 'object') return false;
+        this.config = config;
+        const wanted = String(config.minicore?.method || '').toLowerCase();
+        const method = wanted === 'fill' ? 'fill' : (wanted === 'oneshot' || wanted === 'one-shot') ? 'oneshot' : 'place';
+        if (this.fillItem && this.fillItem.method !== method) {
+            this.fillItem.destroy();
+            this.fillItem = this.makeFillItem();
+        }
+        return true;
     }
 
     get volume() {

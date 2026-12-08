@@ -35,7 +35,10 @@
 // a fill takes it away. A placed block is dug and put back, because it was put
 // there by hand.
 
+const { OneShot } = require('./commandblock');
+
 const BLOCK = 'repeating_command_block';
+const ONESHOT_REMOVE_MS = 200;  // a one-shot block stands this long after it runs
 const SIDE = 2;                 // blocks on a side: 2 x 2 x 2, enough to hold a refill
 const MAX_SIDE = 16;            // a cube this big is 4096 blocks; anything wider is a mistake
 const MOVE_LIMIT = 64;          // the cube is only rebuilt once the bot is this far
@@ -97,12 +100,15 @@ class MiniCore {
         // `method` decides how the mini core gets its one place to run from:
         // `fill` puts a cube down with a command, `place` puts a single block
         // from the bot's hand. Fill is the old behaviour and stays available.
-        this.method = config.method === 'fill' ? 'fill' : 'place';
+        const methodWanted = String(config.method || '').toLowerCase();
+        this.method = methodWanted === 'fill' ? 'fill'
+            : (methodWanted === 'oneshot' || methodWanted === 'one-shot') ? 'oneshot'
+            : 'place';
         this.hotbarSlot = Math.min(Math.max(Math.floor(Number(config.hotbarSlot)) || 0, 0), 8);
         // A placed block is an impulse block: it runs its command once and stays
         // there with the command in it, so breaking and placing it again runs the
         // same fill a second time. The filled cube is repeating, as before.
-        this.mode = this.method === 'place' ? 2 : blockMode(this.block);
+        this.mode = this.method === 'fill' ? blockMode(this.block) : 2;
         this.placeSequence = 1;
         this.placedAt = null;
         // Place mode: a command waiting for its block to appear. The server shows
@@ -117,13 +123,25 @@ class MiniCore {
         const count = Math.floor(Number(config.itemCount));
         const wanted = Math.floor(Number(config.miniSize))
             || (Number.isFinite(count) && count > 0 ? Math.round(Math.cbrt(count)) : SIDE);
-        this.side = this.method === 'place' ? 1 : Math.min(Math.max(wanted, 1), MAX_SIDE);
-        this.count = this.method === 'place' ? 1 : this.side ** 3;
+        this.side = this.method === 'fill' ? Math.min(Math.max(wanted, 1), MAX_SIDE) : 1;
+        this.count = this.method === 'fill' ? this.side ** 3 : 1;
         this.stepMs = Number(config.stepMs) > 0 ? Number(config.stepMs) : STEP_MS;
         // A repeating command block keeps running what it holds every tick, so a
         // command is taken back out once it has had its ticks. Zero keeps the
         // commands running, for a cube that is meant to refill on its own.
         this.commandTtlMs = ttl(config.commandTtlMs, COMMAND_TTL_MS);
+        // `oneshot` only: how long the block stands after its command has run,
+        // and the helper that gives it and breaks it. The block is put in the
+        // inventory by packet, so nothing has to be there before the first
+        // refill.
+        this.removeMs = Number(config.removeMs) >= 0 ? Number(config.removeMs) : ONESHOT_REMOVE_MS;
+        this.oneShot = this.method === 'oneshot'
+            ? new OneShot({ bot, logger, slot: this.hotbarSlot, ttlMs: this.removeMs })
+            : null;
+        // `oneshot`: the block was broken by us after it ran, so nothing is
+        // missing until the world says something is. Damage clears it again and
+        // the next refill places a fresh block.
+        this.spent = false;
         this.clearTimers = new Map();
         // The cells the server has shown a command block in, by cell.
         this.slots = new Map();
@@ -176,7 +194,7 @@ class MiniCore {
     // method is one block on the ground beside the bot instead: it is put down
     // against the block under it, which is the only face that is always there.
     boxFor(at) {
-        if (this.method === 'place') {
+        if (this.method !== 'fill') {
             const cell = { x: at.x + 1, y: at.y, z: at.z };
             return { min: { ...cell }, max: { ...cell }, cells: [{ ...cell }] };
         }
@@ -266,7 +284,11 @@ class MiniCore {
     // moment for the break to land, because a block cannot be placed into a cell
     // that still holds one.
     place() {
-        if (this.method !== 'place' || !this.usable) return false;
+        if (this.method === 'fill' || !this.usable) return false;
+        // `oneshot`: the block comes from the server, not from a slot the bot
+        // filled, so the cell can be chosen freely. Each attempt takes the next
+        // one, because a spot beside the bot is not always one a block fits.
+        if (this.method === 'oneshot') this.rotate();
         const box = this.current();
         if (!box) return false;
         const cell = box.cells[0];
@@ -283,7 +305,23 @@ class MiniCore {
         return this.placeAt(cell);
     }
 
+    // The next cell beside the bot, as the one the block goes into.
+    rotate() {
+        const cells = this.oneShot?.candidates?.() || [];
+        if (!cells.length) return false;
+        const cell = cells[this.turn++ % cells.length];
+        this.box = { min: { ...cell }, max: { ...cell }, cells: [{ ...cell }] };
+        const at = this.feet();
+        this.boxKey = at ? `${at.x}:${at.y}:${at.z}` : this.boxKey;
+        return true;
+    }
+
     placeAt(cell) {
+        // `oneshot`: the block is not in the inventory - the creative slot packet
+        // puts it there first, with the command it is about to run and `auto`
+        // set. A server that will not take that packet leaves nothing to place,
+        // and the core falls back to chat.
+        if (this.method === 'oneshot' && !this.giveItem()) return false;
         const support = { x: cell.x, y: cell.y - 1, z: cell.z };
         this.bot.write('held_item_slot', { slotId: this.hotbarSlot });
         const sent = this.bot.write('block_place', {
@@ -302,6 +340,19 @@ class MiniCore {
         this.placedAt = { ...cell };
         this.flushedAt = Date.now();
         return true;
+    }
+
+    // Puts the command block in the hotbar slot by packet. The command that is
+    // already waiting for the block goes into the item, so the block runs it as
+    // it is placed; anything written later replaces it.
+    giveItem(command = null) {
+        if (!this.oneShot) return false;
+        const text = command ?? this.queued?.[0] ?? '';
+        const given = this.oneShot.give(text);
+        if (!given) {
+            this.log?.debug?.('the creative slot packet was not taken; there is no block to place');
+        }
+        return given;
     }
 
     // Breaks the placed block so that placing it again runs its command a second
@@ -382,6 +433,9 @@ class MiniCore {
     // few broken blocks are enough - the whole of it does not have to be gone.
     needsFill() {
         if (!this.usable) return false;
+        // A one-shot block that ran and was broken is not damage: there is
+        // nothing to fill until the world reports something missing.
+        if (this.method === 'oneshot' && this.spent) return false;
         if (!this.standing) return true;
         return this.slots.size < this.count;
     }
@@ -423,6 +477,7 @@ class MiniCore {
         this.boxKey = null;
         this.turn = 0;
         this.queued = null;
+        this.spent = false;
         // Nothing has been filled for the place the bot stands in now.
         this.flushedAt = 0;
     }
@@ -471,6 +526,7 @@ class MiniCore {
             timer.unref?.();
         });
         slot.busyUntil = Date.now() + this.stepMs * rest.length;
+        if (this.method === 'oneshot') this.scheduleRemove(slot.cell);
         return true;
     }
 
@@ -492,6 +548,8 @@ class MiniCore {
         const key = cellKey(cell);
         const slot = this.slots.get(key);
         if (!slot) return false;
+        // Real damage: a one-shot core is wanted again.
+        this.spent = false;
         const pending = this.clearTimers.get(key);
         if (pending) clearTimeout(pending);
         this.clearTimers.delete(key);
@@ -504,6 +562,7 @@ class MiniCore {
     goneAll() {
         const count = this.slots.size;
         if (!count) return 0;
+        this.spent = false;
         this.clearPendingCommands();
         this.slots.clear();
         return count;
@@ -549,6 +608,7 @@ class MiniCore {
         if (slot) {
             if (state === AIR) {
                 this.slots.delete(key);
+                this.spent = false;
                 return true;
             }
             if (this.isOwnState(state) || pending) {
@@ -661,7 +721,34 @@ class MiniCore {
             slot.busyUntil = Date.now() + this.stepMs * steps;
         }
         if (!keep) this.scheduleClear(cell, this.stepMs * steps);
+        // The command is in the block and the block has run it: a one-shot block
+        // has done its job and is broken again.
+        if (this.method === 'oneshot') this.scheduleRemove(cell);
         return true;
+    }
+
+    // `oneshot`: the block is dug up again once it has run, so nothing of the
+    // bot's is left standing between refills. `spent` keeps the next watchdog
+    // pass from calling the gap damage and placing a new block on a loop.
+    scheduleRemove(cell) {
+        if (this.method !== 'oneshot' || !cell) return null;
+        const key = cellKey(cell);
+        const pending = this.clearTimers.get(key);
+        if (pending) clearTimeout(pending);
+
+        const target = { x: Math.floor(cell.x), y: Math.floor(cell.y), z: Math.floor(cell.z) };
+        const timer = setTimeout(() => {
+            this.clearTimers.delete(key);
+            if (!this.usable) return;
+            this.bot.write?.('block_dig', { status: 0, location: target, face: 1, sequence: this.placeSequence++ });
+            this.bot.write?.('block_dig', { status: 1, location: target, face: 1, sequence: this.placeSequence++ });
+            this.slots.delete(key);
+            if (this.placedAt && sameCell(this.placedAt, target)) this.placedAt = null;
+            this.spent = true;
+        }, Math.max(0, this.removeMs));
+        timer.unref?.();
+        this.clearTimers.set(key, timer);
+        return timer;
     }
 
     // Empties the command again once it has run for its ticks.
@@ -703,7 +790,7 @@ class MiniCore {
     // there and a fill takes it away. A placed block is broken instead, because
     // it was put there by hand.
     clear() {
-        if (this.method === 'place') {
+        if (this.method !== 'fill') {
             const cell = this.placedAt || this.current()?.cells?.[0] || null;
             const dug = cell ? this.dig(cell) : false;
             this.forget();
@@ -721,6 +808,7 @@ class MiniCore {
     }
 
     destroy() {
+        this.oneShot?.destroy?.();
         this.clearPendingCommands();
         this.slots.clear();
         this.box = null;
