@@ -21,9 +21,9 @@
 
 const HOTBAR_FIRST = 36;        // window slot of hotbar slot 0
 const DEFAULT_TTL_MS = 200;     // how long the block stands after it runs
-const WRITE_DELAY_MS = 100;     // time for a placed block to exist before it is written into
-const CELL_WAIT_MS = 250;       // how long one candidate cell gets to show a block
-const CELL_GAP_MS = 60;         // between one candidate and the next
+const WRITE_DELAY_MS = 50;      // time for a placed block to exist before it is written into
+const CELL_WAIT_MS = 100;         // how long one candidate cell gets to show a block
+const CELL_GAP_MS = 30;          // between one candidate and the next
 const MAX_COMMAND = 32000;      // a command block's own limit
 const AIR = 0;                  // air's block state number in every version
 

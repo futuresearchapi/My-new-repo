@@ -386,7 +386,7 @@ class MiniCore {
     // case a fill that went into a block that was not there leaves behind - and
     // skips the rate limit, because the caller is about to send it another way.
     fillCommand({ force = false } = {}) {
-        if (this.method === 'place') return null;
+        if (this.method === 'place' || this.method === 'oneshot') return null;
         if (!force && !this.usable) return null;
         const at = this.feet();
         if (!at) return null;
@@ -516,7 +516,7 @@ class MiniCore {
     // in and runs. It stays in the block, so breaking and putting the block back
     // runs the same fill a second time.
     flushQueued(slot) {
-        if (!this.queued || this.method !== 'place' || !slot?.confirmed) return false;
+        if (!this.queued || (this.method !== 'place' && this.method !== 'oneshot') || !slot?.confirmed) return false;
         const [first, ...rest] = this.queued;
         this.queued = null;
         if (!first) return false;
@@ -654,7 +654,7 @@ class MiniCore {
         if (typeof this.bot.write !== 'function') return null;
         // One placed block, no rotation: the command goes into it, or waits for
         // the block to show up when it was just put down.
-        if (this.method === 'place') return this.runPlaced(list);
+        if (this.method === 'place' || this.method === 'oneshot') return this.runPlaced(list);
 
         const cells = this.cells();
         if (!cells.length) return null;
