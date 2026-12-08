@@ -442,29 +442,11 @@ class Core {
         // fill command is written into it on the next pass, once the server has
         // shown the block there.
         if (this.origin.x !== null && mini?.needsFill?.()) {
-            if (mini.method === 'oneshot') {
-                // A one-shot block carries (or receives) the fill command and
-                // runs it itself, then breaks. Use the same placement that
-                // `bot.oneShot.run` uses (retry every cell), with a generous
-                // break delay so a heavy fill has time to execute before the
-                // block is removed.
-                if (!chatOnly) {
-                    mini.spent = true;
-                    const ttl = Math.max(Number(mini.removeMs) || 0, 1000);
-                    const promise = mini.oneShot?.run?.(command, { ttlMs: ttl });
-                    if (promise && typeof promise.then === 'function') {
-                        promise.then(cell => {
-                            if (!cell) {
-                                mini.spent = false;
-                                this.chatFill(command, reason, { force: true });
-                            }
-                        });
-                    }
-                    built = true;
-                    viaMini = true;
-                    mainSent = true;
-                }
-            } else if (mini.method === 'place') {
+            // `oneshot` uses the same packet placement as `place` (single block
+            // from the bot's hand, command written after it appears, broken after
+            // removeMs). It differs only in that it does not keep a slot map: a
+            // broken block is simply gone until the world reports it missing.
+            if (mini.method === 'oneshot' || mini.method === 'place') {
                 // A chat-only refill never writes a packet, and placing is two of
                 // them. The fill still goes out as chat below.
                 if (!chatOnly) {
@@ -490,12 +472,10 @@ class Core {
         // now - a block of the cube, or as chat when nothing is left.
         // The cell that just took the cube's fill is held back for a moment: the
         // fill has to run before anything is written over it.
-        if (mini?.method !== 'oneshot') {
-            if (miniCell) mini.busy?.(miniCell, 500);
-        }
+        if (miniCell) mini.busy?.(miniCell, 500);
 
         const used = miniCell ? new Set([keyOf(miniCell)]) : null;
-        if (mini?.method !== 'oneshot' && (!viaChat || chatOnly)) {
+        if (!viaChat || chatOnly) {
             if (!chatOnly && mini && (usedSurvivor = mini.run(command))) {
                 viaCore = true;
                 viaMini = true;
