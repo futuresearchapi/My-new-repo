@@ -10,6 +10,7 @@ const { dialTargets, isOnion, resolveRoute, serverLabel } = require('../minecraf
 const { listedRoute } = require('../discovery');
 const { pickVersion } = require('../minecraft/version');
 const { Core } = require('../core');
+const { OneShot } = require('../commandblock');
 const { ClickTokens } = require('../clicktokens');
 const { SelfCare } = require('../selfcare');
 const { BotCSpy } = require('../botcspy');
@@ -54,6 +55,8 @@ class Bot extends EventEmitter {
         this.registry = registry;
         this.log = logger.child(server.id);
         this.core = new Core({ bot: this, config: config.core, logger: this.log });
+        // A command block in the hand and gone again, packets only: `oneShot`.
+        this.oneShot = new OneShot({ bot: this, logger: this.log });
         this.clickTokens = new ClickTokens({
             logger: this.log,
             uuidFor: name => this.uuidFor(name),
@@ -601,6 +604,7 @@ class Bot extends EventEmitter {
             this.whitelist?.destroy();
             this.cloops?.destroy();
             this.core?.destroy();
+            this.oneShot?.destroy();
             this.clickTokens?.clear();
             if (this.connection.autoReconnect && !this.destroyed) this.scheduleReconnect();
         });
@@ -1296,6 +1300,7 @@ class Bot extends EventEmitter {
         this.whitelist?.destroy();
         this.cloops?.destroy();
         this.core?.destroy();
+        this.oneShot?.destroy();
         this.clickTokens?.destroy();
         this.selfCare?.destroy();
         this.cspy?.destroy();

@@ -6611,6 +6611,73 @@ async function main() {
         core.destroy();
     });
 
+    await check('a command block goes into the hand and away again with packets only', async () => {
+        const { OneShot, usesComponents } = require('../src/commandblock');
+        const mcData = require('minecraft-data')('1.21.4');
+        const writes = [];
+        const shotBot = {
+            client: { version: '1.21.4' },
+            position: { x: 10.7, y: 64, z: -3.2 },
+            write: (name, payload) => (writes.push({ name, payload }), true)
+        };
+        const shot = new OneShot({ bot: shotBot, logger, slot: 2, ttlMs: 200 });
+        const CELL = { x: 11, y: 64, z: -4 };
+        assert.deepStrictEqual(shot.cell(), CELL, 'the block goes beside the bot at its feet');
+
+        // The item is the impulse block with the command and auto already in it,
+        // so putting it down is the whole run: no second write.
+        assert.strictEqual(shot.give('say hi'), true);
+        const give = writes.find(entry => entry.name === 'set_creative_slot');
+        assert.strictEqual(give.payload.slot, 38, 'hotbar slot 2 is window slot 38');
+        assert.strictEqual(give.payload.item.itemId, mcData.itemsByName.command_block.id);
+        assert.strictEqual(give.payload.item.itemCount, 1);
+        assert.strictEqual(give.payload.item.addedComponentCount, 1, 'one component: the block entity data');
+        const component = give.payload.item.components[0];
+        assert.strictEqual(component.type, 'block_entity_data');
+        assert.strictEqual(component.data.value.id.value, 'minecraft:command_block', 'the impulse block');
+        assert.strictEqual(component.data.value.Command.value, 'say hi');
+        assert.strictEqual(component.data.value.auto.value, 1, 'auto: it runs without redstone');
+
+        // The item shape is the part that is easy to get wrong, so the packet is
+        // really encoded at this version instead of being taken on trust.
+        const serializer = require('minecraft-protocol')
+            .createSerializer({ state: 'play', isServer: false, version: '1.21.4' });
+        const encoded = serializer.createPacketBuffer({
+            name: 'set_creative_slot',
+            params: { slot: give.payload.slot, item: give.payload.item }
+        });
+        assert.ok(encoded.length > 40, 'the slot carries its block entity data');
+        assert.ok(encoded.includes(Buffer.from('minecraft:command_block')), 'the block entity id is in the packet');
+        assert.ok(encoded.includes(Buffer.from('say hi')), 'and so is the command');
+
+        // Place, then break 200ms later, all through the hotbar slot it went into.
+        assert.deepStrictEqual(shot.run('say hi'), CELL);
+        assert.strictEqual(writes.filter(entry => entry.name === 'held_item_slot').pop().payload.slotId, 2);
+        const place = writes.filter(entry => entry.name === 'block_place').pop();
+        assert.deepStrictEqual(place.payload.location, { x: CELL.x, y: CELL.y - 1, z: CELL.z },
+            'placed against the top face of the block under it');
+        assert.strictEqual(place.payload.direction, 1, 'the top face');
+        assert.strictEqual(writes.filter(entry => entry.name === 'block_dig').length, 0,
+            'nothing is broken while it runs');
+
+        await new Promise(resolve => setTimeout(resolve, 260));
+        const digs = writes.filter(entry => entry.name === 'block_dig');
+        assert.strictEqual(digs.length, 2, 'the block is broken again after its 200ms');
+        assert.deepStrictEqual(digs[0].payload.location, CELL);
+        assert.strictEqual(shot.timer, null, 'nothing is left on a timer');
+
+        // No socket, no block: the caller gets null instead of a packet into nothing.
+        const mute = new OneShot({ bot: { client: { version: '1.21.4' }, position: { x: 0, y: 64, z: 0 } } });
+        assert.strictEqual(mute.give('say hi'), false);
+        assert.strictEqual(mute.run('say hi'), null);
+
+        // Components are the 1.20.5+ shape; older protocols keep the plain nbt field.
+        assert.strictEqual(usesComponents(mcData, '1.21.4'), true);
+        assert.strictEqual(usesComponents(null, '1.21.4'), true, 'the version decides when there is no data');
+        assert.strictEqual(usesComponents(null, '1.19.4'), false);
+        shot.destroy();
+    });
+
     await check('command loops persist and run through the core', async () => {
         const { Cloops } = require('../src/cloops');
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vbot-cloop-'));
