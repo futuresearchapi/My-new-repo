@@ -414,6 +414,9 @@ class OneShot {
             if (!this.place(attempt)) continue;
             const landed = await this.waitFor(cell);
             if (!landed) {
+                // The placement did not take (or the block update never came):
+                // break whatever may have landed so it does not stay behind.
+                this.dig(cell);
                 await new Promise(resolve => {
                     const timer = setTimeout(resolve, CELL_GAP_MS);
                     timer.unref?.();
