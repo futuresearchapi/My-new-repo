@@ -613,6 +613,29 @@ class SelfCare {
         }
     }
 
+    // The `config` command changes these while the bot runs. A switch has to
+    // take effect now: the tick below reads the flags on every pass, and
+    // turning self care off stops the timer instead of leaving a quiet loop.
+    applyConfig(config = {}) {
+        if (!config || typeof config !== 'object') return false;
+        this.config = config;
+        this.enabled = config.enabled !== false;
+        this.creative = config.creative !== false;
+        this.commandSpy = config.commandSpy !== false;
+        this.vanish = config.vanish !== false;
+        this.unmute = config.unmute !== false;
+        this.recoverWorld = config.recoverWorld !== false;
+        if (!this.enabled && this.timer) {
+            clearInterval(this.timer);
+            this.timer = null;
+        }
+        if (this.enabled && !this.timer) {
+            this.timer = setInterval(() => this.tick(), TICK_MS);
+            this.timer.unref?.();
+        }
+        return true;
+    }
+
     tick() {
         if (!this.ready || !this.enabled) return;
         // Op is what makes creative and the core possible at all, and it is the
