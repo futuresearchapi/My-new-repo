@@ -720,6 +720,9 @@ async function main() {
     // instead of reading whatever the example happens to hold today.
     config.bot.prefixes = ['v:'];
     config.bot.inGamePrefixes = true;
+    // These tests pin the private replies: a public command still answers only
+    // the player who asked. The broadcast mode is its own switch.
+    config.chat.broadcastPublic = false;
     config.permissions.keys.admin = 'admin-key';
     const permissions = new Permissions({ config, store, logger });
     const uuid = '069a79f4-44e9-4726-a5be-fca90e38aaf5';
