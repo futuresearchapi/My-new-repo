@@ -4984,15 +4984,11 @@ async function main() {
         assert.strictEqual(rememberedChatRefs(ctx), CEILING, 'the new measurement replaces it');
     });
 
-    await check('servercrash names its methods on hover', () => {
+    await check('servercrash keeps its methods out of the help hover', () => {
         const entry = registry.find('servercrash');
         assert.ok(entry, 'servercrash is loaded');
-        const hover = typeof entry.hover === 'function' ? entry.hover() : entry.hover;
-        assert.ok(hover, 'the entry carries a hover');
-        assert.match(hover, /title: /);
-        assert.match(hover, /scoreboard: /);
-        assert.match(hover, /destroy: crash chest, then setblock it to air with destroy/);
-        assert.match(hover, /pkickbig: /);
+        assert.ok(!entry.hover, 'help shows no method explanations');
+        assert.match(entry.usage, /method/, 'the usage still names a method argument');
     });
 
     await check('the client speaks the newest supported version, not the server protocol', () => {
@@ -5499,6 +5495,20 @@ async function main() {
         assert.strictEqual(clicks.handle(`Steve issued server command: ${token}`), true);
         await new Promise(resolve => setTimeout(resolve, 10));
         assert.deepStrictEqual(ran, ['Steve']);
+
+        // The echo line carries the shown name, which may be a nick or a renamed
+        // profile; the account behind it is still the player it was sent to.
+        const accounts = new ClickTokens({
+            logger,
+            uuidFor: () => null,
+            accountFor: name => (String(name).toLowerCase() === 'nickname' ? 'steve' : name)
+        });
+        const nickRan = [];
+        const nickToken = accounts.register('help', player => nickRan.push(player.name), { player: 'Steve' });
+        assert.strictEqual(accounts.handle(`NickName issued server command: ${nickToken}`), true);
+        await new Promise(resolve => setTimeout(resolve, 10));
+        assert.deepStrictEqual(nickRan, ['NickName'], 'a nick of the same account may click');
+        accounts.destroy();
 
         clicks.destroy();
     });

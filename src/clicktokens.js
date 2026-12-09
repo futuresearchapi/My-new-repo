@@ -62,9 +62,16 @@ class ClickTokens {
         // The echo line is stripped of colour and may carry a rank tag, so the
         // stored name is normalised the same way the echo line is parsed.
         const normalizedPlayer = player ? cleanPlayerName(player) : null;
+        // The same account can be shown under a nick or a renamed profile, and
+        // the echo line carries the shown name. Both names are kept so a click
+        // is not refused for a player who is the one it was sent to.
+        const accountOf = normalizedPlayer && this.accountFor
+            ? String(this.accountFor(normalizedPlayer) || normalizedPlayer).toLowerCase()
+            : null;
         this.tokens.set(command, {
             source: String(source || 'unknown').toLowerCase(),
             player: normalizedPlayer ? String(normalizedPlayer).toLowerCase() : null,
+            account: accountOf,
             action,
             createdAt: Date.now()
         });
@@ -145,10 +152,21 @@ class ClickTokens {
             }
 
             // A button sent to one player only answers for that player, so the
-            // name on the echo line cannot be borrowed from someone else.
-            if (entry.player && entry.player !== String(clicker).toLowerCase()) {
-                this.log.warn(`click token for ${entry.player} used by ${clicker}; ignored`);
-                return false;
+            // name on the echo line cannot be borrowed from someone else. The
+            // shown name may be a nick or a renamed profile, so the account is
+            // what the two sides are compared by.
+            if (entry.player) {
+                const clickerName = String(clicker).toLowerCase();
+                const clickerAccount = this.accountFor
+                    ? String(this.accountFor(clicker) || clicker).toLowerCase()
+                    : clickerName;
+                const samePlayer = clickerName === entry.player
+                    || clickerAccount === entry.player
+                    || (entry.account && (clickerName === entry.account || clickerAccount === entry.account));
+                if (!samePlayer) {
+                    this.log.warn(`click token for ${entry.player} used by ${clicker}; ignored`);
+                    return false;
+                }
             }
 
             // A nick is not the account: resolve it so the action runs under the
