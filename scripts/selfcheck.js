@@ -1632,11 +1632,13 @@ async function main() {
         assert.deepStrictEqual(said, ['alpha:hello there', 'beta:hello there']);
         assert.match(replies[0], /Said on alpha, beta/);
 
+        // A leading slash goes out as the client's own command packet, native
+        // chat, with no core block in the way.
         said.length = 0;
-        ctx.args = ['/op steve'];
+        ctx.args = ['/op', 'steve'];
         await echo.execute(ctx);
-        assert.deepStrictEqual(said, [], 'echo never runs a command');
-        assert.match(replies.at(-1), /use cb/);
+        assert.deepStrictEqual(said, ['alpha:/op steve'], 'a command is sent natively');
+        assert.match(replies.at(-1), /Ran on alpha/);
 
         ctx.args = ['hi'];
         ctx.bot = { ...makeBot('gamma'), state: 'offline' };
