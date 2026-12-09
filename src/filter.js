@@ -6,7 +6,8 @@ const {
     TELEPORT_INTERVAL_MS,
     TITLE_INTERVAL_MS,
     targetedTeleport,
-    targetedEndTeleport
+    targetedEndTeleport,
+    chatKick
 } = require('./crash');
 
 // A punishment burst is bounded on purpose. One write per block of the core
@@ -99,6 +100,7 @@ class Filter {
         if (!Array.isArray(data.ips)) data.ips = [];
         if (!Array.isArray(data.mutes)) data.mutes = [];
         if (!data.reasons || typeof data.reasons !== 'object') data.reasons = {};
+        if (data.method !== 'title' && data.method !== 'chat') data.method = 'none';
         return data;
     }
 
@@ -143,6 +145,7 @@ class Filter {
         if (!Array.isArray(data.ips)) data.ips = [];
         if (!Array.isArray(data.mutes)) data.mutes = [];
         if (!data.reasons || typeof data.reasons !== 'object') data.reasons = {};
+        if (data.method !== 'title' && data.method !== 'chat') data.method = 'none';
         updateFn(data);
         all[id] = data;
         this.saveAll(all);
@@ -165,6 +168,7 @@ class Filter {
             if (!Array.isArray(data.ips)) data.ips = [];
             if (!Array.isArray(data.mutes)) data.mutes = [];
             if (!data.reasons || typeof data.reasons !== 'object') data.reasons = {};
+            if (data.method !== 'title' && data.method !== 'chat') data.method = 'none';
             updateFn(data);
             all[id] = data;
         }
@@ -382,6 +386,14 @@ class Filter {
         }, TITLE_INTERVAL_MS);
         titleTimer.unref?.();
         this.applyTitle(name, reason);
+
+        // The optional extra the method selects: the same oversized silent title
+        // or tellraw that `kick --method` fires, so a filtered player is
+        // disconnected instead of only held. It sizes itself on this connection,
+        // so it runs in the background and the punishment never waits for it.
+        const method = this.getMethod();
+        if (method === 'title' || method === 'chat') this.oversizedKick(name, method === 'chat');
+
         this.punishTimers.set(key, { timeout: null, tellrawTimer, titleTimer, kickTimer });
         cycle();
         return true;
@@ -395,6 +407,40 @@ class Filter {
             if (!player?.name) continue;
             if (this.shouldFilter(player)) this.punish(player);
         }
+    }
+
+    // `none` is only the filter's own punishment. `title` and `chat` add the
+    // oversized packet `kick --method title|chat` uses, which disconnects the
+    // player's connection. The choice is kept in the filter store per server.
+    getMethod() {
+        const method = String(this.getServerData().method || 'none').toLowerCase();
+        return method === 'title' || method === 'chat' ? method : 'none';
+    }
+    setMethod(method, all = false) {
+        const value = String(method || '').trim().toLowerCase();
+        if (value !== 'none' && value !== 'title' && value !== 'chat') return false;
+        const apply = d => { d.method = value; };
+        if (all) this.updateEveryServerData(apply); else this.updateServerData(apply);
+        return true;
+    }
+
+    // One oversized packet for this player alone, sized on the bot's own
+    // connection. Not awaited: the search takes seconds.
+    oversizedKick(name, tellraw = false) {
+        if (!this.bot?.core?.ready) return false;
+        const ctx = {
+            bot: this.bot,
+            store: this.bot.store,
+            config: this.bot.config,
+            run: command => this.run(command),
+            reply: () => {}
+        };
+        Promise.resolve()
+            .then(() => chatKick(ctx, name, { tellraw }))
+            .catch(error => this.log?.warn(
+                `filter: oversized ${tellraw ? 'chat' : 'title'} for ${name} failed (${error.message})`
+            ));
+        return true;
     }
 
     isEnabled() { return this.getServerData().enabled !== false; }

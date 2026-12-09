@@ -1323,6 +1323,48 @@ async function main() {
         assert.deepStrictEqual(saved.beta.ips.slice().sort(), expected, '--all reaches every configured server');
     });
 
+    await check('filter keeps its punishment method in the store', async () => {
+        const { Filter } = require('../src/filter');
+        const command = require('../src/commands/filter');
+        const storePath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'vbot-filter-')), 'filter.json');
+        const bot = {
+            id: 'alpha',
+            server: { username: 'vbot' },
+            online: new Map(),
+            core: { ready: true, run: () => true },
+            config: { minecraft: { servers: [{ id: 'alpha' }, { id: 'beta' }] } }
+        };
+        const filter = new Filter({ bot, storePath, logger });
+
+        assert.strictEqual(filter.getMethod(), 'none', 'the filter punishment only, by default');
+
+        const replies = [];
+        await command.execute({
+            args: ['method', 'chat', '--all'],
+            prefix: 'v\\',
+            bot: { filter },
+            reply: text => (replies.push(text), text)
+        });
+        assert.match(replies[0], /Filter method set to chat/);
+        const saved = JSON.parse(fs.readFileSync(storePath, 'utf8'));
+        assert.strictEqual(saved.alpha.method, 'chat', 'saved in this server\'s entry');
+        assert.strictEqual(saved.beta.method, 'chat', '--all writes every server');
+        assert.strictEqual(filter.getMethod(), 'chat');
+
+        await command.execute({
+            args: ['method', 'nope'],
+            prefix: 'v\\',
+            bot: { filter },
+            reply: text => (replies.push(text), text)
+        });
+        assert.match(replies.at(-1), /Unknown method/);
+        assert.strictEqual(filter.getMethod(), 'chat', 'a bad method changes nothing');
+
+        assert.strictEqual(filter.setMethod('title'), true);
+        assert.strictEqual(filter.getMethod(), 'title');
+        filter.destroy();
+    });
+
     await check('kick takes a name, an address, a uuid or a regex', async () => {
         const kick = require('../src/commands/kick');
         const sent = [];

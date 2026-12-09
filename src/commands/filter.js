@@ -24,7 +24,7 @@ module.exports = {
     name: 'filter',
     aliases: ['f'],
     description: 'Manage the player filter',
-    usage: 'filter <on|off|status|list|add|remove|clear|player|uuid|ip|regex|mute|rescan> ... [reason]',
+    usage: 'filter <on|off|status|list|add|remove|clear|method|player|uuid|ip|regex|mute|rescan> ... [reason]',
     level: 'admin',
 
     async execute(ctx) {
@@ -37,7 +37,7 @@ module.exports = {
         if (sub === 'status') {
             const d = f.getServerData();
             return ctx.reply(
-                `filter ${d.enabled !== false ? 'on' : 'off'} | players:${d.players.length} uuids:${d.uuids.length} ips:${d.ips.length} regex:${d.regex ? 'set' : 'none'} mutes:${(d.mutes || []).length}`
+                `filter ${d.enabled !== false ? 'on' : 'off'} | players:${d.players.length} uuids:${d.uuids.length} ips:${d.ips.length} regex:${d.regex ? 'set' : 'none'} mutes:${(d.mutes || []).length} method:${d.method || 'none'}`
             );
         }
 
@@ -49,6 +49,7 @@ module.exports = {
                 `UUIDs: ${d.uuids.length ? d.uuids.join(', ') : '(none)'}\n` +
                 `IPs: ${d.ips.length ? d.ips.join(', ') : '(none)'}\n` +
                 `Mutes: ${(d.mutes || []).length ? (d.mutes || []).join(', ') : '(none)'}\n` +
+                `Method: ${d.method || 'none'}\n` +
                 `Regex: ${d.regex || '(none)'}`
             );
         }
@@ -61,6 +62,20 @@ module.exports = {
         if (sub === 'off') {
             f.off();
             return ctx.reply('Filter disabled.');
+        }
+
+        // How a filtered player is punished beyond the filter's own loop:
+        // `none`, or the oversized silent `title` / `chat` that `kick --method`
+        // uses. The choice is kept in the filter store, so it survives a restart.
+        if (sub === 'method' || sub === 'methods') {
+            const asked = String(args[1] || '').trim().toLowerCase();
+            if (!asked || asked === 'status' || asked === 'show' || asked === 'list') {
+                return ctx.reply(`Filter method: ${f.getMethod()} | methods: none, title, chat`);
+            }
+            const scope = all ? ' on every server' : '';
+            return ctx.reply(f.setMethod(asked, all)
+                ? `Filter method set to ${asked}${scope}.`
+                : `Unknown method "${asked}". Methods: none, title, chat.`);
         }
 
         if (sub === 'rescan' || sub === 'scan') {
