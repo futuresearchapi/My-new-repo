@@ -142,6 +142,9 @@ class MiniCore {
         // missing until the world says something is. Damage clears it again and
         // the next refill places a fresh block.
         this.spent = false;
+        // Cells whose removal was our own doing (the oneshot block running and
+        // being broken again), so the air update that follows is not damage.
+        this.ownRemovals = new Set();
         this.clearTimers = new Map();
         // The cells the server has shown a command block in, by cell.
         this.slots = new Map();
@@ -152,6 +155,7 @@ class MiniCore {
         this.flushedAt = 0;       // when the fill for this cube was last sent
         this.retryUntil = 0;      // a fill that did not land is not repeated before this
         this.broken = false;
+        this.destroyed = false;
     }
 
     // Any cell of the cube the server has shown is up.
@@ -619,6 +623,13 @@ class MiniCore {
 
         if (slot) {
             if (state === AIR) {
+                // Our own removal of a oneshot block is not damage: the block ran
+                // and was broken on purpose, and the air that follows is expected.
+                if (this.ownRemovals.has(key)) {
+                    this.ownRemovals.delete(key);
+                    this.slots.delete(key);
+                    return false;
+                }
                 this.slots.delete(key);
                 this.spent = false;
                 return true;
@@ -752,11 +763,18 @@ class MiniCore {
         const timer = setTimeout(() => {
             this.clearTimers.delete(key);
             if (!this.usable) return;
+            // Mark this removal as our own before digging, so the air update
+            // that follows is not mistaken for damage.
+            this.ownRemovals.add(key);
             this.bot.write?.('block_dig', { status: 0, location: target, face: 1, sequence: this.placeSequence++ });
             this.bot.write?.('block_dig', { status: 1, location: target, face: 1, sequence: this.placeSequence++ });
             this.slots.delete(key);
             if (this.placedAt && sameCell(this.placedAt, target)) this.placedAt = null;
             this.spent = true;
+            // Drop the own-removal marker after a while in case no block update
+            // ever arrives for the cell.
+            const cleanup = setTimeout(() => this.ownRemovals.delete(key), 2000);
+            cleanup.unref?.();
         }, Math.max(0, this.removeMs));
         timer.unref?.();
         this.clearTimers.set(key, timer);
@@ -820,6 +838,7 @@ class MiniCore {
     }
 
     destroy() {
+        this.destroyed = true;
         this.oneShot?.destroy?.();
         this.clearPendingCommands();
         this.slots.clear();

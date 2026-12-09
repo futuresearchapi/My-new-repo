@@ -241,52 +241,21 @@ class OneShot {
         return at ? { x: at.x + 1, y: at.y, z: at.z } : null;
     }
 
-    // Every cell beside the bot worth trying, in the order they are tried. A
-    // cell with nothing under it takes no block, and the spot beside a bot is
-    // not always a spot a block can go, so the next one is asked instead of the
-    // whole thing failing because of where it happens to stand.
+    // The one cell the block goes into. Same place every time, so the check is
+    // one look at one cell instead of a search over many.
     candidates() {
-        const at = this.feet();
-        if (!at) return [];
-        const offsets = [
-            [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1],
-            [1, 0, 1], [-1, 0, 1], [1, 0, -1], [-1, 0, -1],
-            [0, 1, 0], [1, 1, 0], [-1, 1, 0]
-        ];
-        return offsets.map(([dx, dy, dz]) => ({ x: at.x + dx, y: at.y + dy, z: at.z + dz }));
+        const cell = this.cell();
+        return cell ? [cell] : [];
     }
 
-    // The cells beside the feet are where a block is *wanted*, and the empty cell
-    // beside the bot is the first thing tried: its own top face is a surface the
-    // world has whenever there is ground at all, and the block lands level with
-    // the feet where nothing else is standing. Below that, the four side faces of
-    // the block the bot stands on, which put a block into the ground beside it for
-    // a world whose ground beside the bot is missing. Each attempt carries where
-    // to click and which face, and no cell is offered twice.
+    // One block, always in the same place: the cell beside the feet, on the top
+    // face of the block the bot stands on. There is only one check because there
+    // is only one cell, and the same cell is placed, written and broken again, so
+    // a second run is the same block going back down.
     attempts() {
-        const at = this.feet();
-        if (!at) return [];
-        const out = [];
-        const seen = new Set();
-        const add = attempt => {
-            const key = `${attempt.cell.x}:${attempt.cell.y}:${attempt.cell.z}`;
-            if (seen.has(key)) return;
-            seen.add(key);
-            out.push(attempt);
-        };
-        for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]]) {
-            const cell = { x: at.x + dx, y: at.y, z: at.z + dz };
-            add({ cell, click: { x: cell.x, y: cell.y - 1, z: cell.z }, direction: 1 });
-        }
-        const ground = { x: at.x, y: at.y - 1, z: at.z };
-        for (const [dx, dz, direction] of [[1, 0, 5], [-1, 0, 4], [0, 1, 3], [0, -1, 2]]) {
-            add({ cell: { x: at.x + dx, y: at.y - 1, z: at.z + dz }, click: ground, direction });
-        }
-        for (const [dx, dz] of [[0, 0], [1, 0], [-1, 0]]) {
-            const cell = { x: at.x + dx, y: at.y + 1, z: at.z + dz };
-            add({ cell, click: { x: cell.x, y: cell.y - 1, z: cell.z }, direction: 1 });
-        }
-        return out;
+        const cell = this.cell();
+        if (!cell) return [];
+        return [{ cell, click: { x: cell.x, y: cell.y - 1, z: cell.z }, direction: 1 }];
     }
 
     // Resolves true when the server shows a block at the cell, false when it is

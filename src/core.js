@@ -419,9 +419,15 @@ class Core {
             this.log.debug(`core refill (${reason}) skipped, last one was too recent`);
             return false;
         }
-
         const command = this.fillCommand();
         const mini = this.fillItem;
+
+        // An oneshot mini core that has nothing to place does not need a refill
+        // on every command: the fill already rebuilt the area, and running again
+        // would only spin in place.
+        if (!chatOnly && mini?.method === 'oneshot' && reason === 'after-run' && !mini.needsFill?.()) {
+            return false;
+        }
 
         let viaCore = false;
         let viaMini = false;        // the main fill went through one of the cube's own blocks
@@ -444,6 +450,14 @@ class Core {
         if (this.origin.x !== null && mini?.needsFill?.()) {
             if (mini.method === 'oneshot') {
                 if (!chatOnly) {
+                    // A oneshot block that has run is not automatically damage,
+                    // but when the main area is actually in trouble the mini core
+                    // has to be allowed to place again instead of staying spent.
+                    if (reason === 'broken' || reason === 'damaged' || reason === 'mini core damaged' ||
+                        reason === 'startup' || reason === 'manual' ||
+                        !this.ready || !this.survivor()) {
+                        mini.spent = false;
+                    }
                     const ttl = Math.max(Number(mini.removeMs) || 0, Number(mini.oneShot?.ttlMs) || 0, 200);
                     // Retry every second until a block actually takes the command.
                     // A single attempt on join often lands an empty block because
@@ -451,21 +465,21 @@ class Core {
                     let tries = 0;
                     const tryRun = () => {
                         if (!this.enabled || this.bot?.destroyed) return;
-                        if (tries >= 10) {
+                        if (tries >= 30) {
                             mini.spent = false;
                             this.chatFill(command, reason, { force: true });
                             return;
                         }
                         tries += 1;
                         mini.spent = true;
-                        const promise = mini.oneShot?.run?.(command, { ttlMs: ttl });
+                        const promise = this.bot.oneShot?.run?.(command, { ttlMs: ttl });
                         if (promise && typeof promise.then === 'function') {
                             promise.then(cell => {
                                 if (cell) {
                                     // success; stay spent
                                 } else {
                                     mini.spent = false;
-                                    const t = setTimeout(tryRun, 1000);
+                                    const t = setTimeout(tryRun, 2000);
                                     t.unref?.();
                                 }
                             });
@@ -1433,6 +1447,7 @@ class Core {
     // watchdog keeps it filled and the spam refill starts when it was asked to.
     begin() {
         this.started = true;
+        if (!this.fillItem || this.fillItem.destroyed) this.fillItem = this.makeFillItem();
         if (this.origin.x === null) this.reset();
         if (this.origin.x !== null) this.refill('startup');
         this.startWatchdog();
