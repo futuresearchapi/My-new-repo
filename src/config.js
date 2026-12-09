@@ -232,7 +232,12 @@ function defaults() {
         chat: {
             // "auto" trusts unsigned chat until the server proves it signs
             // player chat; true always trusts it; false never does.
-            trustUnsigned: 'auto'
+            trustUnsigned: 'auto',
+            // Public commands (level: public) announce their output to everyone;
+            // trusted and up reply privately to the asker. Off: everything is
+            // private. Kaboom servers can broadcast richer (MiniMessage) output
+            // by setting broadcastMethod to "bcmm".
+            broadcastPublic: true
         },
         // A server that filters bots deops them in a loop instead of kicking
         // them. That many deops in a minute is the filter: the bot leaves, the
@@ -481,6 +486,13 @@ function loadConfig(configPath = process.env.VBOT_CONFIG || path.join(ROOT, 'con
     tor.binary = String(tor.binary || 'tor');
     tor.dataDir = String(tor.dataDir || 'data/tor');
     tor.timeoutMs = Math.max(5000, Number(tor.timeoutMs) || 180000);
+
+    if (!isObject(config.chat)) config.chat = {};
+    const chat = config.chat;
+    chat.trustUnsigned = ['auto', true, false].includes(chat.trustUnsigned)
+        ? chat.trustUnsigned
+        : 'auto';
+    chat.broadcastPublic = chat.broadcastPublic !== false;
 
     const connection = config.minecraft.connection;
     connection.reconnectDelayMs = Math.max(250, Number(connection.reconnectDelayMs) || 3000);
