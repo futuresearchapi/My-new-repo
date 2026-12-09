@@ -4,16 +4,17 @@
 // sends its replies as tellraw, so this is the one command that puts plain text
 // in the server's chat. `--all` says it on every connected server at once.
 //
-// It never runs a command: text that starts with a slash is refused, because
-// commands belong in the core (`cb`) where they are not a chat line.
+// Text that starts with a slash is sent as a chat command: the client writes it
+// as a command packet, the server runs it as this bot. It never goes near the
+// core.
 
 const MAX_CHAT = 256;
 
 module.exports = {
     name: 'echo',
     aliases: ['say'],
-    description: 'Make the bot say something in chat (--all: every server)',
-    usage: 'echo [--all] <message>',
+    description: 'Make the bot say something in chat, or send a /command (--all: every server)',
+    usage: 'echo [--all] <message|/command>',
     level: 'trusted',
 
     async execute(ctx) {
@@ -22,12 +23,12 @@ module.exports = {
         const all = at !== -1;
         if (all) args.splice(at, 1);
 
-        const text = args.join(' ').replace(/\s+/g, ' ').trim();
+        const text = args.join(' ').trim();
         if (!text) return ctx.reply(`Usage: ${ctx.prefix}${this.usage}`);
-        if (text.startsWith('/')) {
-            return ctx.reply('echo sends chat, not commands; use cb for a server command.');
-        }
-        if (text.length > MAX_CHAT) {
+
+        const command = text.startsWith('/');
+        const line = command ? text : text.replace(/\s+/g, ' ');
+        if (!command && line.length > MAX_CHAT) {
             return ctx.reply(`Keep it under ${MAX_CHAT} characters.`);
         }
 
@@ -38,12 +39,12 @@ module.exports = {
         const said = [];
         for (const bot of bots) {
             if (!bot || bot.state !== 'ready' || typeof bot.sendChat !== 'function') continue;
-            if (bot.sendChat(text)) said.push(bot.id || 'this server');
+            if (bot.sendChat(line)) said.push(bot.id || 'this server');
         }
 
         if (!said.length) {
             return ctx.reply(all ? 'No connected server could take it.' : 'This bot is not connected.');
         }
-        return ctx.reply(`Said on ${said.join(', ')}.`);
+        return ctx.reply(`${command ? 'Ran' : 'Said'} on ${said.join(', ')}.`);
     }
 };
