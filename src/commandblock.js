@@ -26,6 +26,10 @@ const CELL_WAIT_MS = 100;         // how long one candidate cell gets to show a 
 const CELL_GAP_MS = 30;          // between one candidate and the next
 const MAX_COMMAND = 32000;      // a command block's own limit
 const AIR = 0;                  // air's block state number in every version
+const RUN_WAIT_MS = 1500;       // time a written command gets to show it ran
+const EARLY_WAIT_MS = 350;      // time an item-carried command gets to run on its own
+const QUERY_TIMEOUT_MS = 300;   // time the server gets to answer an NBT query
+const QUERY_GAP_MS = 100;       // between two NBT queries for the same cell
 
 // The block entity data the item carries. `id` names the block entity the
 // component belongs to; `auto` is what makes an impulse block run by itself.
@@ -82,6 +86,54 @@ function usesComponents(mcd, version) {
     return major > 1 || (major === 1 && minor >= 21);
 }
 
+// The block's NBT comes back typed on 1.20.2+ and plain before that; both are
+// read as plain JS here. Only the fields that say the block ran are needed.
+function simplifyNbt(node) {
+    if (node === null || typeof node !== 'object') return node;
+    if (Array.isArray(node)) return node.map(simplifyNbt);
+    if (typeof node.type === 'string' && 'value' in node) {
+        const value = node.value;
+        if (node.type === 'compound') {
+            const out = {};
+            for (const key of Object.keys(value || {})) out[key] = simplifyNbt(value[key]);
+            return out;
+        }
+        if (node.type === 'list') {
+            const items = value && Array.isArray(value.value) ? value.value : [];
+            const type = value && value.type;
+            return items.map(item => (type === 'compound' && item && typeof item === 'object'
+                ? simplifyNbt({ type: 'compound', value: item })
+                : simplifyNbt(item)));
+        }
+        return value;
+    }
+    return node;
+}
+
+function findKey(node, wanted) {
+    if (!node || typeof node !== 'object') return undefined;
+    if (Object.prototype.hasOwnProperty.call(node, wanted)) return node[wanted];
+    for (const value of Object.values(node)) {
+        const found = findKey(value, wanted);
+        if (found !== undefined) return found;
+    }
+    return undefined;
+}
+
+// What a block's NBT says about the command it holds: whether it has run, and
+// whether the block is even there any more.
+function commandRunInfo(nbt) {
+    const value = simplifyNbt(nbt);
+    if (!value || typeof value !== 'object') return { ran: false, gone: true };
+    const success = findKey(value, 'SuccessCount');
+    const last = findKey(value, 'LastOutput');
+    const command = findKey(value, 'Command');
+    const ran = (typeof success === 'number' && success > 0)
+        || (last !== undefined && last !== null && last !== '' && last !== '{}');
+    const gone = command === undefined && success === undefined && last === undefined;
+    return { ran, gone };
+}
+
 class OneShot {
     constructor({ bot, logger = null, slot = 0, ttlMs = DEFAULT_TTL_MS, command = 'say hi' } = {}) {
         this.bot = bot;
@@ -96,6 +148,65 @@ class OneShot {
         this.carried = false;
         // Cells waiting on an answer from the server, by cell key.
         this.waiting = new Map();
+        // Transaction ids for the NBT queries that read a block's output. They
+        // start well above the core's own numbering so the two never mix.
+        this.queryId = 2_000_000;
+    }
+
+    // The bot can ask a block what it holds only when it has a real client to
+    // catch the answer; a test bot without one cannot read the output.
+    get canQuery() {
+        return Boolean(this.bot?.client && typeof this.bot.client.on === 'function'
+            && typeof this.bot.write === 'function');
+    }
+
+    // Asks the server for the block's NBT and resolves with the raw answer, or
+    // null when the server does not answer. Same route as `runTracked` uses.
+    queryBlock(cell, timeout = QUERY_TIMEOUT_MS) {
+        if (!this.canQuery || !cell) return Promise.resolve(null);
+        const transactionId = this.queryId++;
+        return new Promise(resolve => {
+            const finish = nbt => {
+                clearTimeout(timer);
+                this.bot.client.removeListener?.('nbt_query_response', onResponse);
+                resolve(nbt === undefined ? null : nbt);
+            };
+            const onResponse = packet => {
+                if (!packet || packet.transactionId !== transactionId) return;
+                finish(packet.nbt);
+            };
+            const timer = setTimeout(() => finish(undefined), timeout);
+            timer.unref?.();
+            this.bot.client.on('nbt_query_response', onResponse);
+            let sent = false;
+            try {
+                sent = this.bot.write('query_block_nbt', {
+                    transactionId,
+                    location: { x: Math.floor(cell.x), y: Math.floor(cell.y), z: Math.floor(cell.z) }
+                });
+            } catch {
+                sent = false;
+            }
+            if (sent === false) finish(undefined);
+        });
+    }
+
+    // Whether the block has run its command. True when it ran, false when the
+    // server says it has not, and null when the output cannot be read at all.
+    async waitForRun(cell, timeout = RUN_WAIT_MS) {
+        if (!this.canQuery) return null;
+        const deadline = Date.now() + timeout;
+        while (Date.now() < deadline) {
+            const nbt = await this.queryBlock(cell);
+            if (nbt === null) return null; // the server does not answer queries
+            const info = commandRunInfo(nbt);
+            if (info.ran || info.gone) return true;
+            await new Promise(resolve => {
+                const timer = setTimeout(resolve, QUERY_GAP_MS);
+                timer.unref?.();
+            });
+        }
+        return false;
     }
 
     get version() {
@@ -367,12 +478,11 @@ class OneShot {
 
     // The whole thing: the item, a placement that actually landed, the run, and
     // the break `ttlMs` after it ran. Resolves with the cell the block went into,
-    // or null when no cell beside the bot took a block.
+    // or null when the one cell beside the bot did not take a block.
     //
-    // Cells are tried in turn until one answers. Each one is only waited on for
-    // a moment: the server sends a block update for the cell it took, and air
-    // for one it did not, so a spot with nothing under it costs a quarter of a
-    // second instead of the whole run.
+    // The command is only trusted once the block says it ran: a proxy can drop the
+    // item's own block data, and then the command is written in over the wire. The
+    // break waits for that, so a block is not taken away before its command ran.
     async run(command = this.command, { ttlMs = this.ttlMs } = {}) {
         const attempts = this.attempts();
         if (!attempts.length) return null;
@@ -394,22 +504,37 @@ class OneShot {
                 continue;
             }
 
-            // Where the item could not carry the command, it goes into the block
-            // now; the 200ms starts after that, not after the placement.
-            if (!this.carried && command) {
-                await new Promise(resolve => {
-                    const timer = setTimeout(resolve, WRITE_DELAY_MS);
-                    timer.unref?.();
-                });
+            // The item may hold the command already, but a proxy can drop that
+            // data and leave an empty block. The block is asked what it ran; if
+            // it has not run, the command is written in over the wire.
+            let ran = false;
+            if (this.carried) {
+                ran = await this.waitForRun(cell, EARLY_WAIT_MS) === true;
+            }
+            if (!ran) {
+                if (!this.carried) {
+                    await new Promise(resolve => {
+                        const timer = setTimeout(resolve, WRITE_DELAY_MS);
+                        timer.unref?.();
+                    });
+                }
                 this.write(cell, command);
+                // A server that does not answer queries cannot say the command
+                // ran; the block still gets its time and is broken afterwards.
+                ran = await this.waitForRun(cell, RUN_WAIT_MS) !== false;
             }
 
             this.placedAt = { ...cell };
             if (this.timer) clearTimeout(this.timer);
+            // Break only after the command has had its time to run. When the
+            // output cannot be read, the block still gets its ttl and is then
+            // broken, so the next placement has the cell free.
+            const wait = ran ? Math.max(0, Number(ttlMs) || 0)
+                : Math.max(Number(ttlMs) || 0, RUN_WAIT_MS);
             this.timer = setTimeout(() => {
                 this.timer = null;
                 this.dig(cell);
-            }, Math.max(0, Number(ttlMs) || 0));
+            }, wait);
             this.timer.unref?.();
             return { ...cell };
         }

@@ -52,6 +52,7 @@ function namePartsFor(name) {
 const OWN_CHANGE_MS = 5000;
 const DAMAGE_DELAY_MS = 250;
 const REFILL_SETTLE_MS = 200;
+const ONESHOT_GAP_MS = 150;      // between the break of one oneshot block and the next
 const WATCHDOG_MS = 1000;
 const DEFAULT_SPAM_MS = 150;
 // The server kicks a client that sends too many packets. A punishment is a
@@ -189,6 +190,9 @@ class Core {
         // the `/fill` rebuilding the main area when no core block is left to run
         // it. Commands never go into it.
         this.fillItem = this.makeFillItem();
+        // `oneshot`: one block at the bot's feet, run and broken again in a loop.
+        this.oneshotTimer = null;
+        this.oneshotBusy = false;
         // A server that drops the fill - or one the bot cannot get a block into -
         // leaves nothing to write into. The last path is plain chat, rate-limited
         // so an ignored command cannot become a flood.
@@ -215,9 +219,18 @@ class Core {
         this._lastLog = new Map();
     }
 
+    // Whether the mini core is the bot's single oneshot block instead of a cube.
+    get oneshotMode() {
+        const wanted = String(this.config?.minicore?.method || '').toLowerCase();
+        return wanted === 'oneshot' || wanted === 'one-shot';
+    }
+
     // The bot's own block backend: the mini core, built from the config so the
     // `config` command can build it again with another method.
     makeFillItem() {
+        // The oneshot block is the mini core: the bot's own one block, placed,
+        // run and broken again. There is no cube to build, so no MiniCore.
+        if (this.oneshotMode) return null;
         if (this.config.refill?.item === false) return null;
         return new MiniCore({
             bot: this.bot,
@@ -237,12 +250,21 @@ class Core {
     // changes, so `config core.minicore.method oneshot` takes effect now.
     applyConfig(config = {}) {
         if (!config || typeof config !== 'object') return false;
+        const wasOneshot = this.oneshotMode;
         this.config = config;
         const wanted = String(config.minicore?.method || '').toLowerCase();
         const method = wanted === 'fill' ? 'fill' : (wanted === 'oneshot' || wanted === 'one-shot') ? 'oneshot' : 'place';
-        if (this.fillItem && this.fillItem.method !== method) {
-            this.fillItem.destroy();
+        if ((this.fillItem && this.fillItem.method !== method) || this.oneshotMode !== wasOneshot) {
+            if (this.oneshotTimer) {
+                clearTimeout(this.oneshotTimer);
+                this.oneshotTimer = null;
+            }
+            this.fillItem?.destroy();
             this.fillItem = this.makeFillItem();
+            // Switching the loop on now, mid-run, starts it at once.
+            if (this.oneshotMode && this.started && this.origin.x !== null) {
+                this.refillOneshot(this.fillCommand(), 'manual', { restart: true });
+            }
         }
         return true;
     }
@@ -422,11 +444,10 @@ class Core {
         const command = this.fillCommand();
         const mini = this.fillItem;
 
-        // An oneshot mini core that has nothing to place does not need a refill
-        // on every command: the fill already rebuilt the area, and running again
-        // would only spin in place.
-        if (!chatOnly && mini?.method === 'oneshot' && reason === 'after-run' && !mini.needsFill?.()) {
-            return false;
+        // The oneshot block is the whole mini core: one block beside the bot,
+        // run and broken again in a loop. No cube is built or regenerated.
+        if (!chatOnly && this.oneshotMode) {
+            return this.refillOneshot(command, reason);
         }
 
         let viaCore = false;
@@ -582,6 +603,59 @@ class Core {
             this.markAllAlive();
         }, REFILL_SETTLE_MS).unref?.();
 
+        return true;
+    }
+
+    // The oneshot mini core: one block beside the bot. It is placed, its fill is
+    // written in and run, and it is broken again, then the same block goes back
+    // down. That is the whole loop. The block's output is read back, so it is
+    // only broken once the command has run.
+    refillOneshot(command, reason = 'oneshot', { restart = false } = {}) {
+        if (!this.enabled || !this.refillEnabled || this.bot?.destroyed) return false;
+        const ttl = Math.max(Number(this.config?.minicore?.removeMs) || 0, 200);
+        if (restart && this.oneshotTimer) {
+            clearTimeout(this.oneshotTimer);
+            this.oneshotTimer = null;
+        }
+        if (this.oneshotTimer || this.oneshotBusy) return true; // the loop is already running
+
+        const cycle = () => {
+            this.oneshotTimer = null;
+            if (!this.enabled || !this.refillEnabled || this.bot?.destroyed) return;
+            if (!this.bot?.position) {
+                this.oneshotTimer = setTimeout(cycle, 1000);
+                this.oneshotTimer.unref?.();
+                return;
+            }
+            if (this.oneshotBusy) return;
+            this.oneshotBusy = true;
+
+            const promise = this.bot.oneShot?.run?.(command, { ttlMs: ttl });
+            const after = cell => {
+                this.oneshotBusy = false;
+                if (cell) {
+                    this.ready = true;
+                    this.everReady = true;
+                    this.lastRefillAt = Date.now();
+                    this.refilling = true;
+                    this.graceUntil = Date.now() + REFILL_GRACE_MS;
+                    this.markAllAlive();
+                    setTimeout(() => { this.refilling = false; }, REFILL_SETTLE_MS).unref?.();
+                }
+                if (reason === 'startup' || reason === 'manual') {
+                    this.log.info(`core refill (${reason}) via its own command block`);
+                }
+                // The block is broken `ttl` after it ran. The next one goes down
+                // after a short gap; a miss waits longer and is tried again.
+                const wait = cell ? ttl + ONESHOT_GAP_MS : 1000;
+                this.oneshotTimer = setTimeout(cycle, Math.max(wait, 0));
+                this.oneshotTimer.unref?.();
+            };
+            if (promise && typeof promise.then === 'function') promise.then(after);
+            else after(null);
+        };
+
+        cycle();
         return true;
     }
 
@@ -1668,6 +1742,11 @@ class Core {
         this.joining = false;
         this.joinTarget = null;
         this.positionTries = 0;
+        if (this.oneshotTimer) {
+            clearTimeout(this.oneshotTimer);
+            this.oneshotTimer = null;
+        }
+        this.oneshotBusy = false;
         if (this.afterRunTimer) {
             clearTimeout(this.afterRunTimer);
             this.afterRunTimer = null;
