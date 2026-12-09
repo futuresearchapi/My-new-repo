@@ -1302,6 +1302,22 @@ class Bot extends EventEmitter {
         return true;
     }
 
+    // A short sound for one player, and only that player: a command that answers
+    // success, failure or an unknown command. It runs at the player's own
+    // position, so it is heard wherever they are, and it goes through the core
+    // like any other command. It is never sent as chat, so a public broadcast
+    // does not leak it.
+    playSound(kind, target) {
+        const name = String(target ?? '').trim();
+        // Only a plain account name is a safe selector here.
+        if (!/^[A-Za-z0-9_]{1,16}$/.test(name)) return false;
+        const sound = kind === 'failed' ? 'minecraft:block.note_block.bass'
+            : kind === 'unknown' ? 'minecraft:block.note_block.bit'
+            : 'minecraft:block.note_block.pling';
+        const volume = kind === 'failed' ? 5 : 1;
+        return this.chat(`/execute at ${name} run playsound ${sound} master ${name} ~ ~ ~ ${volume} 1`);
+    }
+
     scheduleReconnect() {
         if (this.destroyed || this.reconnectTimer) return;
         const { reconnectDelayMs, maxReconnectDelayMs, maxAttempts } = this.connection;

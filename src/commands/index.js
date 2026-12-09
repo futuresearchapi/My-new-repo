@@ -185,7 +185,17 @@ class CommandRegistry {
             return this.reply(bot, parsed.username, text, command?.name || label, parsed.seenName, replyTarget);
         };
 
+        // A sound for the player who asked, and only them, even when the text of
+        // a public command went to everyone. It is a server command, so it never
+        // becomes bot chat.
+        const play = kind => {
+            if (quiet) return;
+            if (typeof bot.playSound !== 'function') return;
+            try { bot.playSound(kind, parsed.username); } catch { /* a sound is never fatal */ }
+        };
+
         if (!command) {
+            play('unknown');
             reply(`Unknown command "${label}". Try ${prefix}help`);
             return true;
         }
@@ -289,10 +299,12 @@ class CommandRegistry {
                     : real === false
                         ? ' (this is not a chat message, so your rank is not used)'
                         : '';
+                play('failed');
                 reply(`${command.name} needs a ${levelName(command.level)} token: ${prefix}${command.name} <token> ...${why}`);
                 return true;
             }
             if (granted < command.level) {
+                play('failed');
                 reply(`That token is ${levelName(granted)}; ${command.name} needs ${levelName(command.level)}.`);
                 return true;
             }
@@ -340,9 +352,11 @@ class CommandRegistry {
 
         try {
             await command.execute(ctx);
+            play('success');
         } catch (error) {
             const reason = error?.stack || error?.message || String(error);
             this.logger.error(`command ${command.name} failed: ${reason}`);
+            play('failed');
             reply(`Command failed: ${reason}`);
         }
         return true;
