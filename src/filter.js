@@ -37,6 +37,15 @@ function isIp(str) {
     return /^\d{1,3}(\.\d{1,3}){3}$/.test(String(str || '').trim());
 }
 
+// The extra the `--method` flag picks for one filtered target: the filter's own
+// punishment (`none`), or the oversized silent `title` / `chat` that
+// `kick --method` fires. Anything else is not a method.
+function normaliseMethod(method) {
+    const value = String(method || '').trim().toLowerCase();
+    if (value === 'none' || value === 'title' || value === 'chat') return value;
+    return null;
+}
+
 class Filter {
     constructor({ bot, storePath, logger }) {
         this.bot = bot;
@@ -100,7 +109,7 @@ class Filter {
         if (!Array.isArray(data.ips)) data.ips = [];
         if (!Array.isArray(data.mutes)) data.mutes = [];
         if (!data.reasons || typeof data.reasons !== 'object') data.reasons = {};
-        if (data.method !== 'title' && data.method !== 'chat') data.method = 'none';
+        if (!data.methods || typeof data.methods !== 'object' || Array.isArray(data.methods)) data.methods = {};
         return data;
     }
 
@@ -145,7 +154,7 @@ class Filter {
         if (!Array.isArray(data.ips)) data.ips = [];
         if (!Array.isArray(data.mutes)) data.mutes = [];
         if (!data.reasons || typeof data.reasons !== 'object') data.reasons = {};
-        if (data.method !== 'title' && data.method !== 'chat') data.method = 'none';
+        if (!data.methods || typeof data.methods !== 'object' || Array.isArray(data.methods)) data.methods = {};
         updateFn(data);
         all[id] = data;
         this.saveAll(all);
@@ -168,7 +177,7 @@ class Filter {
             if (!Array.isArray(data.ips)) data.ips = [];
             if (!Array.isArray(data.mutes)) data.mutes = [];
             if (!data.reasons || typeof data.reasons !== 'object') data.reasons = {};
-            if (data.method !== 'title' && data.method !== 'chat') data.method = 'none';
+            if (!data.methods || typeof data.methods !== 'object' || Array.isArray(data.methods)) data.methods = {};
             updateFn(data);
             all[id] = data;
         }
@@ -387,11 +396,12 @@ class Filter {
         titleTimer.unref?.();
         this.applyTitle(name, reason);
 
-        // The optional extra the method selects: the same oversized silent title
-        // or tellraw that `kick --method` fires, so a filtered player is
-        // disconnected instead of only held. It sizes itself on this connection,
-        // so it runs in the background and the punishment never waits for it.
-        const method = this.getMethod();
+        // The optional extra this target's `--method` selected: the same
+        // oversized silent title or tellraw that `kick --method` fires, so the
+        // player is disconnected instead of only held. It sizes itself on this
+        // connection, so it runs in the background and the punishment never
+        // waits for it.
+        const method = this.methodFor(player);
         if (method === 'title' || method === 'chat') this.oversizedKick(name, method === 'chat');
 
         this.punishTimers.set(key, { timeout: null, tellrawTimer, titleTimer, kickTimer });
@@ -409,17 +419,41 @@ class Filter {
         }
     }
 
-    // `none` is only the filter's own punishment. `title` and `chat` add the
-    // oversized packet `kick --method title|chat` uses, which disconnects the
-    // player's connection. The choice is kept in the filter store per server.
-    getMethod() {
-        const method = String(this.getServerData().method || 'none').toLowerCase();
-        return method === 'title' || method === 'chat' ? method : 'none';
+    // The store keeps one method per target, not one per server: `filter add
+    // steve --method chat` gives steve the oversized tellraw and leaves every
+    // other filtered player on the filter's own punishment. A name, a UUID and
+    // an IP each have their own key; the first one this player has wins.
+    methodKey(target) {
+        const text = String(target || '').trim();
+        if (!text) return null;
+        if (isUuid(text)) return text.toLowerCase().replace(/-/g, '');
+        if (isIp(text)) return text;
+        return cleanName(text);
     }
-    setMethod(method, all = false) {
-        const value = String(method || '').trim().toLowerCase();
-        if (value !== 'none' && value !== 'title' && value !== 'chat') return false;
-        const apply = d => { d.method = value; };
+
+    methodFor(player) {
+        const methods = this.getServerData().methods || {};
+        const keys = [];
+        const uuid = String(player?.uuid || '').trim().toLowerCase();
+        if (uuid) keys.push(uuid.replace(/-/g, ''), uuid);
+        const name = cleanName(player?.name || player?.username);
+        if (name) keys.push(name);
+        for (const ip of this.playerIps(player)) keys.push(String(ip).trim());
+        for (const key of keys) {
+            const method = normaliseMethod(methods[key]);
+            if (method && method !== 'none') return method;
+        }
+        return 'none';
+    }
+
+    setMethod(target, method, all = false) {
+        const key = this.methodKey(target);
+        const value = normaliseMethod(method);
+        if (!key || !value) return false;
+        const apply = d => {
+            if (value === 'none') delete d.methods[key];
+            else d.methods[key] = value;
+        };
         if (all) this.updateEveryServerData(apply); else this.updateServerData(apply);
         return true;
     }
@@ -447,12 +481,18 @@ class Filter {
     on() { this.updateServerData(d => { d.enabled = true; }); this.sweep(); return true; }
     off() { this.updateServerData(d => { d.enabled = false; }); return true; }
 
-    addPlayer(name, reason, all = false) {
+    addPlayer(name, reason, all = false, method = null) {
         const n = cleanName(name); if (!n) return false; let ok = false;
         const text = String(reason || '').trim();
+        const asked = method === null || method === undefined ? null : normaliseMethod(method);
+        if ((method !== null && method !== undefined) && !asked) return false;
         const apply = d => {
             if (!d.players.includes(n)) { d.players.push(n); ok = true; }
             if (text) d.reasons[n] = text; else delete d.reasons[n];
+            if (asked) {
+                if (asked === 'none') { if (d.methods[n]) { delete d.methods[n]; ok = true; } }
+                else if (d.methods[n] !== asked) { d.methods[n] = asked; ok = true; }
+            }
         };
         if (all) this.updateEveryServerData(apply); else this.updateServerData(apply);
         if (ok) this.sweep(); return ok;
@@ -462,53 +502,90 @@ class Filter {
         this.updateServerData(d => {
             const i = d.players.indexOf(n); if (i !== -1) { d.players.splice(i, 1); ok = true; }
             delete d.reasons[n];
+            delete d.methods[n];
         });
         return ok;
     }
     listPlayers() { return this.getServerData().players; }
-    clearPlayers() { this.updateServerData(d => { d.players = []; d.reasons = {}; }); return true; }
+    clearPlayers() {
+        this.updateServerData(d => {
+            d.players = []; d.reasons = {};
+            for (const key of Object.keys(d.methods)) if (!isUuid(key) && !isIp(key)) delete d.methods[key];
+        });
+        return true;
+    }
 
-    addUUID(uuid, reason, all = false) {
+    addUUID(uuid, reason, all = false, method = null) {
         uuid = String(uuid || '').trim(); if (!isUuid(uuid)) return false; let ok = false;
         const text = String(reason || '').trim();
+        const key = this.methodKey(uuid);
+        const asked = method === null || method === undefined ? null : normaliseMethod(method);
+        if ((method !== null && method !== undefined) && !asked) return false;
         const apply = d => {
             if (!d.uuids.includes(uuid)) { d.uuids.push(uuid); ok = true; }
             if (text) d.reasons[uuid] = text; else delete d.reasons[uuid];
+            if (asked) {
+                if (asked === 'none') { if (d.methods[key]) { delete d.methods[key]; ok = true; } }
+                else if (d.methods[key] !== asked) { d.methods[key] = asked; ok = true; }
+            }
         };
         if (all) this.updateEveryServerData(apply); else this.updateServerData(apply);
         if (ok) this.sweep(); return ok;
     }
     removeUUID(uuid) {
         uuid = String(uuid || '').trim(); let ok = false;
+        const key = this.methodKey(uuid);
         this.updateServerData(d => {
             const i = d.uuids.indexOf(uuid); if (i !== -1) { d.uuids.splice(i, 1); ok = true; }
             delete d.reasons[uuid];
+            delete d.methods[key];
         });
         return ok;
     }
     listUUIDs() { return this.getServerData().uuids; }
-    clearUUIDs() { this.updateServerData(d => { d.uuids = []; d.reasons = {}; }); return true; }
+    clearUUIDs() {
+        this.updateServerData(d => {
+            d.uuids = []; d.reasons = {};
+            for (const key of Object.keys(d.methods)) if (isUuid(key)) delete d.methods[key];
+        });
+        return true;
+    }
 
-    addIP(ip, reason, all = false) {
+    addIP(ip, reason, all = false, method = null) {
         ip = String(ip || '').trim(); if (!ip) return false; let ok = false;
         const text = String(reason || '').trim();
+        const key = this.methodKey(ip);
+        const asked = method === null || method === undefined ? null : normaliseMethod(method);
+        if ((method !== null && method !== undefined) && !asked) return false;
         const apply = d => {
             if (!d.ips.includes(ip)) { d.ips.push(ip); ok = true; }
             if (text) d.reasons[ip] = text; else delete d.reasons[ip];
+            if (asked) {
+                if (asked === 'none') { if (d.methods[key]) { delete d.methods[key]; ok = true; } }
+                else if (d.methods[key] !== asked) { d.methods[key] = asked; ok = true; }
+            }
         };
         if (all) this.updateEveryServerData(apply); else this.updateServerData(apply);
         if (ok) this.sweep(); return ok;
     }
     removeIP(ip) {
         ip = String(ip || '').trim(); let ok = false;
+        const key = this.methodKey(ip);
         this.updateServerData(d => {
             const i = d.ips.indexOf(ip); if (i !== -1) { d.ips.splice(i, 1); ok = true; }
             delete d.reasons[ip];
+            delete d.methods[key];
         });
         return ok;
     }
     listIPs() { return this.getServerData().ips; }
-    clearIPs() { this.updateServerData(d => { d.ips = []; d.reasons = {}; }); return true; }
+    clearIPs() {
+        this.updateServerData(d => {
+            d.ips = []; d.reasons = {};
+            for (const key of Object.keys(d.methods)) if (isIp(key)) delete d.methods[key];
+        });
+        return true;
+    }
 
     setRegex(regex) {
         let ok = false;
@@ -551,6 +628,7 @@ class Filter {
             d.regex = null;
             d.mutes = [];
             d.reasons = {};
+            d.methods = {};
         });
         return true;
     }

@@ -20,24 +20,57 @@ function splitAll(input) {
     return { args: list, all: true };
 }
 
+// `--method` works like `kick --method`: it is written on the line that adds a
+// target, not saved as a setting for the whole server. The flag is taken out
+// wherever it sits, so the reason keeps its words and order.
+function splitMethod(input) {
+    const list = [...input];
+    let method = null;
+    for (let i = 0; i < list.length; i += 1) {
+        const arg = String(list[i]);
+        if (arg === '--method' || arg === '-m') {
+            method = String(list[i + 1] ?? '').trim().toLowerCase();
+            list.splice(i, 2);
+            i -= 1;
+            continue;
+        }
+        if (arg.startsWith('--method=')) {
+            method = arg.slice('--method='.length).trim().toLowerCase();
+            list.splice(i, 1);
+            i -= 1;
+        }
+    }
+    return { args: list, method };
+}
+
+const METHODS = ['none', 'title', 'chat'];
+
+function methodTag(method) {
+    return method ? ` [method ${method}]` : '';
+}
+
 module.exports = {
     name: 'filter',
     aliases: ['f'],
     description: 'Manage the player filter',
-    usage: 'filter <on|off|status|list|add|remove|clear|method|player|uuid|ip|regex|mute|rescan> ... [reason]',
+    usage: 'filter <on|off|status|list|add|remove|clear|player|uuid|ip|regex|mute|rescan> ... [reason] [--method none|title|chat] [--all]',
     level: 'admin',
 
     async execute(ctx) {
         const f = ctx.bot.filter;
         if (!f) return ctx.reply('Filter is not available.');
 
-        const { args, all } = splitAll(ctx.args);
+        const { args: allArgs, all } = splitAll(ctx.args);
+        const { args, method } = splitMethod(allArgs);
+        if (method !== null && !METHODS.includes(method)) {
+            return ctx.reply(`Unknown method "${method}". Methods: ${METHODS.join(', ')}.`);
+        }
         const sub = String(args[0] || 'status').toLowerCase();
 
         if (sub === 'status') {
             const d = f.getServerData();
             return ctx.reply(
-                `filter ${d.enabled !== false ? 'on' : 'off'} | players:${d.players.length} uuids:${d.uuids.length} ips:${d.ips.length} regex:${d.regex ? 'set' : 'none'} mutes:${(d.mutes || []).length} method:${d.method || 'none'}`
+                `filter ${d.enabled !== false ? 'on' : 'off'} | players:${d.players.length} uuids:${d.uuids.length} ips:${d.ips.length} regex:${d.regex ? 'set' : 'none'} mutes:${(d.mutes || []).length} methods:${Object.entries(d.methods || {}).map(([key, value]) => `${key}=${value}`).join(', ') || 'none'}`
             );
         }
 
@@ -49,7 +82,7 @@ module.exports = {
                 `UUIDs: ${d.uuids.length ? d.uuids.join(', ') : '(none)'}\n` +
                 `IPs: ${d.ips.length ? d.ips.join(', ') : '(none)'}\n` +
                 `Mutes: ${(d.mutes || []).length ? (d.mutes || []).join(', ') : '(none)'}\n` +
-                `Method: ${d.method || 'none'}\n` +
+                `Methods: ${Object.entries(d.methods || {}).map(([key, value]) => `${key}=${value}`).join(', ') || '(none)'}\n` +
                 `Regex: ${d.regex || '(none)'}`
             );
         }
@@ -64,18 +97,17 @@ module.exports = {
             return ctx.reply('Filter disabled.');
         }
 
-        // How a filtered player is punished beyond the filter's own loop:
-        // `none`, or the oversized silent `title` / `chat` that `kick --method`
-        // uses. The choice is kept in the filter store, so it survives a restart.
+        // `--method` on a line that adds a target, or on a line that sets one
+        // that is already filtered: the choice belongs to that target alone.
         if (sub === 'method' || sub === 'methods') {
-            const asked = String(args[1] || '').trim().toLowerCase();
-            if (!asked || asked === 'status' || asked === 'show' || asked === 'list') {
-                return ctx.reply(`Filter method: ${f.getMethod()} | methods: none, title, chat`);
-            }
+            const target = String(args[1] || '').trim();
+            const asked = String(args[2] || '').trim().toLowerCase();
+            if (!target) return ctx.reply(`Usage: ${ctx.prefix}filter add <target> --method ${METHODS.join('|')}`);
+            if (!METHODS.includes(asked)) return ctx.reply(`Unknown method "${asked}". Methods: ${METHODS.join(', ')}.`);
             const scope = all ? ' on every server' : '';
-            return ctx.reply(f.setMethod(asked, all)
-                ? `Filter method set to ${asked}${scope}.`
-                : `Unknown method "${asked}". Methods: none, title, chat.`);
+            return ctx.reply(f.setMethod(target, asked, all)
+                ? `Filter method for ${target} set to ${asked}${scope}.`
+                : `Could not set the method for ${target}.`);
         }
 
         if (sub === 'rescan' || sub === 'scan') {
@@ -108,14 +140,15 @@ module.exports = {
             const target = String(args[1] || '').trim();
             const reason = args.slice(2).join(' ').trim();
             const scope = all ? ' on every server' : '';
-            if (!target) return ctx.reply(`Usage: ${ctx.prefix}filter add <player|uuid|ip> [reason] [--all]`);
+            const tag = methodTag(method);
+            if (!target) return ctx.reply(`Usage: ${ctx.prefix}filter add <player|uuid|ip> [reason] [--method ${METHODS.join('|')}] [--all]`);
             if (isUuid(target)) {
-                return ctx.reply(f.addUUID(target, reason, all) ? `Added filtered UUID ${target}${scope}` : `Could not add UUID ${target}.`);
+                return ctx.reply(f.addUUID(target, reason, all, method) ? `Added filtered UUID ${target}${scope}${tag}` : `Could not add UUID ${target}.`);
             }
             if (isIp(target)) {
-                return ctx.reply(f.addIP(target, reason, all) ? `Added filtered IP ${target}${scope}` : `Could not add IP ${target}.`);
+                return ctx.reply(f.addIP(target, reason, all, method) ? `Added filtered IP ${target}${scope}${tag}` : `Could not add IP ${target}.`);
             }
-            return ctx.reply(f.addPlayer(target, reason, all) ? `Added filtered player ${cleanName(target)}${scope}` : `Could not add player ${target}.`);
+            return ctx.reply(f.addPlayer(target, reason, all, method) ? `Added filtered player ${cleanName(target)}${scope}${tag}` : `Could not add player ${target}.`);
         }
 
         if (sub === 'remove' || sub === 'del' || sub === 'delete') {
@@ -136,9 +169,9 @@ module.exports = {
         if (sub === 'add-uuid' || sub === 'adduuid') {
             const v = String(args[1] || '').trim();
             const reason = args.slice(2).join(' ').trim();
-            if (!v) return ctx.reply(`Usage: ${ctx.prefix}filter add-uuid <uuid> [reason] [--all]`);
+            if (!v) return ctx.reply(`Usage: ${ctx.prefix}filter add-uuid <uuid> [reason] [--method ${METHODS.join('|')}] [--all]`);
             const scope = all ? ' on every server' : '';
-            return ctx.reply(f.addUUID(v, reason, all) ? `Added filtered UUID ${v}${scope}` : `Could not add UUID ${v}.`);
+            return ctx.reply(f.addUUID(v, reason, all, method) ? `Added filtered UUID ${v}${scope}${methodTag(method)}` : `Could not add UUID ${v}.`);
         }
         if (sub === 'remove-uuid' || sub === 'removeuuid') {
             const v = args.slice(1).join(' ').trim();
@@ -152,16 +185,16 @@ module.exports = {
             const v = String(args[1] || '').trim();
             const reason = args.slice(2).join(' ').trim();
             const scope = all ? ' on every server' : '';
-            if (!v) return ctx.reply(`Usage: ${ctx.prefix}filter add-ip <ip|player> [reason] [--all]`);
+            if (!v) return ctx.reply(`Usage: ${ctx.prefix}filter add-ip <ip|player> [reason] [--method ${METHODS.join('|')}] [--all]`);
             if (!isIp(v)) {
                 const ips = f.ipsFor(v);
                 if (!ips.length) return ctx.reply(`No known IPs for ${v}.`);
-                const added = ips.filter(ip => f.addIP(ip, reason, all));
+                const added = ips.filter(ip => f.addIP(ip, reason, all, method));
                 return ctx.reply(added.length
-                    ? `Added ${added.length} IP(s) for ${v}${scope}: ${added.join(', ')}`
+                    ? `Added ${added.length} IP(s) for ${v}${scope}${methodTag(method)}: ${added.join(', ')}`
                     : `Those IPs are already filtered: ${ips.join(', ')}`);
             }
-            return ctx.reply(f.addIP(v, reason, all) ? `Added filtered IP ${v}${scope}` : `Could not add IP ${v}.`);
+            return ctx.reply(f.addIP(v, reason, all, method) ? `Added filtered IP ${v}${scope}${methodTag(method)}` : `Could not add IP ${v}.`);
         }
         if (sub === 'remove-ip' || sub === 'removeip') {
             const v = args.slice(1).join(' ').trim();
@@ -198,9 +231,9 @@ module.exports = {
             if (op === 'add') {
                 const v = String(args[2] || '').trim();
                 const reason = args.slice(3).join(' ').trim();
-                if (!v) return ctx.reply(`Usage: ${ctx.prefix}filter player add <name> [reason] [--all]`);
+                if (!v) return ctx.reply(`Usage: ${ctx.prefix}filter player add <name> [reason] [--method ${METHODS.join('|')}] [--all]`);
                 const scope = all ? ' on every server' : '';
-                return ctx.reply(f.addPlayer(v, reason, all) ? `Added filtered player ${cleanName(v)}${scope}` : 'Not added.');
+                return ctx.reply(f.addPlayer(v, reason, all, method) ? `Added filtered player ${cleanName(v)}${scope}${methodTag(method)}` : 'Not added.');
             }
             if (op === 'remove' || op === 'del' || op === 'delete') {
                 const v = args.slice(2).join(' ').trim();
@@ -219,9 +252,9 @@ module.exports = {
             if (op === 'add') {
                 const v = String(args[2] || '').trim();
                 const reason = args.slice(3).join(' ').trim();
-                if (!v) return ctx.reply(`Usage: ${ctx.prefix}filter uuid add <uuid> [reason] [--all]`);
+                if (!v) return ctx.reply(`Usage: ${ctx.prefix}filter uuid add <uuid> [reason] [--method ${METHODS.join('|')}] [--all]`);
                 const scope = all ? ' on every server' : '';
-                return ctx.reply(f.addUUID(v, reason, all) ? `Added filtered UUID ${v}${scope}` : 'Not added.');
+                return ctx.reply(f.addUUID(v, reason, all, method) ? `Added filtered UUID ${v}${scope}${methodTag(method)}` : 'Not added.');
             }
             if (op === 'remove' || op === 'del' || op === 'delete') {
                 const v = args.slice(2).join(' ').trim();
@@ -241,16 +274,16 @@ module.exports = {
                 const v = String(args[2] || '').trim();
                 const reason = args.slice(3).join(' ').trim();
                 const scope = all ? ' on every server' : '';
-                if (!v) return ctx.reply(`Usage: ${ctx.prefix}filter ip add <ip|player> [reason] [--all]`);
+                if (!v) return ctx.reply(`Usage: ${ctx.prefix}filter ip add <ip|player> [reason] [--method ${METHODS.join('|')}] [--all]`);
                 if (!isIp(v)) {
                     const ips = f.ipsFor(v);
                     if (!ips.length) return ctx.reply(`No known IPs for ${v}.`);
-                    const added = ips.filter(ip => f.addIP(ip, reason, all));
+                    const added = ips.filter(ip => f.addIP(ip, reason, all, method));
                     return ctx.reply(added.length
-                        ? `Added ${added.length} IP(s) for ${v}${scope}: ${added.join(', ')}`
+                        ? `Added ${added.length} IP(s) for ${v}${scope}${methodTag(method)}: ${added.join(', ')}`
                         : `Those IPs are already filtered: ${ips.join(', ')}`);
                 }
-                return ctx.reply(f.addIP(v, reason, all) ? `Added filtered IP ${v}${scope}` : 'Not added.');
+                return ctx.reply(f.addIP(v, reason, all, method) ? `Added filtered IP ${v}${scope}${methodTag(method)}` : 'Not added.');
             }
             if (op === 'remove' || op === 'del' || op === 'delete') {
                 const v = args.slice(2).join(' ').trim();

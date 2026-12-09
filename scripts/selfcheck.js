@@ -1323,7 +1323,7 @@ async function main() {
         assert.deepStrictEqual(saved.beta.ips.slice().sort(), expected, '--all reaches every configured server');
     });
 
-    await check('filter keeps its punishment method in the store', async () => {
+    await check('filter keeps each target\'s punishment method in the store', async () => {
         const { Filter } = require('../src/filter');
         const command = require('../src/commands/filter');
         const storePath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'vbot-filter-')), 'filter.json');
@@ -1335,33 +1335,40 @@ async function main() {
             config: { minecraft: { servers: [{ id: 'alpha' }, { id: 'beta' }] } }
         };
         const filter = new Filter({ bot, storePath, logger });
+        filter.sweep = () => true;
 
-        assert.strictEqual(filter.getMethod(), 'none', 'the filter punishment only, by default');
+        assert.strictEqual(filter.methodFor({ name: 'steve' }), 'none', 'the filter punishment only, by default');
 
         const replies = [];
-        await command.execute({
-            args: ['method', 'chat', '--all'],
+        const run = args => command.execute({
+            args,
             prefix: 'v\\',
             bot: { filter },
             reply: text => (replies.push(text), text)
         });
-        assert.match(replies[0], /Filter method set to chat/);
-        const saved = JSON.parse(fs.readFileSync(storePath, 'utf8'));
-        assert.strictEqual(saved.alpha.method, 'chat', 'saved in this server\'s entry');
-        assert.strictEqual(saved.beta.method, 'chat', '--all writes every server');
-        assert.strictEqual(filter.getMethod(), 'chat');
 
-        await command.execute({
-            args: ['method', 'nope'],
-            prefix: 'v\\',
-            bot: { filter },
-            reply: text => (replies.push(text), text)
-        });
+        await run(['add', 'steve', '--method', 'chat', '--all']);
+        assert.match(replies.at(-1), /Added filtered player steve .*\[method chat\]/);
+        let saved = JSON.parse(fs.readFileSync(storePath, 'utf8'));
+        assert.strictEqual(saved.alpha.methods.steve, 'chat', 'saved for this target');
+        assert.strictEqual(saved.beta.methods.steve, 'chat', '--all writes every server');
+        assert.strictEqual(filter.methodFor({ name: 'steve' }), 'chat');
+
+        await run(['add', 'alex', '--method=title']);
+        saved = JSON.parse(fs.readFileSync(storePath, 'utf8'));
+        assert.strictEqual(saved.alpha.methods.alex, 'title', 'one target, one method');
+        assert.strictEqual(saved.beta.methods && saved.beta.methods.alex, undefined, 'no --all, no second server');
+        assert.strictEqual(filter.methodFor({ name: 'steve' }), 'chat', 'steve keeps his own method');
+
+        await run(['method', 'steve', 'none']);
+        assert.strictEqual(filter.methodFor({ name: 'steve' }), 'none', 'none takes the extra away');
+
+        await run(['add', 'bob', '--method', 'nope']);
         assert.match(replies.at(-1), /Unknown method/);
-        assert.strictEqual(filter.getMethod(), 'chat', 'a bad method changes nothing');
 
-        assert.strictEqual(filter.setMethod('title'), true);
-        assert.strictEqual(filter.getMethod(), 'title');
+        await run(['remove', 'alex']);
+        saved = JSON.parse(fs.readFileSync(storePath, 'utf8'));
+        assert.strictEqual(saved.alpha.methods && saved.alpha.methods.alex, undefined, 'the method goes with the target');
         filter.destroy();
     });
 
