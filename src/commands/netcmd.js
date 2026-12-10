@@ -15,7 +15,7 @@ module.exports = {
     async execute(ctx) {
         const id = String(ctx.args[0] || '').trim().toLowerCase();
         const command = ctx.args.slice(1).join(' ').trim().replace(/^\/+/, '');
-        if (!id || !command) return ctx.reply(`Usage: ${ctx.prefix}${this.usage}`);
+        if (!id || !command) return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
 
         if (!(ctx.bots instanceof Map) || !ctx.bots.size) {
             return ctx.reply('No servers configured.');

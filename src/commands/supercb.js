@@ -18,7 +18,7 @@ module.exports = {
     async execute(ctx) {
         const bot = ctx.bot;
         let template = String(ctx.argString ?? '').trim().replace(/^\/+/, '');
-        if (!template) return ctx.reply(`Usage: ${ctx.prefix}${this.usage}`);
+        if (!template) return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
 
         const online = bot.online instanceof Map ? [...bot.online.values()] : [];
         const self = cleanName(bot.server?.username);
@@ -37,7 +37,7 @@ module.exports = {
             template = template.replace(/\$regex:\S+/i, '').replace(/\s+/g, ' ').trim();
             players = players.filter(player => pattern.test(player.name));
             if (!players.length) return ctx.reply(`Nobody online matches $regex:${filter[1]}.`);
-            if (!template) return ctx.reply(`Usage: ${ctx.prefix}${this.usage}`);
+            if (!template) return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
         }
 
         const usesName = /\$name\b/i.test(template);

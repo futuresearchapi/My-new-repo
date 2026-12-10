@@ -178,7 +178,7 @@ function modifiers(ctx, bot) {
         return ctx.reply(`${modifier} is not a known effect or attribute`);
     }
 
-    if (action !== 'set') return ctx.help(this.name);
+    if (action !== 'set') return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
 
     const number = Number(value);
     if (!Number.isFinite(number)) return ctx.reply(`${ctx.prefix}spleef modifier set <modifier> <value>`);

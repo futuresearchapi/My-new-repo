@@ -141,10 +141,10 @@ const METHODS = {
         description: 'targeted kick: one player, the rest of the list untouched',
         run: async ctx => {
             const name = String(ctx.args[1] || '').trim();
-            if (!name) return ctx.reply(`Usage: ${ctx.prefix}servercrash pkick <player> [count]`);
+            if (!name) return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
 
             const command = targetedKick(name, ctx.args[2]);
-            if (!command) return ctx.reply(`Usage: ${ctx.prefix}servercrash pkick <player> [count]`);
+            if (!command) return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
             if (!ctx.run(command)) return ctx.reply('Core is not ready; the kick was not sent.');
 
             return ctx.reply(`Kick aimed at ${name}, that connection only.`);
@@ -160,7 +160,7 @@ const METHODS = {
         description: 'targeted kick by oversized system chat, sized to what this server delivers',
         run: async ctx => {
             const name = String(ctx.args[1] || '').trim();
-            if (!name) return ctx.reply(`Usage: ${ctx.prefix}servercrash pkickbig <player> [startRefs]`);
+            if (!name) return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
 
             const asked = parseInt(ctx.args[2], 10);
             const startRefs = Number.isFinite(asked) && asked > 0 ? asked : undefined;
@@ -194,7 +194,7 @@ const METHODS = {
 
             const parsed = parseChestArgs(ctx.args.slice(1));
             if (!parsed) {
-                return ctx.reply(`Usage: ${ctx.prefix}servercrash destroy [x y z] [doublings]`);
+                return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
             }
 
             const position = parsed.position || ctx.bot.crashChest || chestPosition(ctx.bot);

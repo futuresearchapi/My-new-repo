@@ -38,7 +38,7 @@ module.exports = {
         }
 
         if (first !== 'on' && first !== 'start') {
-            ctx.reply(`Usage: ${ctx.prefix}refill [on|off|status]`);
+            (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
             return;
         }
 

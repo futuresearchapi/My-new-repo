@@ -45,7 +45,7 @@ module.exports = {
         if (sub === 'send') {
             const to = rest[0];
             const text = rest.slice(1).join(' ').trim();
-            if (!to || !text) return ctx.reply(`Usage: ${ctx.prefix}mail send <player> <message>`);
+            if (!to || !text) return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
             if (!NAME.test(to)) return ctx.reply(`That is not a Minecraft name: ${to}`);
             if (text.length > MAX_MESSAGE) {
                 return ctx.reply(`Keep the message under ${MAX_MESSAGE} characters.`);

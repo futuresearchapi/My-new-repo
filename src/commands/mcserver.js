@@ -116,7 +116,7 @@ module.exports = {
 
     async execute(ctx) {
         const address = parseAddress(ctx.args[0]);
-        if (!address) return ctx.reply(`Usage: ${ctx.prefix}${this.usage}`);
+        if (!address) return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
 
         const started = Date.now();
         let info;

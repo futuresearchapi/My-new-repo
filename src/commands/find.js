@@ -59,7 +59,7 @@ module.exports = {
 
     async execute(ctx) {
         const wanted = ctx.argString.trim();
-        if (!wanted) return ctx.reply(`Usage: ${ctx.prefix}find <player>`);
+        if (!wanted) return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
         // A nick is not the account name, and the stored rows are under the
         // account's.
         const name = typeof ctx.resolveName === 'function' ? await ctx.resolveName(wanted) : wanted;

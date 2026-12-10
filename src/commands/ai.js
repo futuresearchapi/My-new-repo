@@ -489,7 +489,7 @@ module.exports = {
 
         const prompt = String(ctx.argString || '').trim();
         if (!prompt) {
-            return ctx.reply(`Usage: ${ctx.prefix}${this.usage} — for example ${ctx.prefix}ai who is online?`);
+            return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
         }
         if (prompt.length > MAX_PROMPT) {
             return ctx.reply(`Keep it under ${MAX_PROMPT} characters.`);

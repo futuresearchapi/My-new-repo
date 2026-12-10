@@ -17,7 +17,7 @@ module.exports = {
     async execute(ctx) {
         const id = String(ctx.args[0] || '').toLowerCase();
         const message = ctx.args.slice(1).join(' ').trim();
-        if (!id || !message) return ctx.reply(`Usage: ${ctx.prefix}serverchat <server> <message>`);
+        if (!id || !message) return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
 
         const target = ctx.bots.get(id);
         if (!target) {

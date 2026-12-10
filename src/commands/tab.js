@@ -11,7 +11,7 @@ module.exports = {
 
     async execute(ctx) {
         const text = ctx.argString;
-        if (!text) return ctx.reply(`Usage: ${ctx.prefix}tab <text>`);
+        if (!text) return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
         if (typeof ctx.bot.tabComplete !== 'function') return ctx.reply('Tab completion is not available.');
 
         const matches = await withNotice(

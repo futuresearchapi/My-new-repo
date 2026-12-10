@@ -22,7 +22,7 @@ module.exports = {
 
         const parsed = parseChestArgs(ctx.args);
         if (!parsed) {
-            return ctx.reply(`Usage: ${ctx.prefix}crashchest [x y z] [doublings]`);
+            return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
         }
 
         const doublings = clampDoublings(parsed.rest[0]);

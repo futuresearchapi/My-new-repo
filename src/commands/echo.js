@@ -24,7 +24,7 @@ module.exports = {
         if (all) args.splice(at, 1);
 
         const text = args.join(' ').trim();
-        if (!text) return ctx.reply(`Usage: ${ctx.prefix}${this.usage}`);
+        if (!text) return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
 
         const command = text.startsWith('/');
         const line = command ? text : text.replace(/\s+/g, ' ');

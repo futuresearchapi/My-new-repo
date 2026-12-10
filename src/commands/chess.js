@@ -84,7 +84,7 @@ module.exports = {
             return undefined;
         }
 
-        if (sub !== 'challenge') return ctx.help(this.name);
+        if (sub !== 'challenge') return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
 
         if (games.has(bot)) return ctx.reply('There can only be 1 ongoing game of chess');
 

@@ -16,7 +16,7 @@ module.exports = {
 
     async execute(ctx) {
         const message = ctx.argString.trim();
-        if (!message) return ctx.reply(`Usage: ${ctx.prefix}netmsg <message>`);
+        if (!message) return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
 
         const from = ctx.username;
         const fromAddress = addressOf(ctx.bot);

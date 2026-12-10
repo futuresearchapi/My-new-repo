@@ -37,7 +37,7 @@ module.exports = {
 
     async execute(ctx) {
         const code = String(ctx.argString || '').trim();
-        if (!code) return ctx.reply(`Usage: ${ctx.prefix}${this.usage}`);
+        if (!code) return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
 
         const output = [];
         // A block body, not an expression: console.log returns undefined, and an

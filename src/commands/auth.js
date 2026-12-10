@@ -11,7 +11,7 @@ module.exports = {
 
     async execute(ctx) {
         if (!ctx.args.length) {
-            ctx.reply(`Usage: ${ctx.prefix}auth <token> — generate one with: npm run token -- <rank>`);
+            (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
             return;
         }
 

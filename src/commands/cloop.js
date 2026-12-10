@@ -15,7 +15,7 @@ module.exports = {
         const rest = ctx.args.slice(1);
 
         if (sub === 'add') {
-            if (rest.length < 2) return ctx.reply(`Usage: ${ctx.prefix}cloop add <ms> <command>`);
+            if (rest.length < 2) return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
             const ms = Number(rest[0]);
             if (!Number.isFinite(ms) || ms < cloops.minIntervalMs) {
                 return ctx.reply(`The interval has to be at least ${cloops.minIntervalMs}ms.`);
@@ -27,7 +27,7 @@ module.exports = {
 
         if (sub === 'remove' || sub === 'del' || sub === 'delete') {
             const id = Number(rest[0]);
-            if (!Number.isFinite(id)) return ctx.reply(`Usage: ${ctx.prefix}cloop remove <id>`);
+            if (!Number.isFinite(id)) return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
             const removed = cloops.remove(id);
             return ctx.reply(removed ? `Removed loop ${id}.` : `There is no loop ${id}.`);
         }
@@ -44,6 +44,6 @@ module.exports = {
             return ctx.reply(had ? `Cleared ${had} command loop(s).` : 'There were no command loops.');
         }
 
-        return ctx.reply(`Usage: ${ctx.prefix}cloop <add|remove|list|clear> ...`);
+        return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
     }
 };

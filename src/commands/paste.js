@@ -46,7 +46,7 @@ module.exports = {
         const sub = String(first).toLowerCase();
         if (sub === 'del' || sub === 'delete' || sub === 'remove') {
             const name = String(rest[0] || '');
-            if (!NAME.test(name)) return ctx.reply(`Usage: ${ctx.prefix}paste del <name>`);
+            if (!NAME.test(name)) return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
             const paste = store.getPaste(name);
             if (!paste) return ctx.reply(`No paste named ${name}.`);
             const author = String(paste.author || '').toLowerCase();

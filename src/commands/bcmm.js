@@ -15,7 +15,7 @@ module.exports = {
 
     async execute(ctx) {
         const message = ctx.argString || ctx.args.join(' ').trim();
-        if (!message) return ctx.reply(`Usage: ${ctx.prefix}${this.usage}`);
+        if (!message) return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
         ctx.run(`bcmm ${message}`);
         return ctx.reply('Broadcasted.');
     }
