@@ -259,8 +259,16 @@ function splitLine(line, limit) {
     if (text.length <= limit) return [text, ''];
 
     let cut = limit;
+    // Never cut inside an ANSI colour sequence, or Discord prints the broken
+    // remainder as text. Move the cut to the start of the sequence if it
+    // would split one.
     const started = text.lastIndexOf('\x1b', cut - 1);
-    if (started > 0 && !/^\x1b\[[0-9;]*m/.test(text.slice(started))) cut = started;
+    if (started >= 0) {
+        const match = text.slice(started).match(/^\x1b\[[0-9;]*m/);
+        if (match && started + match[0].length > cut) {
+            cut = Math.max(1, started);
+        }
+    }
 
     const head = text.slice(0, cut) || text.slice(0, limit);
     return [head, text.slice(head.length)];
