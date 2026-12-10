@@ -107,6 +107,7 @@ module.exports = {
 
         const board = new Board(null, origin);
         const game = new Game({
+            version: ctx.bot?.client?.version || ctx.bot?.version || null,
             run: command => ctx.run(command),
             white: { name: ctx.username, uuid: ctx.uuid },
             black: { name: opponent.name, uuid: opponent.uuid },
