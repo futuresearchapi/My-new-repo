@@ -16,6 +16,18 @@ const { SongPlayer, SONG_DIR, formatTime } = require('../music');
 
 const players = new WeakMap();
 const NAME = /[^A-Za-z0-9_]/;
+// A folder of five hundred songs is only usable in pages.
+const LIST_PAGE_SIZE = 20;
+
+// The list buttons quote a path for the command parser; the quotes are not part
+// of the name.
+function unquote(value) {
+    const text = String(value || '').trim();
+    if (text.length >= 2 && text.startsWith("'") && text.endsWith("'")) {
+        return text.slice(1, -1).replace(/\\(['\\])/g, '$1');
+    }
+    return text;
+}
 
 function playerFor(ctx) {
     let player = players.get(ctx.bot);
@@ -109,7 +121,7 @@ module.exports = {
         }
 
         if (sub === 'play') {
-            const location = rest.join(' ').trim();
+            const location = unquote(rest.join(' '));
             if (!location) return ctx.reply(`Usage: ${ctx.prefix}music play <file in songs/ or URL>`);
             await player.load(location);
             return undefined;
@@ -140,7 +152,13 @@ module.exports = {
         }
 
         if (sub === 'list') {
-            const wanted = rest.join(' ').trim();
+            // `music list [dir] [page]`: a page number is the last word, so a
+            // folder with a number in its name still works as a path.
+            const words = rest.map(word => String(word)).filter(Boolean);
+            let page = 1;
+            if (words.length && /^\d+$/.test(words[words.length - 1])) page = Math.max(1, Number(words.pop()));
+            const wanted = unquote(words.join(' '));
+
             const root = path.resolve(SONG_DIR);
             const target = wanted ? path.resolve(root, wanted) : root;
             if (!target.startsWith(root)) return ctx.reply('That path is outside the songs folder.');
@@ -154,30 +172,65 @@ module.exports = {
             const relative = path.relative(root, target);
             const directories = entries.filter(entry => entry.isDirectory()).map(entry => entry.name).sort();
             const files = entries.filter(entry => !entry.isDirectory()).map(entry => entry.name).sort();
+            const all = [
+                ...directories.map(name => ({ name, directory: true })),
+                ...files.map(name => ({ name, directory: false }))
+            ];
+
+            const pages = Math.max(1, Math.ceil(all.length / LIST_PAGE_SIZE));
+            page = Math.min(page, pages);
+            const startAt = (page - 1) * LIST_PAGE_SIZE;
+            const shown = all.slice(startAt, startAt + LIST_PAGE_SIZE);
+
+            const quote = value => `'${String(value).replace(/[\\']/g, character => `\\${character}`)}'`;
+            const dirArg = relative ? `${quote(relative)} ` : '';
             const parts = [];
             let index = 0;
-            const quote = value => `'${String(value).replace(/[\\']/g, character => `\\${character}`)}'`;
 
-            for (const name of directories) {
-                const relativePath = quote(path.join(relative, name));
+            for (const entry of shown) {
+                const relativePath = quote(path.join(relative, entry.name));
                 parts.push({
-                    text: `${name}/ `,
+                    text: entry.directory ? `${entry.name}/ ` : `${entry.name} `,
                     color: (index++ % 2) === 0 ? 'aqua' : 'gold',
-                    click: { action: 'suggest_command', value: `${ctx.prefix}music list ${relativePath}` },
-                    hover: { action: 'show_text', value: `Click to list ${name}` }
+                    click: {
+                        action: 'suggest_command',
+                        value: `${ctx.prefix}music ${entry.directory ? 'list' : 'play'} ${relativePath}`
+                    },
+                    hover: { action: 'show_text', value: `Click to ${entry.directory ? 'list' : 'play'} ${entry.name}` }
                 });
             }
-            for (const name of files) {
-                const relativePath = quote(path.join(relative, name));
-                parts.push({
-                    text: `${name} `,
-                    color: (index++ % 2) === 0 ? 'aqua' : 'gold',
-                    click: { action: 'suggest_command', value: `${ctx.prefix}music play ${relativePath}` },
-                    hover: { action: 'show_text', value: `Click to play ${name}` }
+            if (!shown.length && !all.length) parts.push({ text: 'no songs here', color: 'gray' });
+
+            // Page arrows at the bottom, so a folder of hundreds of songs can be
+            // walked without typing a page number.
+            const footer = [];
+            if (page > 1) {
+                footer.push({
+                    text: '[prev] ',
+                    color: 'yellow',
+                    click: { action: 'suggest_command', value: `${ctx.prefix}music list ${dirArg}${page - 1}`.trim() }
                 });
             }
+            if (page < pages) {
+                footer.push({
+                    text: '[next] ',
+                    color: 'yellow',
+                    click: { action: 'suggest_command', value: `${ctx.prefix}music list ${dirArg}${page + 1}`.trim() }
+                });
+            }
+            footer.push({ text: `page ${page}/${pages}`, color: 'gray' });
 
-            return ctx.reply({ text: 'Songs - ', color: 'gold', extra: parts });
+            const extra = [...parts];
+            if (footer.length) {
+                extra.push({ text: '\n', color: 'gray' });
+                for (const part of footer) extra.push(part);
+            }
+
+            return ctx.reply({
+                text: `Songs${relative ? ` - ${relative}` : ''} (${all.length}) - `,
+                color: 'gold',
+                extra
+            });
         }
 
         if (sub === 'loop') {
