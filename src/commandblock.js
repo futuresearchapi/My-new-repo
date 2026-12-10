@@ -22,7 +22,11 @@
 const HOTBAR_FIRST = 36;        // window slot of hotbar slot 0
 const DEFAULT_TTL_MS = 200;     // how long the block stands after it runs
 const WRITE_DELAY_MS = 200;     // time for a placed block to exist before it is written into
-const CELL_WAIT_MS = 100;         // how long one candidate cell gets to show a block
+// A block update comes back over the network, so a very short wait only works
+// on a server next door. A 100ms wait timed out on a far server, the block was
+// dug before it had landed, and the delayed block then stayed standing with no
+// command in it. 500ms covers a slow connection without a long pause.
+const CELL_WAIT_MS = 500;         // how long one candidate cell gets to show a block
 const CELL_GAP_MS = 30;          // between one candidate and the next
 const MAX_COMMAND = 32000;      // a command block's own limit
 const AIR = 0;                  // air's block state number in every version

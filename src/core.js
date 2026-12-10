@@ -100,6 +100,13 @@ const POSITION_RETRIES = 20;
 const VERIFY_MS = 4000;
 const VERIFY_TIMEOUT_MS = 2500;
 const MINI_SETTLE_MS = 700;     // a fill needs a moment before it can be asked about
+
+// A chat message is checked by the server: a section sign (the colour code in
+// the core's name) makes it answer "Illegal characters in chat" and drop the
+// connection. The ampersand is the same colour code written as plain text.
+function chatSafe(command) {
+    return String(command || '').replace(/\u00a7/g, '&');
+}
 const PROBE_QUIET_MS = 60000;
 // The last path when no block can run the fill or a command: plain chat. A fill
 // is expensive enough to be worth one every few seconds, a command goes as soon
@@ -1023,7 +1030,7 @@ class Core {
         if (typeof this.bot?.sendChat !== 'function') return false;
         const now = Date.now();
         if (!force && now - this.lastChatFillAt < CHAT_FILL_MS) return false;
-        if (!this.bot.sendChat(`/${command}`)) return false;
+        if (!this.bot.sendChat(`/${chatSafe(command)}`)) return false;
         this.lastChatFillAt = now;
         this.logEvery('chat-fill', CHAT_FILL_MS * 6, 'warn',
             `core refill (${reason}) had no block to run in; the fill went out as chat`);
@@ -1037,7 +1044,7 @@ class Core {
         if (typeof this.bot?.sendChat !== 'function') return null;
         const now = Date.now();
         if (now - this.lastChatRunAt < CHAT_RUN_MS) return null;
-        if (!this.bot.sendChat(`/${text}`)) return null;
+        if (!this.bot.sendChat(`/${chatSafe(text)}`)) return null;
         this.lastChatRunAt = now;
         this.logEvery('chat-run', CHAT_RUN_MS * 20, 'warn',
             'no core block accepted the command; it went out as chat until one does');
