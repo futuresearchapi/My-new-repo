@@ -234,6 +234,11 @@ function defaults() {
         weather: {
             apiKey: null
         },
+        // The shell command runs a container on this machine; false turns the
+        // whole command into a refusal, the way the reference's config does.
+        shell: {
+            enabled: true
+        },
         chat: {
             // "auto" trusts unsigned chat until the server proves it signs
             // player chat; true always trusts it; false never does.
