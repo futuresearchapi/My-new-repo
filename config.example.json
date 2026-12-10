@@ -25,7 +25,7 @@
   },
   "bot": {
     "prefixes": [
-      "\\",
+      "`",
       "°"
     ],
     "inGamePrefixes": true,

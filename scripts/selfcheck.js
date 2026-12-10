@@ -5202,7 +5202,7 @@ async function main() {
         }).loadAll();
 
         assert.strictEqual(degreeRegistry.matchPrefix('\u00b0help'), '\u00b0');
-        assert.strictEqual(degreeRegistry.matchPrefix('\\help'), '\\');
+        assert.strictEqual(degreeRegistry.matchPrefix('`help'), '`');
         assert.strictEqual(degreeRegistry.matchPrefix('!help'), null);
     });
 

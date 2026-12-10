@@ -68,7 +68,7 @@ function defaults() {
             }
         },
         bot: {
-            prefixes: ['\\', '\u00b0'],
+            prefixes: ['`', '\u00b0'],
             // In-game commands are started by one of `prefixes` above. Off: no
             // chat line can run a command, and only Discord (and the console)
             // reach the bot.
