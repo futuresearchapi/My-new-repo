@@ -34,7 +34,7 @@ function bezierPoint(t, points) {
 module.exports = {
     name: 'boat',
     description: 'Make a boat course',
-    usage: '[randomness 0-16] [width 0-20] [size 1-128]',
+    usage: 'boat [randomness 0-16] [width 0-20] [size 1-128]',
     level: 'public',
     hover: ['Default randomness is 1.0', 'Default width is 4', 'Default size is 80'],
 

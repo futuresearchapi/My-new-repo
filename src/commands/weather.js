@@ -7,12 +7,12 @@
 module.exports = {
     name: 'weather',
     description: 'check the weather in a area',
-    usage: '<location>',
+    usage: 'weather <location>',
     level: 'public',
 
     async execute(ctx) {
         const query = String(ctx.argString || '').trim();
-        if (!query) return ctx.reply(`Usage: ${ctx.prefix}weather <location>`);
+        if (!query) return ctx.help(this.name);
 
         const key = ctx.config.weather?.apiKey;
         if (!key) return ctx.reply('No weather API key is set. Add one to config.json under weather.apiKey.');

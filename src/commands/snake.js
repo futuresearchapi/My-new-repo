@@ -115,7 +115,7 @@ const running = new WeakSet();
 module.exports = {
     name: 'snake',
     description: 'Play snake!',
-    usage: '',
+    usage: 'snake',
     level: 'public',
 
     async execute(ctx) {

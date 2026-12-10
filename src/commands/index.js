@@ -360,6 +360,34 @@ class CommandRegistry {
             argString: args.join(' '),
             prefix,
             reply,
+            // Show a command's help instead of a bare 'Usage: ...' line when an
+            // argument is missing or wrong.
+            help: (name) => {
+                const command = this.find(name || command?.name);
+                if (!command) {
+                    reply(`No command "${name}".`);
+                    return;
+                }
+                if (command.level > ctx.level) {
+                    reply(`${command.name} needs ${levelName(command.level)}; you are ${ctx.levelName}.`);
+                    return;
+                }
+                const usage = `${prefix}${command.usage || command.name}`;
+                const parts = [
+                    { text: usage, color: 'aqua', click: { action: 'suggest_command', value: `${prefix}${command.name}`, noToken: true }, hover: { text: 'Click to suggest this command' } },
+                    { text: ' — ', color: 'dark_gray' },
+                    { text: command.description || 'no description', color: 'gray' },
+                    { text: ` [${levelName(command.level)}]`, color: { public: 'gray', trusted: 'green', admin: 'red', owner: 'light_purple' }[levelName(command.level)] || 'gray' }
+                ];
+                if (command.aliases?.length) {
+                    parts.push({ text: `\naliases: ${command.aliases.map(alias => `${prefix}${alias}`).join(', ')}`, color: 'dark_gray' });
+                }
+                const details = typeof command.hover === 'function' ? command.hover() : command.hover;
+                if (details) {
+                    parts.push({ text: `\n${String(details).split('\n').map(line => `  ${line}`).join('\n')}`, color: 'dark_gray' });
+                }
+                reply(parts);
+            },
             // A button that runs `action(clicker)` when clicked, even though the
             // bot prefix is not a server command. Null when no tokens exist.
             clickToken: (source, action) => (bot.clickTokens ? bot.clickTokens.register(source, action) : null),
