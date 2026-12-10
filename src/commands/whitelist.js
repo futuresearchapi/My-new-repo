@@ -81,7 +81,7 @@ module.exports = {
         if (sub === 'add') {
             const target = args.slice(1).join(' ').trim();
             const scope = all ? ' on every server' : '';
-            if (!target) return ctx.reply(`Usage: ${ctx.prefix}whitelist add <player|uuid|ip> [--all]`);
+            if (!target) return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
             if (isUuid(target)) {
                 return ctx.reply(w.addUUID(target, all) ? `Whitelisted UUID ${target}${scope}` : `Could not add UUID ${target}.`);
             }
@@ -93,7 +93,7 @@ module.exports = {
 
         if (sub === 'remove' || sub === 'del' || sub === 'delete') {
             const target = args.slice(1).join(' ').trim();
-            if (!target) return ctx.reply(`Usage: ${ctx.prefix}whitelist remove <player|uuid|ip>`);
+            if (!target) return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
             let ok = false;
             if (isUuid(target)) ok = w.removeUUID(target);
             else if (isIp(target)) ok = w.removeIP(target);
@@ -110,12 +110,12 @@ module.exports = {
             if (op === 'add') {
                 const v = args.slice(2).join(' ').trim();
                 const scope = all ? ' on every server' : '';
-                if (!v) return ctx.reply(`Usage: ${ctx.prefix}whitelist player add <name> [--all]`);
+                if (!v) return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
                 return ctx.reply(w.addPlayer(v, all) ? `Whitelisted player ${cleanName(v)}${scope}` : 'Not added.');
             }
             if (op === 'remove' || op === 'del' || op === 'delete') {
                 const v = args.slice(2).join(' ').trim();
-                if (!v) return ctx.reply(`Usage: ${ctx.prefix}whitelist player remove <name>`);
+                if (!v) return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
                 return ctx.reply(w.removePlayer(v) ? `Removed whitelisted player ${cleanName(v)}` : 'Player not found.');
             }
             if (op === 'clear') {
@@ -130,12 +130,12 @@ module.exports = {
             if (op === 'add') {
                 const v = args.slice(2).join(' ').trim();
                 const scope = all ? ' on every server' : '';
-                if (!v) return ctx.reply(`Usage: ${ctx.prefix}whitelist uuid add <uuid> [--all]`);
+                if (!v) return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
                 return ctx.reply(w.addUUID(v, all) ? `Whitelisted UUID ${v}${scope}` : 'Not added.');
             }
             if (op === 'remove' || op === 'del' || op === 'delete') {
                 const v = args.slice(2).join(' ').trim();
-                if (!v) return ctx.reply(`Usage: ${ctx.prefix}whitelist uuid remove <uuid>`);
+                if (!v) return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
                 return ctx.reply(w.removeUUID(v) ? `Removed whitelisted UUID ${v}` : 'UUID not found.');
             }
             if (op === 'clear') {
@@ -150,7 +150,7 @@ module.exports = {
             if (op === 'add') {
                 const v = args.slice(2).join(' ').trim();
                 const scope = all ? ' on every server' : '';
-                if (!v) return ctx.reply(`Usage: ${ctx.prefix}whitelist ip add <ip|player> [--all]`);
+                if (!v) return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
                 if (!isIp(v)) {
                     const ips = w.ipsFor(v);
                     if (!ips.length) return ctx.reply(`No known IPs for ${v}.`);
@@ -163,7 +163,7 @@ module.exports = {
             }
             if (op === 'remove' || op === 'del' || op === 'delete') {
                 const v = args.slice(2).join(' ').trim();
-                if (!v) return ctx.reply(`Usage: ${ctx.prefix}whitelist ip remove <ip>`);
+                if (!v) return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
                 return ctx.reply(w.removeIP(v) ? `Removed whitelisted IP ${v}` : 'IP not found.');
             }
             if (op === 'clear') {
@@ -173,6 +173,6 @@ module.exports = {
             return ctx.reply(`Whitelisted IPs: ${listPreview(w.listIPs())}`);
         }
 
-        return ctx.reply(`Usage: ${ctx.prefix}${this.usage}`);
+        return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
     }
 };

@@ -79,13 +79,13 @@ module.exports = {
         const shell = shellFor(ctx.bot);
 
         if (!sub) {
-            return ctx.help(this.name);
+            return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
         }
 
         if (sub === 'start') {
             const mode = String(rest[0] || '').toLowerCase();
             if (mode === 'chat') return ctx.reply('Chat shells are currently disabled.');
-            if (mode !== 'textdisplay') return ctx.help(this.name);
+            if (mode !== 'textdisplay') return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
 
             if (shell) return ctx.reply('A shell is already open on this bot!');
             const spot = await playerdata.position(ctx, ctx.username);
@@ -129,7 +129,7 @@ module.exports = {
         if (sub === 'run') {
             if (!shell) return ctx.reply('You need to start a shell!');
             const command = rest.join(' ');
-            if (!command) return ctx.help(this.name);
+            if (!command) return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
             shell.send(`${command}\n`);
             return ctx.reply('Command sent');
         }
@@ -146,7 +146,7 @@ module.exports = {
         if (sub === 'keys') {
             if (!shell) return ctx.reply('You need to start a shell!');
             const keys = rest.join(' ').split(/\s+/).filter(Boolean);
-            if (!keys.length) return ctx.help(this.name);
+            if (!keys.length) return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
             for (const key of keys) {
                 const code = KEYS.get(key.toLowerCase());
                 if (code === undefined) {

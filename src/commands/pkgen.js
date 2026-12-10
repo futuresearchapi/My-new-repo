@@ -26,7 +26,7 @@ module.exports = {
     async execute(ctx) {
         const jumps = Number.parseInt(ctx.args[0], 10);
         if (!Number.isFinite(jumps) || jumps < 0 || jumps > 256) {
-            return ctx.help(this.name);
+            return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
         }
 
         let spot = null;

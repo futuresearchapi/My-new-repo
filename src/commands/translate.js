@@ -63,7 +63,7 @@ module.exports = {
 
     async execute(ctx) {
         const parsed = parseInvocation(ctx.args);
-        if (!parsed) return ctx.reply(`Usage: ${ctx.prefix}${this.usage}`);
+        if (!parsed) return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
         if (parsed.text.length > MAX_INPUT) {
             return ctx.reply(`Keep it under ${MAX_INPUT} characters.`);
         }

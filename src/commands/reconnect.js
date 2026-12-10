@@ -38,7 +38,7 @@ module.exports = {
 
     async execute(ctx) {
         const target = String(ctx.args[0] || ctx.bot.id || '').trim().toLowerCase();
-        if (!target) return ctx.reply(`Usage: ${ctx.prefix}${this.usage}`);
+        if (!target) return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
 
         if (target === 'all') {
             if (ctx.level < LEVEL.ADMIN) {

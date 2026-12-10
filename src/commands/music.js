@@ -100,7 +100,7 @@ module.exports = {
         const player = playerFor(ctx);
         const [sub, ...rest] = ctx.args;
 
-        if (!sub) return ctx.help(this.name);
+        if (!sub) return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
 
         if (sub === 'join' || sub === 'leave') {
             const name = ctx.username;
@@ -122,7 +122,7 @@ module.exports = {
 
         if (sub === 'play') {
             const location = unquote(rest.join(' '));
-            if (!location) return ctx.help(this.name);
+            if (!location) return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
             await player.load(location);
             return undefined;
         }
@@ -238,7 +238,7 @@ module.exports = {
             let page = 1;
             if (words.length && /^\d+$/.test(words[words.length - 1])) page = Math.max(1, Number(words.pop()));
             const term = unquote(words.join(' ')).toLowerCase();
-            if (!term) return ctx.help(this.name);
+            if (!term) return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
 
             // Walk every file under songs/ and keep the ones whose name matches.
             const root = path.resolve(SONG_DIR);
@@ -320,7 +320,7 @@ module.exports = {
 
         if (sub === 'pitch') {
             const value = Number.parseFloat(rest[0]);
-            if (!Number.isFinite(value)) return ctx.help(this.name);
+            if (!Number.isFinite(value)) return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
             player.pitch(value);
             return ctx.reply(`Set the pitch to: ${value}`);
         }

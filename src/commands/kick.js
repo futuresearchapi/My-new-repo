@@ -221,7 +221,7 @@ module.exports = {
         }
 
         const raw = rest.join(' ').trim();
-        if (!raw) return ctx.reply(`Usage: ${ctx.prefix}${this.usage}`);
+        if (!raw) return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
 
         const spec = parseTarget(raw);
         if (!spec) return ctx.reply(`Invalid regex: ${raw}`);

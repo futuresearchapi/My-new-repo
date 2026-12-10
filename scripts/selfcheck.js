@@ -4932,7 +4932,7 @@ async function main() {
         const rejected = await crash('<Steve> v:crashchest 1 2 3');
         assert.match(rejected, /Crash chest at 1 2 3/);
         commands.length = 0;
-        assert.match(await crash('<Steve> v:crashchest 1 nope 3'), /Usage: v:crashchest \[x y z\] \[doublings\]/);
+        assert.match(await crash('<Steve> v:crashchest 1 nope 3'), /v:crashchest \[x y z\] \[doublings\]/);
         assert.strictEqual(commands.length, 0, 'nothing is sent for bad coordinates');
     });
 
@@ -6129,7 +6129,7 @@ async function main() {
         assert.match(offline, /1\.1\.1\.1/, 'and that server\'s address');
 
         assert.match(await run('NobodyAtAll', []), /No record of NobodyAtAll/);
-        assert.match(await run('', []), /Usage: v\\find <player>/);
+        assert.match(await run('', []), /v\\find <player>/);
     });
 
     await check('seen is find, and another server still counts as online', async () => {
@@ -6165,7 +6165,7 @@ async function main() {
         assert.match(stored, /was last seen on kaboom/, 'the stored record names its server');
 
         assert.match(await run('NobodyAtAll2', []), /No record of NobodyAtAll2/);
-        assert.match(await run('', []), /Usage: v\\find <player>/);
+        assert.match(await run('', []), /v\\find <player>/);
     });
 
     await check('slow work says it is running before the answer arrives', async () => {

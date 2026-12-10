@@ -102,7 +102,7 @@ module.exports = {
         if (sub === 'method' || sub === 'methods') {
             const target = String(args[1] || '').trim();
             const asked = String(args[2] || '').trim().toLowerCase();
-            if (!target) return ctx.reply(`Usage: ${ctx.prefix}filter add <target> --method ${METHODS.join('|')}`);
+            if (!target) return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
             if (!METHODS.includes(asked)) return ctx.reply(`Unknown method "${asked}". Methods: ${METHODS.join(', ')}.`);
             const scope = all ? ' on every server' : '';
             return ctx.reply(f.setMethod(target, asked, all)
@@ -141,7 +141,7 @@ module.exports = {
             const reason = args.slice(2).join(' ').trim();
             const scope = all ? ' on every server' : '';
             const tag = methodTag(method);
-            if (!target) return ctx.reply(`Usage: ${ctx.prefix}filter add <player|uuid|ip> [reason] [--method ${METHODS.join('|')}] [--all]`);
+            if (!target) return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
             if (isUuid(target)) {
                 return ctx.reply(f.addUUID(target, reason, all, method) ? `Added filtered UUID ${target}${scope}${tag}` : `Could not add UUID ${target}.`);
             }
@@ -153,7 +153,7 @@ module.exports = {
 
         if (sub === 'remove' || sub === 'del' || sub === 'delete') {
             const target = args.slice(1).join(' ').trim();
-            if (!target) return ctx.reply(`Usage: ${ctx.prefix}filter remove <player|uuid|ip>`);
+            if (!target) return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
             let ok = false;
             if (isUuid(target)) ok = f.removeUUID(target);
             else if (isIp(target)) ok = f.removeIP(target);
@@ -169,13 +169,13 @@ module.exports = {
         if (sub === 'add-uuid' || sub === 'adduuid') {
             const v = String(args[1] || '').trim();
             const reason = args.slice(2).join(' ').trim();
-            if (!v) return ctx.reply(`Usage: ${ctx.prefix}filter add-uuid <uuid> [reason] [--method ${METHODS.join('|')}] [--all]`);
+            if (!v) return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
             const scope = all ? ' on every server' : '';
             return ctx.reply(f.addUUID(v, reason, all, method) ? `Added filtered UUID ${v}${scope}${methodTag(method)}` : `Could not add UUID ${v}.`);
         }
         if (sub === 'remove-uuid' || sub === 'removeuuid') {
             const v = args.slice(1).join(' ').trim();
-            if (!v) return ctx.reply(`Usage: ${ctx.prefix}filter remove-uuid <uuid>`);
+            if (!v) return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
             return ctx.reply(f.removeUUID(v) ? `Removed filtered UUID ${v}` : `UUID not found.`);
         }
         // An IP, or a name whose every known address is added: the store keeps
@@ -185,7 +185,7 @@ module.exports = {
             const v = String(args[1] || '').trim();
             const reason = args.slice(2).join(' ').trim();
             const scope = all ? ' on every server' : '';
-            if (!v) return ctx.reply(`Usage: ${ctx.prefix}filter add-ip <ip|player> [reason] [--method ${METHODS.join('|')}] [--all]`);
+            if (!v) return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
             if (!isIp(v)) {
                 const ips = f.ipsFor(v);
                 if (!ips.length) return ctx.reply(`No known IPs for ${v}.`);
@@ -198,25 +198,25 @@ module.exports = {
         }
         if (sub === 'remove-ip' || sub === 'removeip') {
             const v = args.slice(1).join(' ').trim();
-            if (!v) return ctx.reply(`Usage: ${ctx.prefix}filter remove-ip <ip>`);
+            if (!v) return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
             return ctx.reply(f.removeIP(v) ? `Removed filtered IP ${v}` : `IP not found.`);
         }
 
         if (sub === 'mute' || sub === 'mutes' || sub === 'unmute' || sub === 'remove-mute') {
             if (sub === 'unmute' || sub === 'remove-mute') {
                 const v = args.slice(1).join(' ').trim();
-                if (!v) return ctx.reply(`Usage: ${ctx.prefix}filter unmute <target>`);
+                if (!v) return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
                 return ctx.reply(f.removeMute(v) ? `Removed filter mute ${v}` : `Mute target not found.`);
             }
             const op = String(args[1] || 'list').toLowerCase();
             if (op === 'add') {
                 const v = args.slice(2).join(' ').trim();
-                if (!v) return ctx.reply(`Usage: ${ctx.prefix}filter mute add <target>`);
+                if (!v) return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
                 return ctx.reply(f.addMute(v) ? `Added filter mute ${v}` : 'Not added.');
             }
             if (op === 'remove' || op === 'del' || op === 'delete') {
                 const v = args.slice(2).join(' ').trim();
-                if (!v) return ctx.reply(`Usage: ${ctx.prefix}filter mute remove <target>`);
+                if (!v) return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
                 return ctx.reply(f.removeMute(v) ? `Removed filter mute ${v}` : 'Mute target not found.');
             }
             if (op === 'clear') {
@@ -231,13 +231,13 @@ module.exports = {
             if (op === 'add') {
                 const v = String(args[2] || '').trim();
                 const reason = args.slice(3).join(' ').trim();
-                if (!v) return ctx.reply(`Usage: ${ctx.prefix}filter player add <name> [reason] [--method ${METHODS.join('|')}] [--all]`);
+                if (!v) return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
                 const scope = all ? ' on every server' : '';
                 return ctx.reply(f.addPlayer(v, reason, all, method) ? `Added filtered player ${cleanName(v)}${scope}${methodTag(method)}` : 'Not added.');
             }
             if (op === 'remove' || op === 'del' || op === 'delete') {
                 const v = args.slice(2).join(' ').trim();
-                if (!v) return ctx.reply(`Usage: ${ctx.prefix}filter player remove <name>`);
+                if (!v) return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
                 return ctx.reply(f.removePlayer(v) ? `Removed filtered player ${cleanName(v)}` : 'Player not found.');
             }
             if (op === 'clear') {
@@ -252,13 +252,13 @@ module.exports = {
             if (op === 'add') {
                 const v = String(args[2] || '').trim();
                 const reason = args.slice(3).join(' ').trim();
-                if (!v) return ctx.reply(`Usage: ${ctx.prefix}filter uuid add <uuid> [reason] [--method ${METHODS.join('|')}] [--all]`);
+                if (!v) return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
                 const scope = all ? ' on every server' : '';
                 return ctx.reply(f.addUUID(v, reason, all, method) ? `Added filtered UUID ${v}${scope}${methodTag(method)}` : 'Not added.');
             }
             if (op === 'remove' || op === 'del' || op === 'delete') {
                 const v = args.slice(2).join(' ').trim();
-                if (!v) return ctx.reply(`Usage: ${ctx.prefix}filter uuid remove <uuid>`);
+                if (!v) return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
                 return ctx.reply(f.removeUUID(v) ? `Removed filtered UUID ${v}` : 'UUID not found.');
             }
             if (op === 'clear') {
@@ -274,7 +274,7 @@ module.exports = {
                 const v = String(args[2] || '').trim();
                 const reason = args.slice(3).join(' ').trim();
                 const scope = all ? ' on every server' : '';
-                if (!v) return ctx.reply(`Usage: ${ctx.prefix}filter ip add <ip|player> [reason] [--method ${METHODS.join('|')}] [--all]`);
+                if (!v) return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
                 if (!isIp(v)) {
                     const ips = f.ipsFor(v);
                     if (!ips.length) return ctx.reply(`No known IPs for ${v}.`);
@@ -287,7 +287,7 @@ module.exports = {
             }
             if (op === 'remove' || op === 'del' || op === 'delete') {
                 const v = args.slice(2).join(' ').trim();
-                if (!v) return ctx.reply(`Usage: ${ctx.prefix}filter ip remove <ip>`);
+                if (!v) return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
                 return ctx.reply(f.removeIP(v) ? `Removed filtered IP ${v}` : 'IP not found.');
             }
             if (op === 'clear') {
@@ -301,7 +301,7 @@ module.exports = {
             const op = String(args[1] || 'show').toLowerCase();
             if (op === 'set') {
                 const r = args.slice(2).join(' ').trim();
-                if (!r) return ctx.reply(`Usage: ${ctx.prefix}filter regex set <pattern>`);
+                if (!r) return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
                 return ctx.reply(f.setRegex(r) ? `Filter regex set to ${f.getRegex()}` : 'Invalid regex.');
             }
             if (op === 'remove' || op === 'clear' || op === 'off') {
@@ -314,6 +314,6 @@ module.exports = {
             return ctx.reply(`Filter regex: ${f.getRegex() || '(none)'}`);
         }
 
-        return ctx.reply(`Usage: ${ctx.prefix}${this.usage}`);
+        return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
     }
 };

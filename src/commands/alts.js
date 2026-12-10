@@ -268,7 +268,7 @@ module.exports = {
         const raw = String(ctx.args[0] || '').trim();
         const page = requestedPage(ctx.args);
         if (!raw) {
-            ctx.reply(`Usage: ${ctx.prefix}alts <player|ip> [page]`);
+            (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
             return;
         }
 

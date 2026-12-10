@@ -47,7 +47,7 @@ module.exports = {
 
     async execute(ctx) {
         const query = String(ctx.argString || '').trim();
-        if (!query) return ctx.reply(`Usage: ${ctx.prefix}${this.usage}`);
+        if (!query) return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
         if (query.length > MAX_QUERY) return ctx.reply(`Keep the query under ${MAX_QUERY} characters.`);
 
         const wait = retryAfter(ctx.username, COOLDOWN_MS);
