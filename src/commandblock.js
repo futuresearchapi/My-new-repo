@@ -363,14 +363,24 @@ class OneShot {
         return cell ? [cell] : [];
     }
 
-    // One block, always in the same place: the cell beside the feet, on the top
-    // face of the block the bot stands on. There is only one check because there
-    // is only one cell, and the same cell is placed, written and broken again, so
-    // a second run is the same block going back down.
+    // Where the block can go, best first. The cell beside the feet is the usual
+    // one: it stands on the floor under it. Over an edge that floor is air, so
+    // the block under the bot is used instead - its side faces are always there
+    // when the bot stands on something - and the block lands on the ground
+    // beside the bot. A cell that already holds a block is skipped by the
+    // server, so the next attempt gets its turn.
     attempts() {
         const cell = this.cell();
-        if (!cell) return [];
-        return [{ cell, click: { x: cell.x, y: cell.y - 1, z: cell.z }, direction: 1 }];
+        const at = this.feet();
+        if (!cell || !at) return [];
+        const below = { x: at.x, y: at.y - 1, z: at.z };
+        return [
+            { cell, click: { x: cell.x, y: cell.y - 1, z: cell.z }, direction: 1 },
+            { cell: { x: at.x + 1, y: at.y - 1, z: at.z }, click: below, direction: 5 },
+            { cell: { x: at.x - 1, y: at.y - 1, z: at.z }, click: below, direction: 4 },
+            { cell: { x: at.x, y: at.y - 1, z: at.z - 1 }, click: below, direction: 2 },
+            { cell: { x: at.x, y: at.y - 1, z: at.z + 1 }, click: below, direction: 3 }
+        ];
     }
 
     // Resolves true when the server shows a block at the cell, false when it is
