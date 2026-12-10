@@ -78,14 +78,14 @@ function sendToggle(ctx, bot, name) {
 
 // One message to each player with the tag and one to each without it: the
 // click is what adds or removes the tag, so nobody is added by accident.
+// Music is per server: only the server where the song was started hears it,
+// and only its players get the opt-in/opt-out buttons.
 function announceToggle(ctx) {
-    const bots = ctx.bots || new Map([[ctx.bot.id, ctx.bot]]);
-    for (const bot of bots.values()) {
-        const online = bot.online ? [...bot.online.values()] : [];
-        for (const entry of online) {
-            if (!entry?.name || NAME.test(entry.name)) continue;
-            sendToggle(ctx, bot, entry.name);
-        }
+    const bot = ctx.bot;
+    const online = bot.online ? [...bot.online.values()] : [];
+    for (const entry of online) {
+        if (!entry?.name || NAME.test(entry.name)) continue;
+        sendToggle(ctx, bot, entry.name);
     }
 }
 
