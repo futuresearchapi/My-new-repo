@@ -92,7 +92,7 @@ function announceToggle(ctx) {
 module.exports = {
     name: 'music',
     description: 'Play music in game',
-    usage: 'play <file|url> | stop | skip | pause | list [dir] | loop [count] | goto <m:ss> | pitch <n> | join | leave',
+    usage: 'play <file|url> | stop | skip | pause | list [dir] [page] | search <term> [page] | loop [count] | goto <m:ss> | pitch <n> | join | leave',
     level: 'public',
 
     async execute(ctx) {
@@ -100,7 +100,7 @@ module.exports = {
         const player = playerFor(ctx);
         const [sub, ...rest] = ctx.args;
 
-        if (!sub) return ctx.reply(`Usage: ${ctx.prefix}music play|stop|skip|pause|list|loop|goto|pitch|join|leave`);
+        if (!sub) return ctx.reply(`Usage: ${ctx.prefix}music play|stop|skip|pause|list|search|loop|goto|pitch|join|leave`);
 
         if (sub === 'join' || sub === 'leave') {
             const name = ctx.username;
@@ -190,7 +190,7 @@ module.exports = {
             for (const entry of shown) {
                 const relativePath = quote(path.join(relative, entry.name));
                 parts.push({
-                    text: entry.directory ? `${entry.name}/ ` : `${entry.name} `,
+                    text: entry.directory ? `${entry.name}/\n` : `${entry.name}\n`,
                     color: (index++ % 2) === 0 ? 'aqua' : 'gold',
                     click: {
                         action: 'suggest_command',
@@ -228,6 +228,63 @@ module.exports = {
 
             return ctx.reply({
                 text: `Songs${relative ? ` - ${relative}` : ''} (${all.length}) - `,
+                color: 'gold',
+                extra
+            });
+        }
+
+        if (sub === 'search') {
+            const words = rest.map(word => String(word)).filter(Boolean);
+            let page = 1;
+            if (words.length && /^\d+$/.test(words[words.length - 1])) page = Math.max(1, Number(words.pop()));
+            const term = unquote(words.join(' ')).toLowerCase();
+            if (!term) return ctx.reply(`Usage: ${ctx.prefix}music search <term>`);
+
+            // Walk every file under songs/ and keep the ones whose name matches.
+            const root = path.resolve(SONG_DIR);
+            const matches = [];
+            const walk = directory => {
+                for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+                    const full = path.join(directory, entry.name);
+                    if (entry.isDirectory()) { walk(full); continue; }
+                    if (entry.name.toLowerCase().includes(term)) matches.push(path.relative(root, full));
+                }
+            };
+            try { walk(root); } catch { return ctx.reply('Could not read the songs folder.'); }
+            matches.sort((a, b) => a.localeCompare(b));
+
+            const pages = Math.max(1, Math.ceil(matches.length / LIST_PAGE_SIZE));
+            page = Math.min(page, pages);
+            const startAt = (page - 1) * LIST_PAGE_SIZE;
+            const shown = matches.slice(startAt, startAt + LIST_PAGE_SIZE);
+
+            const quote = value => `'${String(value).replace(/[\\']/g, character => `\\${character}`)}'`;
+            const parts = [];
+            let index = 0;
+            for (const relativePath of shown) {
+                const name = path.basename(relativePath);
+                parts.push({
+                    text: `${name}\n`,
+                    color: (index++ % 2) === 0 ? 'aqua' : 'gold',
+                    click: { action: 'suggest_command', value: `${ctx.prefix}music play ${quote(relativePath)}` },
+                    hover: { action: 'show_text', value: `Click to play ${name}` }
+                });
+            }
+            if (!shown.length) parts.push({ text: 'no matches', color: 'gray' });
+
+            const footer = [];
+            if (page > 1) footer.push({ text: '[prev] ', color: 'yellow', click: { action: 'suggest_command', value: `${ctx.prefix}music search ${quote(term)} ${page - 1}` } });
+            if (page < pages) footer.push({ text: '[next] ', color: 'yellow', click: { action: 'suggest_command', value: `${ctx.prefix}music search ${quote(term)} ${page + 1}` } });
+            footer.push({ text: `page ${page}/${pages}`, color: 'gray' });
+
+            const extra = [...parts];
+            if (footer.length) {
+                extra.push({ text: '\n', color: 'gray' });
+                for (const part of footer) extra.push(part);
+            }
+
+            return ctx.reply({
+                text: `Search "${term}" (${matches.length}) - `,
                 color: 'gold',
                 extra
             });
