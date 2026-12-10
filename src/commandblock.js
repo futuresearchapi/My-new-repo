@@ -496,7 +496,15 @@ class OneShot {
         for (const attempt of attempts) {
             const cell = attempt.cell;
             if (!this.place(attempt)) continue;
-            const landed = await this.waitFor(cell);
+            let landed = await this.waitFor(cell);
+            // Some servers do not announce a placement the client already
+            // knows about. The block itself is the proof: ask about the cell
+            // before calling the placement lost, so the fill is not sent as
+            // chat over a missing block update.
+            if (!landed && this.canQuery) {
+                const nbt = await this.queryBlock(cell);
+                if (nbt !== null && !commandRunInfo(nbt).gone) landed = true;
+            }
             if (!landed) {
                 // The placement did not take (or the block update never came):
                 // break whatever may have landed so it does not stay behind.
