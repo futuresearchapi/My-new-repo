@@ -52,7 +52,7 @@ function giveRocket(run, player, token) {
 module.exports = {
     name: 'chess',
     description: 'Play chess!',
-    usage: 'challenge <opponent> | resign | enable | disable',
+    usage: 'chess challenge <opponent> | resign | enable | disable',
     level: 'public',
 
     async execute(ctx) {
@@ -84,7 +84,7 @@ module.exports = {
             return undefined;
         }
 
-        if (sub !== 'challenge') return ctx.reply(`Usage: ${ctx.prefix}chess challenge <opponent>`);
+        if (sub !== 'challenge') return ctx.help(this.name);
 
         if (games.has(bot)) return ctx.reply('There can only be 1 ongoing game of chess');
 

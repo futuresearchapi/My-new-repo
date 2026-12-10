@@ -67,7 +67,7 @@ async function draw(ctx, shell) {
 module.exports = {
     name: 'shell',
     description: 'Use a linux shell',
-    usage: 'start textdisplay|kill|int|run <command>|respawn|keys <keys>',
+    usage: 'shell start textdisplay|kill|int|run <command>|respawn|keys <keys>',
     level: 'public',
 
     async execute(ctx) {
@@ -79,13 +79,13 @@ module.exports = {
         const shell = shellFor(ctx.bot);
 
         if (!sub) {
-            return ctx.reply(`Usage: ${ctx.prefix}shell start textdisplay | kill | int | run <command> | respawn | keys <keys>`);
+            return ctx.help(this.name);
         }
 
         if (sub === 'start') {
             const mode = String(rest[0] || '').toLowerCase();
             if (mode === 'chat') return ctx.reply('Chat shells are currently disabled.');
-            if (mode !== 'textdisplay') return ctx.reply(`Usage: ${ctx.prefix}shell start textdisplay`);
+            if (mode !== 'textdisplay') return ctx.help(this.name);
 
             if (shell) return ctx.reply('A shell is already open on this bot!');
             const spot = await playerdata.position(ctx, ctx.username);
@@ -129,7 +129,7 @@ module.exports = {
         if (sub === 'run') {
             if (!shell) return ctx.reply('You need to start a shell!');
             const command = rest.join(' ');
-            if (!command) return ctx.reply(`Usage: ${ctx.prefix}shell run <command>`);
+            if (!command) return ctx.help(this.name);
             shell.send(`${command}\n`);
             return ctx.reply('Command sent');
         }
@@ -146,7 +146,7 @@ module.exports = {
         if (sub === 'keys') {
             if (!shell) return ctx.reply('You need to start a shell!');
             const keys = rest.join(' ').split(/\s+/).filter(Boolean);
-            if (!keys.length) return ctx.reply(`Usage: ${ctx.prefix}shell keys <keys>`);
+            if (!keys.length) return ctx.help(this.name);
             for (const key of keys) {
                 const code = KEYS.get(key.toLowerCase());
                 if (code === undefined) {

@@ -20,13 +20,13 @@ const between = (min, max) => min + Math.floor(Math.random() * (max - min + 1));
 module.exports = {
     name: 'pkgen',
     description: 'Generate a simple parkour course',
-    usage: '<length>',
+    usage: 'pkgen <length>',
     level: 'public',
 
     async execute(ctx) {
         const jumps = Number.parseInt(ctx.args[0], 10);
         if (!Number.isFinite(jumps) || jumps < 0 || jumps > 256) {
-            return ctx.reply(`Usage: ${ctx.prefix}pkgen <length 0-256>`);
+            return ctx.help(this.name);
         }
 
         let spot = null;

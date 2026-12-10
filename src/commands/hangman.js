@@ -10,7 +10,7 @@ const hangman = require('../hangman');
 module.exports = {
     name: 'hangman',
     description: 'Play Hangman with the bot',
-    usage: '[max guesses]',
+    usage: 'hangman [max guesses]',
     level: 'public',
     hover: [
         'Guess a letter by saying one capital letter, with no prefix',

@@ -30,7 +30,7 @@ function catalog(bot) {
 module.exports = {
     name: 'spleef',
     description: 'Play spleef!',
-    usage: '[start|join|players|modifier ...]',
+    usage: 'spleef [start|join|players|modifier ...]',
     level: 'public',
 
     async execute(ctx) {
@@ -178,7 +178,7 @@ function modifiers(ctx, bot) {
         return ctx.reply(`${modifier} is not a known effect or attribute`);
     }
 
-    if (action !== 'set') return ctx.reply(`Usage: ${ctx.prefix}spleef modifier set|remove|clear|list|apply`);
+    if (action !== 'set') return ctx.help(this.name);
 
     const number = Number(value);
     if (!Number.isFinite(number)) return ctx.reply(`${ctx.prefix}spleef modifier set <modifier> <value>`);
