@@ -723,7 +723,24 @@ class Bot extends EventEmitter {
 
         this.emit('chat', { line: chat.line, ansi: chat.ansi, parsed, verified: chat.verified });
 
-        if (parsed) {
+        // The bot never runs commands on itself through chat (it uses the core
+        // command blocks), so a line attributed to the bot's own name is its own
+        // output being echoed back. Dispatching it would re-run whatever it
+        // just printed - e.g. a "Usage: ..." line that contains a command
+        // prefix - and loop. Custom chat from other players is unaffected.
+        const botName = String(this.server?.username || '').toLowerCase();
+        const sender = String(parsed?.username || '').toLowerCase();
+        // The bot never runs commands on itself through chat (it uses the core
+        // command blocks), and neither do the server/console. A line attributed
+        // to any of these is the bot's own output (or server output) being
+        // echoed back; dispatching it would re-run whatever was just printed
+        // (e.g. a "Usage: ..." line that contains a command prefix) and loop.
+        // Custom chat from real players is unaffected.
+        const isOwnOutput = parsed && (
+            (botName && sender === botName) ||
+            sender === 'server' || sender === 'console' || sender === 'system'
+        );
+        if (parsed && !isOwnOutput) {
             this.registry
                 .dispatch({ bot: this, parsed, line: chat.line, verified: chat.verified, real: chat.real })
                 .catch(error => this.log.error(`command dispatch failed: ${error.stack || error.message}`));
