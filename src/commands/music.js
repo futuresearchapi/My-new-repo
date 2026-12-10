@@ -136,15 +136,15 @@ module.exports = {
 
         if (sub === 'join' || sub === 'leave') {
             const name = ctx.username;
-            if (!name || NAME.test(name)) return ctx.reply('Only a player can opt in.');
+            if (!name) return ctx.reply('Only a player can opt in.');
             const set = bot.musicOptIn || new Set();
             bot.musicOptIn = set;
             if (sub === 'join') {
                 set.add(name.toLowerCase());
-                ctx.run(`tag ${name} add vbot_music`);
+                ctx.run(`tag "${name}" add vbot_music`);
             } else {
                 set.delete(name.toLowerCase());
-                ctx.run(`tag ${name} remove vbot_music`);
+                ctx.run(`tag "${name}" remove vbot_music`);
             }
             // The answer is private and carries the other button, so the same
             // click flips it back for that player only.
