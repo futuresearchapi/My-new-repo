@@ -89,6 +89,13 @@ const JOIN_RTP_HEIGHT = 100;
 const JOIN_RTP_WAIT_MS = 6000;
 const JOIN_POLL_MS = 100;
 const JOIN_LANDED_DISTANCE = 8;
+// Under 0 the bot is below the world; over 110 it is above the ground it
+// builds on. Either way its own /tp command brings it back to the join height,
+// not more often than every two seconds.
+const HEIGHT_WATCH_MS = 500;
+const HEIGHT_MIN_Y = 0;
+const HEIGHT_MAX_Y = 110;
+const HEIGHT_TP_GAP_MS = 2000;
 // Login and the first position packet are two packets; the core needs the
 // position before it can place anything or teleport from anywhere.
 const POSITION_RETRY_MS = 250;
@@ -161,6 +168,10 @@ class Core {
         // proves that a fill arrived.
         this.lastFillStateAt = 0;
         this.verifyTimer = null;
+        // Brings the bot back up when a fall or a teleport leaves it below the
+        // ground or above the build height.
+        this.heightTimer = null;
+        this.heightTpAt = 0;
         this.watchdog = null;
         this.watchdogMs = positive(this.config.refill?.intervalMs, WATCHDOG_MS);
         // A burst of refills through the blocks, for when the area has to be back
@@ -1563,6 +1574,7 @@ class Core {
         if (this.origin.x === null) this.reset();
         if (this.origin.x !== null) this.refill('startup');
         this.startWatchdog();
+        this.startHeightWatch();
         // Spam refills run on their own only when explicitly turned on.
         if (this.config.refill?.auto === true) {
             setTimeout(() => {
@@ -1714,6 +1726,26 @@ class Core {
         this.watchdog.unref?.();
     }
 
+    // A fall into the void or a teleport far up leaves the bot away from the
+    // ground its blocks stand on. Its own /tp puts it back at the join height
+    // above the same spot. The command goes as chat because `~` in a command
+    // block means the block, not the bot.
+    startHeightWatch() {
+        if (this.heightTimer || !this.enabled || !this.joinRtp) return;
+        this.heightTimer = setInterval(() => {
+            if (!this.enabled || this.joining || this.bot?.destroyed) return;
+            const y = this.bot?.position?.y;
+            if (typeof y !== 'number') return;
+            if (y >= HEIGHT_MIN_Y && y <= HEIGHT_MAX_Y) return;
+            if (Date.now() - this.heightTpAt < HEIGHT_TP_GAP_MS) return;
+            this.heightTpAt = Date.now();
+            const height = this.joinRtp.height;
+            this.log.debug(`bot at y=${Math.round(y)}; teleporting to y=${height} by chat`);
+            this.bot.sendChat(`/minecraft:tp ~ ${height} ~`);
+        }, HEIGHT_WATCH_MS);
+        this.heightTimer.unref?.();
+    }
+
     aliveCount() {
         let alive = 0;
         for (const value of this.blocks.values()) if (value) alive += 1;
@@ -1813,6 +1845,10 @@ class Core {
         if (this.watchdog) {
             clearInterval(this.watchdog);
             this.watchdog = null;
+        }
+        if (this.heightTimer) {
+            clearInterval(this.heightTimer);
+            this.heightTimer = null;
         }
         this.ownChanges.clear();
         // Nothing may write after the connection that could carry it is gone.
