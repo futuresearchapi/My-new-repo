@@ -998,6 +998,27 @@ class Bot extends EventEmitter {
         return stored?.name || name;
     }
 
+    // The online player a name stands for. The name may be the one the tab list
+    // shows (a nick, or a renamed profile) or the account behind it, so both
+    // sides are compared.
+    onlinePlayer(name) {
+        const wanted = String(name || '').trim().toLowerCase();
+        if (!wanted || !(this.online instanceof Map)) return null;
+        const direct = this.online.get(wanted);
+        if (direct) return direct;
+        for (const player of this.online.values()) {
+            if (!player?.name) continue;
+            if (String(player.name).toLowerCase() === wanted) return player;
+            const cached = typeof this.realNames?.cached === 'function'
+                ? this.realNames.cached(player.name)
+                : null;
+            if (cached && String(cached).toLowerCase() === wanted) return player;
+            const account = this.accountFor(player.name, player.uuid);
+            if (account && String(account).toLowerCase() === wanted) return player;
+        }
+        return null;
+    }
+
     // The name this uuid is online under, when it is not `except`.
     onlineNameForUUID(uuid, except = null) {
         const id = normalizeUuid(uuid);

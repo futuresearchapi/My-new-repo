@@ -52,7 +52,10 @@ module.exports = {
         if (!NAME.test(target)) return ctx.reply(`That is not a Minecraft name: ${target}`);
 
         const key = target.toLowerCase();
-        const online = ctx.bot.online instanceof Map ? ctx.bot.online.get(key) : null;
+        // The name typed may be the nick or the account behind it.
+        const online = typeof ctx.bot.onlinePlayer === 'function'
+            ? ctx.bot.onlinePlayer(target)
+            : ctx.bot.online instanceof Map ? ctx.bot.online.get(key) : null;
         const record = ctx.store?.getPlayer?.(target) || null;
         const uuid = online?.uuid || record?.uuid || null;
         const level = ctx.permissions.levelFor({ name: target, uuid });
