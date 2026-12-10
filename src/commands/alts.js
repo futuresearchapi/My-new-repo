@@ -16,6 +16,9 @@ const { withNotice } = require('../notice');
 
 const PER_PAGE_IPS = 8;
 const PER_PAGE_ACCOUNTS = 10;
+// A player's address list names only a few accounts per address; the address
+// itself opens the full list, so a crowded one does not fill the chat.
+const PER_IP_ACCOUNTS = 5;
 const MAX_SERVERS = 3;
 const ONLINE_COLOUR = 'green';
 const IP_COLOUR = 'aqua';
@@ -168,8 +171,8 @@ async function byPlayer(ctx, player, askedPage = 1) {
             continue;
         }
 
-        // Every other account on the address is listed: clicking the IP itself
-        // is the paginated way to read a very crowded one.
+        // A few other accounts are named here: clicking the IP itself opens
+        // the full list, which is paged.
         parts.push({ text: ' — also ', color: 'gray' });
         // A nick is not the account: show the real account name, and collapse
         // two rows that resolve to the same account into one.
@@ -184,7 +187,8 @@ async function byPlayer(ctx, player, askedPage = 1) {
             seenAccounts.add(key);
             resolvedOthers.push({ ...other, name, nick: original });
         }
-        resolvedOthers.forEach((other, index) => {
+        const shownOthers = resolvedOthers.slice(0, PER_IP_ACCOUNTS);
+        shownOthers.forEach((other, index) => {
             if (index) parts.push({ text: ', ', color: 'dark_gray' });
             const entryPart = account({ name: other.name, prefix: ctx.prefix, bot: ctx.bot });
             if (online.has(String(other.nick || other.name).toLowerCase())) {
@@ -193,6 +197,15 @@ async function byPlayer(ctx, player, askedPage = 1) {
             }
             parts.push(entryPart);
         });
+        const left = resolvedOthers.length - shownOthers.length;
+        if (left > 0) {
+            parts.push({
+                text: ` +${left} more`,
+                color: 'gray',
+                hover: { text: `Click to open every account on ${row.ip}` },
+                click: { action: 'suggest_command', value: `${ctx.prefix}alts ${row.ip}` }
+            });
+        }
     }
 
     addPager(parts, ctx, { command: `alts ${player}`, page, pages });
