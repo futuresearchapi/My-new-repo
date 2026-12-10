@@ -64,6 +64,30 @@ function toggleMessage(ctx) {
     };
 }
 
+// The two possible messages, built without consulting the (possibly stale)
+// in-memory opt-in set: the actual tag in Minecraft is the source of truth.
+function optInMessage(ctx) {
+    return {
+        text: '',
+        extra: [
+            { text: 'Music is off for you. ', color: 'gray' },
+            { text: '[opt in]', color: 'green', bold: true, click: { action: 'suggest_command', value: `${ctx.prefix}music join` } },
+            { text: ' to hear it.', color: 'gray' }
+        ]
+    };
+}
+
+function optOutMessage(ctx) {
+    return {
+        text: '',
+        extra: [
+            { text: 'Music is on for you. ', color: 'gray' },
+            { text: '[opt out]', color: 'red', bold: true, click: { action: 'suggest_command', value: `${ctx.prefix}music leave` } },
+            { text: ' to stop hearing it.', color: 'gray' }
+        ]
+    };
+}
+
 // The message a player gets is private, so the button is theirs: its token only
 // answers for the player it was sent to.
 function sendToggle(ctx, bot, name) {
@@ -83,9 +107,22 @@ function sendToggle(ctx, bot, name) {
 function announceToggle(ctx) {
     const bot = ctx.bot;
     const online = bot.online ? [...bot.online.values()] : [];
+    const version = bot.client?.version || ctx.config?.minecraft?.version || null;
     for (const entry of online) {
         if (!entry?.name || NAME.test(entry.name)) continue;
-        sendToggle(ctx, bot, entry.name);
+        const name = entry.name;
+        // Source of truth is the Minecraft tag, not the in-memory set, so a
+        // reconnect or a join on another bot cannot make the button lie.
+        const onComponent = bot.clickTokens?.transform
+            ? bot.clickTokens.transform(optOutMessage(ctx), 'music', { player: name })
+            : optOutMessage(ctx);
+        const offComponent = bot.clickTokens?.transform
+            ? bot.clickTokens.transform(optInMessage(ctx), 'music', { player: name })
+            : optInMessage(ctx);
+        const onCmd = tellraw.command(name, onComponent, version).replace(/^\//, '');
+        const offCmd = tellraw.command(name, offComponent, version).replace(/^\//, '');
+        bot.run(`execute if entity ${name}[tag=vbot_music] run ${onCmd}`);
+        bot.run(`execute unless entity ${name}[tag=vbot_music] run ${offCmd}`);
     }
 }
 
