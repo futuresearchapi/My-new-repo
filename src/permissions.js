@@ -85,6 +85,21 @@ class Permissions {
         return true;
     }
 
+    // Wipes a stored rank when its player leaves, whatever gave it. A rank is
+    // for the session it was given in, and on a server without a real login the
+    // name of a player who left is free for anyone to take. Config lists are the
+    // operator's own and are not touched.
+    clearRank(name, uuid = null) {
+        const id = normalizeUuid(uuid);
+        if (typeof this.store?.clearUserLevels === 'function') {
+            return this.store.clearUserLevels(name, id) > 0;
+        }
+        const user = this.store?.getUser(name);
+        if (!user || (parseLevel(user.level) ?? LEVEL.PUBLIC) <= LEVEL.PUBLIC) return false;
+        this.store.setUserLevel(name, LEVEL.PUBLIC, 'left', id);
+        return true;
+    }
+
     // Every session rank from an earlier run, dropped once at startup.
     clearSessionRanks() {
         return typeof this.store?.clearSessionRanks === 'function'

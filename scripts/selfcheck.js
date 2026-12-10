@@ -4741,6 +4741,54 @@ async function main() {
         scratch.close();
     });
 
+    await check('a /username rename keeps the player own rank, not the rank of the copied name', async () => {
+        const attacker = offlineUuid('Cheater123');
+        // The copied name is the owner, in the config list and in the store.
+        config.permissions.owner = ['VojtaV12'];
+        store.setUserLevel('VojtaV12', LEVEL.OWNER, 'selfcheck', offlineUuid('VojtaV12'));
+
+        const listed = new Set(['vojtav12', 'vbot']);
+        const renamed = {
+            ...fakeBot,
+            accountFor: name => (String(name).toLowerCase() === 'vojtav12' ? 'Cheater123' : name),
+            uuidFor: () => attacker,
+            online: new Map([['vojtav12', { name: 'VojtaV12', uuid: attacker }]]),
+            listed
+        };
+
+        sent.length = 0;
+        await registry.dispatch({
+            bot: renamed,
+            parsed: { username: 'VojtaV12', message: 'v:tab', uuid: attacker },
+            verified: false
+        });
+        const reply = decodeReply(sent[0]);
+        assert.match(reply, /needs a trusted token/, `the copied name must not lend its rank (got ${reply})`);
+
+        // Their own rank still applies under their own account name.
+        permissions.grant('Cheater123', LEVEL.TRUSTED, 'selfcheck', attacker);
+        sent.length = 0;
+        await registry.dispatch({
+            bot: renamed,
+            parsed: { username: 'VojtaV12', message: 'v:tab', uuid: attacker },
+            verified: false
+        });
+        assert.ok(!/token/i.test(decodeReply(sent[0])), 'their own rank is used');
+
+        config.permissions.owner = [];
+        store.clearUserLevels('Cheater123', attacker);
+    });
+
+    await check('leaving wipes a stored rank, whatever gave it', () => {
+        const account = offlineUuid('Leaver1');
+        permissions.grant('Leaver1', LEVEL.OWNER, 'discord:1', account);
+        assert.strictEqual(permissions.levelFor({ name: 'Leaver1', uuid: account }), LEVEL.OWNER);
+        assert.strictEqual(permissions.clearRank('Leaver1', account), true, 'an owner rank is wiped too');
+        assert.strictEqual(permissions.levelFor({ name: 'Leaver1', uuid: account }), LEVEL.PUBLIC);
+        assert.strictEqual(permissions.levelFor({ name: 'Leaver1' }), LEVEL.PUBLIC, 'and under the name as well');
+        assert.strictEqual(permissions.clearRank('Leaver1', account), false, 'nothing is left to wipe');
+    });
+
     await check('a /sudo line counts as public even for the owner', async () => {
         store.setUserLevel('VojtaV12', LEVEL.OWNER, 'selfcheck');
         const listed = { listed: new Set(['vojtav12']) };
