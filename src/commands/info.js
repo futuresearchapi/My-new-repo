@@ -12,7 +12,7 @@ module.exports = {
     aliases: ['i'],
     description: 'Show bot and host system information',
     usage: 'info',
-    level: 'trusted',
+    level: 'public',
 
     async execute(ctx) {
         const bot = ctx.bot;
