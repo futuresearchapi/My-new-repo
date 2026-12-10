@@ -33,7 +33,6 @@ function playerFor(ctx) {
     let player = players.get(ctx.bot);
     if (!player) {
         player = new SongPlayer(ctx.bot, command => ctx.run(command), text => ctx.reply(text));
-        player.onStart = () => announceToggle(ctx);
         player.start();
         players.set(ctx.bot, player);
     }
@@ -100,31 +99,6 @@ function sendToggle(ctx, bot, name) {
     if (typeof bot.chat === 'function') bot.chat(text);
 }
 
-// One message to each player with the tag and one to each without it: the
-// click is what adds or removes the tag, so nobody is added by accident.
-// Music is per server: only the server where the song was started hears it,
-// and only its players get the opt-in/opt-out buttons.
-function announceToggle(ctx) {
-    const bot = ctx.bot;
-    const online = bot.online ? [...bot.online.values()] : [];
-    const version = bot.client?.version || ctx.config?.minecraft?.version || null;
-    for (const entry of online) {
-        if (!entry?.name || NAME.test(entry.name)) continue;
-        const name = entry.name;
-        // Source of truth is the Minecraft tag, not the in-memory set, so a
-        // reconnect or a join on another bot cannot make the button lie.
-        const onComponent = bot.clickTokens?.transform
-            ? bot.clickTokens.transform(optOutMessage(ctx), 'music', { player: name })
-            : optOutMessage(ctx);
-        const offComponent = bot.clickTokens?.transform
-            ? bot.clickTokens.transform(optInMessage(ctx), 'music', { player: name })
-            : optInMessage(ctx);
-        const onCmd = tellraw.command(name, onComponent, version).replace(/^\//, '');
-        const offCmd = tellraw.command(name, offComponent, version).replace(/^\//, '');
-        bot.run(`execute if entity ${name}[tag=vbot_music] run ${onCmd}`);
-        bot.run(`execute unless entity ${name}[tag=vbot_music] run ${offCmd}`);
-    }
-}
 
 module.exports = {
     name: 'music',
