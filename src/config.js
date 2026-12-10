@@ -68,7 +68,7 @@ function defaults() {
             }
         },
         bot: {
-            prefixes: ['`', '\u00b0'],
+            prefixes: ['`', '\u00b0', "'", ']', '='],
             // In-game commands are started by one of `prefixes` above. Off: no
             // chat line can run a command, and only Discord (and the console)
             // reach the bot.
@@ -445,8 +445,14 @@ function loadConfig(configPath = process.env.VBOT_CONFIG || path.join(ROOT, 'con
         return server;
     });
 
+    // A string is accepted too: each character becomes its own prefix, so
+    // users can write prefixes as a plain list of characters with no JSON
+    // escaping (e.g. "`°']= ").
+    if (typeof config.bot.prefixes === 'string') {
+        config.bot.prefixes = [...config.bot.prefixes];
+    }
     if (!Array.isArray(config.bot.prefixes)) {
-        throw new ConfigError('bot.prefixes must be an array');
+        throw new ConfigError('bot.prefixes must be an array or a string');
     }
     config.bot.prefixes = config.bot.prefixes.map(prefix => String(prefix)).filter(Boolean);
     config.bot.inGamePrefixes = config.bot.inGamePrefixes !== false;
