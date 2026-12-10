@@ -16,6 +16,7 @@
     "node": ">=22.5"
   },
   "dependencies": {
+    "@audio/decode": "^4.4.0",
     "discord.js": "^14.28.1",
     "minecraft-data": "^3.119.0",
     "minecraft-protocol": "^1.67.0",

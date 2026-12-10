@@ -1,5 +1,7 @@
 'use strict';
 
+const audioDecode = require('@audio/decode');
+
 // Songs for the music command, ported from chipmunkbot: the instruments, the
 // note bookkeeping, the NBS reader and the MIDI reader.
 //
@@ -479,7 +481,109 @@ function midiSong(bytes, fileName) {
     return song;
 }
 
-function songFromBytes(bytes, name) {
+// ---- MP3 -------------------------------------------------------------------
+
+function baseFreq(offset) {
+    return 440 * Math.pow(2, (offset - 69) / 12);
+}
+
+function closestMinecraft(freq) {
+    let best = null;
+    let bestErr = Infinity;
+    for (const inst of instruments) {
+        const base = baseFreq(inst.offset);
+        const p = 12 * Math.log2(freq / base);
+        const pr = Math.round(p);
+        const pc = Math.max(0, Math.min(24, pr));
+        const f = base * Math.pow(2, pc / 12);
+        const err = Math.abs(f - freq);
+        if (err < bestErr) {
+            bestErr = err;
+            best = { inst, pitch: pc };
+        }
+    }
+    return best;
+}
+
+function detectPitch(samples, sr) {
+    const N = samples.length;
+    let mean = 0;
+    for (let i = 0; i < N; i++) mean += samples[i];
+    mean /= N;
+    const x = new Float32Array(N);
+    for (let i = 0; i < N; i++) x[i] = samples[i] - mean;
+
+    const minFreq = 80;
+    const maxFreq = 2000;
+    const minTau = Math.floor(sr / maxFreq);
+    const maxTau = Math.floor(sr / minFreq);
+
+    let bestTau = -1;
+    let bestCorr = 0.3;
+    for (let tau = minTau; tau <= maxTau; tau++) {
+        let corr = 0;
+        let e1 = 0;
+        let e2 = 0;
+        for (let i = 0; i + tau < N; i++) {
+            corr += x[i] * x[i + tau];
+            e1 += x[i] * x[i];
+            e2 += x[i + tau] * x[i + tau];
+        }
+        const denom = Math.sqrt(e1 * e2);
+        const r = denom > 0 ? corr / denom : 0;
+        if (r > bestCorr) {
+            bestCorr = r;
+            bestTau = tau;
+        }
+    }
+    if (bestTau < 0) return null;
+    return sr / bestTau;
+}
+
+async function mp3Song(bytes, name) {
+    const decoded = await audioDecode.default(Buffer.from(bytes));
+    const channelData = decoded.channelData;
+    const sr = decoded.sampleRate;
+    const channels = channelData.length;
+    const length = channelData[0].length;
+
+    const song = new Song(name);
+    const hop = Math.round(sr * 0.05); // 50 ms
+    const windowSize = 2048;
+
+    for (let start = 0; start + windowSize <= length; start += hop) {
+        // mix to mono
+        const samples = new Float32Array(windowSize);
+        for (let i = 0; i < windowSize; i++) {
+            let v = 0;
+            for (let c = 0; c < channels; c++) v += channelData[c][start + i];
+            samples[i] = v / channels;
+        }
+        // RMS
+        let sum = 0;
+        for (let i = 0; i < windowSize; i++) sum += samples[i] * samples[i];
+        const rms = Math.sqrt(sum / windowSize);
+        if (rms < 0.01) continue;
+
+        const freq = detectPitch(samples, sr);
+        if (!freq || !isFinite(freq)) continue;
+
+        const match = closestMinecraft(freq);
+        if (!match) continue;
+
+        const volume = Math.min(1, rms * 4);
+        const time = Math.trunc((start / sr) * 1000);
+        song.add(new Note(match.inst, match.pitch, volume, time));
+    }
+
+    song.length = Math.trunc((length / sr) * 1000);
+    song.sort();
+    if (!song.size()) throw new Error('No notes extracted');
+    return song;
+}
+
+
+async function songFromBytes(bytes, name) {
     let song = null;
     try {
         song = midiSong(bytes, name);
@@ -489,6 +593,17 @@ function songFromBytes(bytes, name) {
         song = nbsSong(bytes, name);
     } catch { /* not an NBS file */ }
     if (song && song.size()) return song;
+
+    const isMp3 = /\.mp3$/i.test(name || '') ||
+        (bytes.length > 2 && bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33) ||
+        (bytes.length > 1 && (bytes[0] & 0xff) === 0xff && (bytes[1] & 0xe0) === 0xe0);
+    if (isMp3) {
+        try {
+            song = await mp3Song(bytes, name);
+        } catch { /* not a decodable MP3 */ }
+        if (song && song.size()) return song;
+    }
+
     throw new Error('Invalid song format');
 }
 
