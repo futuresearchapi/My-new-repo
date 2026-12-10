@@ -534,6 +534,23 @@ class Store {
         return this.getUser(name);
     }
 
+    // A rank is wiped under the name and under the uuid that carried it: the
+    // same account may have been stored under a nick, and the uuid is what ties
+    // the two rows together. Every kind of grant goes, so the next player to
+    // join under that name starts at public.
+    clearUserLevels(name, uuid = null) {
+        const key = Store.key(name);
+        if (!key) return 0;
+        const info = uuid
+            ? this.db.prepare(
+                "UPDATE users SET level = 0, granted_by = 'left' WHERE level > 0 AND (name_key = ? OR uuid = ?)"
+            ).run(key, uuid)
+            : this.db.prepare(
+                "UPDATE users SET level = 0, granted_by = 'left' WHERE level > 0 AND name_key = ?"
+            ).run(key);
+        return Number(info.changes || 0);
+    }
+
     // A rank redeemed with `auth` belongs to the connection it was redeemed in,
     // so the start of a run is past its session: everyone it was given to starts
     // at public again. Ranks from Discord or from the config are not touched.

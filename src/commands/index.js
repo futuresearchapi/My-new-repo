@@ -262,24 +262,19 @@ class CommandRegistry {
                 ? bot.uuidFor(parsed.seenName || parsed.username)
                 : null);
 
-        let level = rankUsable
-            ? this.permissions.levelFor({ name: parsed.username, uuid: rankUuid })
-            : LEVEL.PUBLIC;
-
-        // A rank may have been granted under a name the player is not showing
-        // now: the nick they were seen as, or, with Extras' `/username`, the
-        // account name behind a renamed profile. Either way the uuid is the same
-        // account, so the names it is known by are tried before giving up.
+        // The name in front of the chat line is the one the player shows, and
+        // Extras' `/username` can make it any name at all. A rank is looked up
+        // under the account behind the uuid, never under the name a player chose
+        // to show: otherwise a rename would borrow the rank of the name it
+        // copied. The account name is the fallback when the uuid is unknown.
         const accountName = rankUsable && typeof bot.accountFor === 'function'
             ? bot.accountFor(parsed.username, rankUuid)
             : null;
-        if (rankUsable && level === LEVEL.PUBLIC) {
-            for (const name of [parsed.seenName, accountName]) {
-                if (!name || name.toLowerCase() === String(parsed.username || '').toLowerCase()) continue;
-                level = this.permissions.levelFor({ name, uuid: rankUuid });
-                if (level !== LEVEL.PUBLIC) break;
-            }
-        }
+        const rankName = accountName || parsed.username;
+
+        let level = rankUsable
+            ? this.permissions.levelFor({ name: rankName, uuid: rankUuid })
+            : LEVEL.PUBLIC;
 
         // Why a rank was or was not used is the one thing worth a line in the
         // log: it is what a player reporting "my command did nothing" needs.

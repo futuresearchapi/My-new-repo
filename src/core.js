@@ -52,7 +52,8 @@ function namePartsFor(name) {
 const OWN_CHANGE_MS = 5000;
 const DAMAGE_DELAY_MS = 250;
 const REFILL_SETTLE_MS = 200;
-const ONESHOT_GAP_MS = 150;      // between the break of one oneshot block and the next
+const ONESHOT_RETRY_MS = 1000;   // a oneshot block that did not take the fill is tried again after this
+const ONESHOT_TRIES = 3;        // attempts before the fill goes out as chat instead
 const WATCHDOG_MS = 1000;
 const DEFAULT_SPAM_MS = 150;
 // The server kicks a client that sends too many packets. A punishment is a
@@ -301,6 +302,18 @@ class Core {
     // the cube is. The main area is only refilled, never described here.
     miniStatusParts() {
         const mini = this.fillItem;
+        // The oneshot block is not a MiniCore: it is one block given, placed,
+        // run and broken per refill, so there is no cube to count.
+        if (!mini && this.oneshotMode) {
+            return [
+                { text: 'mini core ', color: 'gray' },
+                { text: '1 oneshot block', color: 'aqua' },
+                {
+                    text: this.everReady ? ', placed and broken per refill' : ', not placed yet',
+                    color: this.everReady ? 'green' : 'yellow'
+                }
+            ];
+        }
         if (!mini) return [{ text: 'the mini core is off in config', color: 'gray' }];
 
         const box = mini.current?.() || mini.box || null;
@@ -607,9 +620,10 @@ class Core {
     }
 
     // The oneshot mini core: one block beside the bot. It is placed, its fill is
-    // written in and run, and it is broken again, then the same block goes back
-    // down. That is the whole loop. The block's output is read back, so it is
-    // only broken once the command has run.
+    // written in and run, and it is broken again. That is one pass, and a pass is
+    // all a refill needs: the block does not go back down on a timer, because a
+    // fill of the whole area three times a second is a flood, not a core. The
+    // block's output is read back, so it is only broken once the command has run.
     refillOneshot(command, reason = 'oneshot', { restart = false } = {}) {
         if (!this.enabled || !this.refillEnabled || this.bot?.destroyed) return false;
         const ttl = Math.max(Number(this.config?.minicore?.removeMs) || 0, 200);
@@ -617,42 +631,59 @@ class Core {
             clearTimeout(this.oneshotTimer);
             this.oneshotTimer = null;
         }
-        if (this.oneshotTimer || this.oneshotBusy) return true; // the loop is already running
+        if (this.oneshotTimer || this.oneshotBusy) return true; // one pass is already running
 
+        let tries = 0;
         const cycle = () => {
             this.oneshotTimer = null;
             if (!this.enabled || !this.refillEnabled || this.bot?.destroyed) return;
             if (!this.bot?.position) {
-                this.oneshotTimer = setTimeout(cycle, 1000);
+                this.oneshotTimer = setTimeout(cycle, ONESHOT_RETRY_MS);
                 this.oneshotTimer.unref?.();
                 return;
             }
             if (this.oneshotBusy) return;
             this.oneshotBusy = true;
+            tries += 1;
 
             const promise = this.bot.oneShot?.run?.(command, { ttlMs: ttl });
-            const after = cell => {
-                this.oneshotBusy = false;
-                if (cell) {
-                    this.ready = true;
-                    this.everReady = true;
+            const retry = () => {
+                if (tries >= ONESHOT_TRIES) {
                     this.lastRefillAt = Date.now();
-                    this.refilling = true;
-                    this.graceUntil = Date.now() + REFILL_GRACE_MS;
-                    this.markAllAlive();
-                    setTimeout(() => { this.refilling = false; }, REFILL_SETTLE_MS).unref?.();
+                    this.logEvery('oneshot-lost', 10000, 'warn',
+                        'the oneshot block did not take the fill; it is sent as chat instead');
+                    this.chatFill(command, reason, { force: true });
+                    return;
                 }
-                if (reason === 'startup' || reason === 'manual') {
-                    this.log.info(`core refill (${reason}) via its own command block`);
-                }
-                // The block is broken `ttl` after it ran. The next one goes down
-                // after a short gap; a miss waits longer and is tried again.
-                const wait = cell ? ttl + ONESHOT_GAP_MS : 1000;
-                this.oneshotTimer = setTimeout(cycle, Math.max(wait, 0));
+                this.oneshotTimer = setTimeout(cycle, ONESHOT_RETRY_MS);
                 this.oneshotTimer.unref?.();
             };
-            if (promise && typeof promise.then === 'function') promise.then(after);
-            else after(null);
+            const after = cell => {
+                this.oneshotBusy = false;
+                // One block, one fill, one break. The block is only wanted when
+                // a refill is due, so a pass that worked does not start another.
+                if (!cell) return retry();
+                this.ready = true;
+                this.everReady = true;
+                this.lastRefillAt = Date.now();
+                this.refilling = true;
+                this.graceUntil = Date.now() + REFILL_GRACE_MS;
+                this.markAllAlive();
+                setTimeout(() => { this.refilling = false; }, REFILL_SETTLE_MS).unref?.();
+                const line = `core refill (${reason}) via its own command block`;
+                if (reason === 'startup' || reason === 'manual') this.log.info(line);
+                else this.log.debug(line);
+                return true;
+            };
+            if (promise && typeof promise.then === 'function') {
+                promise.then(after, error => {
+                    this.oneshotBusy = false;
+                    this.log.warn(`oneshot refill failed: ${error?.message || error}`);
+                    retry();
+                });
+            } else {
+                after(null);
+            }
         };
 
         cycle();

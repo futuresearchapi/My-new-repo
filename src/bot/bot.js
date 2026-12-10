@@ -60,7 +60,11 @@ class Bot extends EventEmitter {
         this.log = logger.child(server.id);
         this.core = new Core({ bot: this, config: config.core, logger: this.log });
         // A command block in the hand and gone again, packets only: `oneShot`.
-        this.oneShot = new OneShot({ bot: this, logger: this.log });
+        this.oneShot = new OneShot({
+            bot: this,
+            logger: this.log,
+            slot: config.core?.minicore?.hotbarSlot
+        });
         this.clickTokens = new ClickTokens({
             logger: this.log,
             uuidFor: name => this.uuidFor(name),
@@ -735,12 +739,12 @@ class Bot extends EventEmitter {
         }
         if (!gone.size) return;
 
-        const leaving = new Set();
+        const leaving = new Map();
         for (const [key, player] of this.online) {
             if (!gone.has(key) && !gone.has(player.uuid)) continue;
             this.online.delete(key);
             this.listed.delete(key);
-            if (player.name) leaving.add(player.name);
+            if (player.name) leaving.set(player.name, player.uuid || null);
         }
         for (const key of gone) this.listed.delete(key);
 
@@ -752,18 +756,18 @@ class Bot extends EventEmitter {
                 this.pendingRenames.delete(uuid);
             }
         }
-        for (const name of leaving) {
+        for (const [name, uuid] of leaving) {
             // A profile rename keeps a rename pointing at the old name, so an
             // old name that is still referenced must not be forgotten (nor its
-            // session rank cleared) just because the tab list dropped it.
+            // rank cleared) just because the tab list dropped it.
             const recentRename = [...this.renames.values()].some(
                 change => String(change?.from || '').toLowerCase() === String(name).toLowerCase()
                     && Date.now() - Number(change?.at || 0) < 10000
             );
             if (recentRename) continue;
             this.forgetRename(name);
-            if (this.clearSessionRank(name)) {
-                this.log.debug(`cleared the session rank of ${name} after they left`);
+            if (this.clearRank(name, uuid)) {
+                this.log.debug(`cleared the rank of ${name} after they left`);
             }
         }
 
@@ -1066,6 +1070,20 @@ class Bot extends EventEmitter {
         if (!this.noteRename(from, to)) return false;
         this.log.debug(`saw /username: ${from} -> ${to}`);
         return true;
+    }
+
+    // A stored rank is wiped under the name the player was seen as and under
+    // the account behind the uuid, so a nick or a renamed profile cannot keep
+    // it. It is called when a player leaves: the rank goes with the session, so
+    // a name that anyone can join under carries nothing when they come back.
+    clearRank(name, uuid = null) {
+        if (!name || typeof this.permissions?.clearRank !== 'function') return false;
+        let cleared = this.permissions.clearRank(name, uuid);
+        const account = this.accountFor(name, uuid);
+        if (account && String(account).toLowerCase() !== String(name).toLowerCase()) {
+            cleared = this.permissions.clearRank(account, uuid) || cleared;
+        }
+        return cleared;
     }
 
     // A session rank is dropped under the name the player was seen as and under
