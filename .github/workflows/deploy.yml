@@ -67,7 +67,11 @@ jobs:
             exit 0
           fi
 
-          git diff --name-status -M "$base" "$head" > "$RUNNER_TEMP/changes.txt"
+          # core.quotepath=false keeps a non-ASCII name (for example the en dash
+          # in songs/K-391 – Everybody.nbs) as plain UTF-8. Without it git
+          # writes the name quoted and octal-escaped, and the upload looks for a
+          # file whose name really starts with a backslash.
+          git -c core.quotepath=false diff --name-status -M "$base" "$head" > "$RUNNER_TEMP/changes.txt"
           echo "mode=delta" >> "$GITHUB_OUTPUT"
           echo "changed paths:"
           cat "$RUNNER_TEMP/changes.txt"
