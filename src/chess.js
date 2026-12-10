@@ -49,9 +49,24 @@ const HEADS = {
     }
 };
 
-const headBlock = (isWhite, type) => {
+const isNewHeadFormat = (version) => {
+    if (!version) return false;
+    const parts = String(version).split('.').map(n => parseInt(n, 10) || 0);
+    const major = parts[0] || 0;
+    const minor = parts[1] || 0;
+    const patch = parts[2] || 0;
+    if (major > 1) return true;
+    if (major === 1 && minor > 20) return true;
+    if (major === 1 && minor === 20 && patch >= 5) return true;
+    return false;
+};
+
+const headBlock = (isWhite, type, version = null) => {
     const texture = HEADS[isWhite ? 'WHITE' : 'BLACK'][type];
     const rotation = isWhite ? 8 : 0;
+    if (isNewHeadFormat(version)) {
+        return `player_head[rotation=${rotation},profile={properties:[{name:"textures",value:"${texture}"}]}]`;
+    }
     return `player_head[rotation=${rotation}]{profile:{properties:[{name:"textures",value:"${texture}"}]}}`;
 };
 
@@ -144,7 +159,7 @@ class Piece {
     }
 
     getBlock() {
-        return headBlock(this.isWhite, this.type);
+        return headBlock(this.isWhite, this.type, this.board?.game?.version);
     }
 
     promote(type) {
@@ -318,8 +333,9 @@ class Piece {
 }
 
 class Game {
-    constructor({ run, white, black, board, announce, actionbar, sound }) {
+    constructor({ run, white, black, board, announce, actionbar, sound, version }) {
         this.run = run;
+        this.version = version || null;
         this.white = white;
         this.black = black;
         this.board = board;
@@ -428,20 +444,20 @@ class Game {
             if (black && black.type === 'PAWN') {
                 this.minorAnnouncement('Promote your pawn!', false);
                 this.blackPawnPromotionX = x;
-                this.board.block(this.board.origin.x + x, this.board.origin.y + 1, this.board.origin.z + 8, headBlock(false, 'QUEEN'));
-                this.board.block(this.board.origin.x + x, this.board.origin.y + 1, this.board.origin.z + 9, headBlock(false, 'KNIGHT'));
-                this.board.block(this.board.origin.x + x, this.board.origin.y + 1, this.board.origin.z + 10, headBlock(false, 'ROOK'));
-                this.board.block(this.board.origin.x + x, this.board.origin.y + 1, this.board.origin.z + 11, headBlock(false, 'BISHOP'));
+                this.board.block(this.board.origin.x + x, this.board.origin.y + 1, this.board.origin.z + 8, headBlock(false, 'QUEEN', this.board?.game?.version));
+                this.board.block(this.board.origin.x + x, this.board.origin.y + 1, this.board.origin.z + 9, headBlock(false, 'KNIGHT', this.board?.game?.version));
+                this.board.block(this.board.origin.x + x, this.board.origin.y + 1, this.board.origin.z + 10, headBlock(false, 'ROOK', this.board?.game?.version));
+                this.board.block(this.board.origin.x + x, this.board.origin.y + 1, this.board.origin.z + 11, headBlock(false, 'BISHOP', this.board?.game?.version));
                 return;
             }
             const white = this.board.getPiece(x, 0);
             if (white && white.type === 'PAWN') {
                 this.minorAnnouncement('Promote your pawn!', true);
                 this.whitePawnPromotionX = x;
-                this.board.block(this.board.origin.x + x, this.board.origin.y + 1, this.board.origin.z - 1, headBlock(true, 'QUEEN'));
-                this.board.block(this.board.origin.x + x, this.board.origin.y + 1, this.board.origin.z - 2, headBlock(true, 'KNIGHT'));
-                this.board.block(this.board.origin.x + x, this.board.origin.y + 1, this.board.origin.z - 3, headBlock(true, 'ROOK'));
-                this.board.block(this.board.origin.x + x, this.board.origin.y + 1, this.board.origin.z - 4, headBlock(true, 'BISHOP'));
+                this.board.block(this.board.origin.x + x, this.board.origin.y + 1, this.board.origin.z - 1, headBlock(true, 'QUEEN', this.board?.game?.version));
+                this.board.block(this.board.origin.x + x, this.board.origin.y + 1, this.board.origin.z - 2, headBlock(true, 'KNIGHT', this.board?.game?.version));
+                this.board.block(this.board.origin.x + x, this.board.origin.y + 1, this.board.origin.z - 3, headBlock(true, 'ROOK', this.board?.game?.version));
+                this.board.block(this.board.origin.x + x, this.board.origin.y + 1, this.board.origin.z - 4, headBlock(true, 'BISHOP', this.board?.game?.version));
                 return;
             }
         }
