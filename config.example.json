@@ -24,7 +24,13 @@
     "country": "us"
   },
   "bot": {
-    "prefixes": "`°']=",
+    "prefixes": [
+      "`",
+      "°",
+      "'",
+      "]",
+      "="
+    ],
     "inGamePrefixes": true,
     "prefix": "&a[prefix: v\\]",
     "prefixEnabled": false
