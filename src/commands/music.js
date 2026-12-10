@@ -116,8 +116,8 @@ function announceToggle(ctx) {
         : optInMessage(ctx);
     const onCmd = tellraw.command('@s', onComponent, version).replace(/^\//, '');
     const offCmd = tellraw.command('@s', offComponent, version).replace(/^\//, '');
-    bot.run(`execute as @a[type=player,tag=vbot_music] run ${onCmd}`);
-    bot.run(`execute as @a[type=player,tag=!vbot_music] run ${offCmd}`);
+    bot.sendChat(`/execute as @a[type=player,tag=vbot_music] run ${onCmd}`);
+    bot.sendChat(`/execute as @a[type=player,tag=!vbot_music] run ${offCmd}`);
 }
 
 
