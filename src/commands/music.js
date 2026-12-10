@@ -101,30 +101,24 @@ function sendToggle(ctx, bot, name) {
 }
 
 
-// One message to each player with the tag and one to each without it: the
-// click is what adds or removes the tag, so nobody is added by accident.
-// Music is per server: only the server where the song was started hears it,
-// and only its players get the opt-in/opt-out buttons.
+
+// Tell every player which button flips their music. Players with the tag get
+// "opt out"; everyone else gets "opt in". Clicking runs the command as the
+// clicker, so the tag is added or removed for whoever clicked.
 function announceToggle(ctx) {
     const bot = ctx.bot;
-    const online = bot.online ? [...bot.online.values()] : [];
     const version = bot.client?.version || ctx.config?.minecraft?.version || null;
-    for (const entry of online) {
-        if (!entry?.name || /[^A-Za-z0-9_]/.test(entry.name)) continue;
-        const name = entry.name;
-        const onComponent = bot.clickTokens?.transform
-            ? bot.clickTokens.transform(optOutMessage(ctx), 'music', { player: name })
-            : optOutMessage(ctx);
-        const offComponent = bot.clickTokens?.transform
-            ? bot.clickTokens.transform(optInMessage(ctx), 'music', { player: name })
-            : optInMessage(ctx);
-        const onCmd = tellraw.command(name, onComponent, version).replace(/^\//, '');
-        const offCmd = tellraw.command(name, offComponent, version).replace(/^\//, '');
-        bot.run(`execute if entity @a[name=${name},tag=vbot_music] run ${onCmd}`);
-        bot.run(`execute unless entity @a[name=${name},tag=vbot_music] run ${offCmd}`);
-    }
+    const onComponent = bot.clickTokens?.transform
+        ? bot.clickTokens.transform(optOutMessage(ctx), 'music')
+        : optOutMessage(ctx);
+    const offComponent = bot.clickTokens?.transform
+        ? bot.clickTokens.transform(optInMessage(ctx), 'music')
+        : optInMessage(ctx);
+    const onCmd = tellraw.command('@s', onComponent, version).replace(/^\//, '');
+    const offCmd = tellraw.command('@s', offComponent, version).replace(/^\//, '');
+    bot.run(`execute as @a[type=player,tag=vbot_music] run ${onCmd}`);
+    bot.run(`execute as @a[type=player,tag=!vbot_music] run ${offCmd}`);
 }
-
 
 
 module.exports = {
