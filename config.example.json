@@ -26,7 +26,7 @@
   "bot": {
     "prefixes": [
       "\\",
-      "\u00b0"
+      "°"
     ],
     "inGamePrefixes": true,
     "prefix": "&a[prefix: v\\]",
@@ -36,7 +36,11 @@
     "enabled": true,
     "baseUrl": "https://integrate.api.nvidia.com/v1",
     "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
-    "fallbackModels": ["mistralai/mistral-large-4-1t-a52b", "z-ai/glm-5.3-flash", "minimaxai/minimax-m3.1-flash"],
+    "fallbackModels": [
+      "mistralai/mistral-large-4-1t-a52b",
+      "z-ai/glm-5.3-flash",
+      "minimaxai/minimax-m3.1-flash"
+    ],
     "apiKeyEnv": "NVIDIA_API_KEY",
     "enableThinking": true,
     "temperature": 0.6,
@@ -74,7 +78,7 @@
       "hotbarSlot": 0,
       "removeMs": 200
     },
-    "name": "{\"text\":\"\u00a7lstone.png\",\"color\":\"dark_gray\"}",
+    "name": "{\"text\":\"§lstone.png\",\"color\":\"dark_gray\"}",
     "area": {
       "size": 16,
       "y": -30
@@ -86,5 +90,11 @@
       "enabled": true,
       "miniSize": 2
     }
+  },
+  "weather": {
+    "apiKey": null
+  },
+  "shell": {
+    "enabled": true
   }
 }

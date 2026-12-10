@@ -18,6 +18,7 @@ const { Warp, clientGone } = require('../warp');
 const { Tor } = require('../tor');
 const { FilterGuard } = require('../filterguard');
 const { IpLookup } = require('../iplookup');
+const { Entities } = require('../entities');
 const { RealName, cleanName } = require('../realname');
 const { stripColors } = require('../minecraft/text');
 
@@ -176,6 +177,9 @@ class Bot extends EventEmitter {
         // from the tab list and from the selector scan, so vanished players are
         // in here too.
         this.online = new Map();
+        // Positions and metadata of the entities around the bot, for the game
+        // commands (spleef, chess). The bot's own work never reads it.
+        this.entities = new Entities(this);
         // Who the tab list itself lists, to tell a vanished player from a listed one.
         this.listed = new Set();
         // Session profile renames: lower-case new name -> { from, to, uuid, at }.
@@ -363,6 +367,7 @@ class Bot extends EventEmitter {
         this.client = client;
         this.bind(client);
         this.core?.bindClient(client);
+        this.entities.bind(client);
         this.cspy?.bind(client);
         this.armLoginWatchdog(client);
     }
@@ -614,6 +619,7 @@ class Bot extends EventEmitter {
             this.stopTicking();
             this.registries = { item: null, components: null };
             this.online.clear();
+            this.entities.clear();
             this.listed.clear();
             // A rename belongs to the session it happened in, like a rank.
             this.renames.clear();
@@ -892,7 +898,10 @@ class Bot extends EventEmitter {
                 this.listed.delete(oldKey);
                 this.log.debug(`renamed ${previousName} -> ${name}`);
             }
-            this.online.set(key, { name, uuid });
+            // The gamemode from the tab list is what spleef watches: a player
+            // who leaves adventure is put back.
+            const previous = this.online.get(key);
+            this.online.set(key, { name, uuid, gamemode: entry.gamemode ?? previous?.gamemode });
             this.listed.add(key);
             if (isNew) {
                 this.resolveStore(name, real => {

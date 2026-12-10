@@ -19,6 +19,9 @@ class CommandRegistry {
         this.manager = null;
         this.commands = new Map();
         this.aliases = new Map();
+        // Chat listeners that work without the bot prefix (hangman's single
+        // letter guesses). A hook that takes the line stops command dispatch.
+        this.chatHooks = [];
     }
 
     loadAll() {
@@ -66,6 +69,16 @@ class CommandRegistry {
 
         this.commands.set(entry.name, entry);
         for (const alias of entry.aliases) this.aliases.set(alias, entry.name);
+
+        // A command may need to watch chat itself, or start a timer; that setup
+        // runs once, when the command is loaded.
+        if (typeof command.onLoad === 'function') {
+            try {
+                command.onLoad(this);
+            } catch (error) {
+                this.logger.error(`failed to set up command ${name}: ${error.message}`);
+            }
+        }
     }
 
     find(label) {
@@ -116,6 +129,18 @@ class CommandRegistry {
             const addressed = this.addressBody(parsed.message);
             if (addressed !== null) {
                 parsed = { ...parsed, message: `${(this.config.bot?.prefixes || [])[0] || ''}${addressed}` };
+            }
+        }
+
+        // Lines that can never be a command can still be a game input (hangman's
+        // single capital letter). The hook decides; a line it takes is done.
+        if (!raw && !quiet && this.chatHooks.length) {
+            for (const hook of this.chatHooks) {
+                try {
+                    if (await hook({ bot, parsed, raw, quiet })) return true;
+                } catch (error) {
+                    this.logger?.debug?.(`chat hook failed: ${error?.message || error}`);
+                }
             }
         }
 
