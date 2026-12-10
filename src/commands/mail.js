@@ -31,15 +31,14 @@ module.exports = {
             return ctx.reply('Mail storage is not loaded.');
         }
 
-        const usage = `Usage: ${ctx.prefix}${this.usage}`;
         const [sub, ...rest] = ctx.args;
         const who = ctx.username || '';
 
         if (!sub) {
             const unread = store.unreadMailCount(who);
             return ctx.reply(unread
-                ? `${unread} unread message(s). ${ctx.prefix}mail read\n${usage}`
-                : `No unread messages. ${usage}`);
+                ? `${unread} unread message(s). ${ctx.prefix}mail read`
+                : `No unread messages.`);
         }
 
         if (sub === 'send') {

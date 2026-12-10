@@ -106,9 +106,7 @@ const METHODS = {
                 ? { x: numbers[0], y: numbers[1], z: numbers[2] }
                 : ctx.bot.crashChest || chestPosition(ctx.bot);
             if (!position) {
-                return ctx.reply(
-                    `Usage: ${ctx.prefix}servercrash kick <x> <y> <z> (a block whose CustomName is over 8 MiB).`
-                );
+                return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
             }
 
             const at = `${position.x} ${position.y} ${position.z}`;
