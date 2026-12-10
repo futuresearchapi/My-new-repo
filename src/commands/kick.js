@@ -34,7 +34,12 @@ function parseTarget(raw) {
 
 function matches(bot, player, spec) {
     const name = cleanName(player?.name || player?.username);
-    if (spec.kind === 'name') return name === spec.value;
+    if (spec.kind === 'name') {
+        if (name.toLowerCase() === spec.value.toLowerCase()) return true;
+        // The target may be typed as the account name while the player shows a
+        // nick, or the other way round.
+        return typeof bot.onlinePlayer === 'function' && bot.onlinePlayer(spec.value) === player;
+    }
     if (spec.kind === 'uuid') {
         return String(player?.uuid || '').toLowerCase().replace(/-/g, '') === spec.value;
     }
