@@ -1734,6 +1734,9 @@ class Core {
         if (this.heightTimer || !this.enabled || !this.joinRtp) return;
         this.heightTimer = setInterval(() => {
             if (!this.enabled || this.joining || this.bot?.destroyed) return;
+            // A game can put the bot high on purpose (spleef builds at y=310),
+            // so the height watch stays out of the way while one runs.
+            if (this.bot?.gameActive === true) return;
             const y = this.bot?.position?.y;
             if (typeof y !== 'number') return;
             if (y >= HEIGHT_MIN_Y && y <= HEIGHT_MAX_Y) return;
