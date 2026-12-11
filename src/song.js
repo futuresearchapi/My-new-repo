@@ -1,14 +1,19 @@
 'use strict';
 
+const fs = require('node:fs');
+const path = require('node:path');
 const audioDecode = require('@audio/decode');
 
-// Songs for the music command, ported from chipmunkbot: the instruments, the
-// note bookkeeping, the NBS reader and the MIDI reader.
+// Songs for the music command, redesigned after the reference bot
+// (chomens_bot) whose NBS and MIDI playback is the target:
 //
-// Both readers are the reference's algorithms, byte for byte where the format
-// allows it: NBS is read little-endian with the same field order, and MIDI is
-// read track by track with the same tempo handling and the same instrument
-// tables.
+// - an instrument is a note block sound with a base pitch (its offset) and a
+//   range of 25 semitones from it,
+// - a note stores its pitch above that base, and playback moves it by octaves
+//   so it always lands between 0.5 and 2 in the game,
+// - an NBS custom instrument plays a real game sound, looked up in sounds.json,
+// - an NBS layer's pan and stereo place the sound left or right of the player,
+// - each NBS tempo change starts a new section of the song's clock.
 
 class Instrument {
     constructor(id, name, offset) {
@@ -40,12 +45,16 @@ const instruments = [
 const byName = new Map(instruments.map(instrument => [instrument.name, instrument]));
 const I = name => byName.get(name);
 
+// A note keeps the instrument and the pitch above that instrument's base. The
+// player moves the pitch by octaves, so a pitch outside 0..24 is allowed here.
 class Note {
-    constructor(instrument, pitch, volume, time) {
+    constructor(instrument, pitch, volume, time, position = 0) {
         this.instrument = instrument;
         this.pitch = pitch;
         this.volume = volume;
         this.time = time;
+        // Blocks to the left of the player. It is how an NBS pan is played.
+        this.position = position;
     }
 }
 
@@ -137,12 +146,82 @@ class Song {
     }
 }
 
+// ---- sound names -----------------------------------------------------------
+
+// sounds.json lists every sound name the game knows and the sample files it
+// plays. The reference reads it backwards: a custom NBS instrument says which
+// sample it wants, and this finds the sound name to send to playsound. A sound
+// name the game does not know makes the whole playsound fail, so the note would
+// be missing from the song.
+let soundIndex = null;
+let soundEvents = null;
+
+function loadSoundIndex() {
+    if (soundIndex) return soundIndex;
+    soundIndex = new Map();
+    soundEvents = new Set();
+    try {
+        const json = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'assets', 'sounds.json'), 'utf8'));
+        for (const [event, data] of Object.entries(json)) {
+            soundEvents.add(event);
+            for (const entry of data.sounds || []) {
+                const file = typeof entry === 'string' ? entry : entry.name;
+                if (!file) continue;
+                soundIndex.set(file.replace(/\.ogg$/, ''), event);
+            }
+        }
+    } catch { /* without the file the guessed names below still work */ }
+    return soundIndex;
+}
+
+const VANILLA_SOUND = /^(minecraft:)?[a-z0-9_]+\.[a-z0-9_.]+$/;
+
+// The name an NBS custom instrument should be played as.
+function customSound(name, file) {
+    const index = loadSoundIndex();
+    const clean = String(name || '').replace('entity.firework.', 'entity.firework_rocket.').trim();
+    const sample = String(file || '')
+        .replace(/^minecraft\//, '')
+        .replace(/^Custom\//, '')
+        .replace(/\.ogg$/, '');
+
+    // Most custom instruments are copies of a vanilla note block sample, and
+    // then only the file name says what the sound really is.
+    let event = sample && index.has(sample) ? index.get(sample) : null;
+    // Some files keep only the last part of the path, for example "meow1" for
+    // "mob/cat/meow1". The end of a known file name still finds the sound.
+    if (!event && sample) {
+        const suffix = `/${sample}`;
+        for (const [key, name] of index) {
+            if (key.endsWith(suffix)) { event = name; break; }
+        }
+    }
+    if (!event && clean && index.has(clean)) event = index.get(clean);
+    if (!event && VANILLA_SOUND.test(clean)) event = clean.replace(/^minecraft:/, '');
+    if (!event && sample) event = sample.replace(/\//g, '.');
+
+    // A sound the game does not know makes playsound fail and the note missing.
+    // A harp is better than a hole in the song.
+    if (event && soundEvents.has(event)) return `minecraft:${event}`;
+    return 'minecraft:block.note_block.harp';
+}
+
 // ---- NBS -------------------------------------------------------------------
 
 const NBS_INSTRUMENTS = [
     'harp', 'bass', 'basedrum', 'snare', 'hat', 'guitar', 'flute', 'bell',
     'chime', 'xylophone', 'iron_xylophone', 'cow_bell', 'didgeridoo', 'bit', 'banjo', 'pling'
 ];
+
+// An NBS pan is 0..200 with 100 in the middle, and a stereo value is used when
+// the pan is centred. Two blocks to the side is one full pan, as in the
+// reference.
+function panPosition(panning, stereo) {
+    const value = stereo === 100 && panning !== 100 ? panning
+        : (panning === 100 && stereo !== 100 ? stereo : (stereo + panning) / 2);
+    const x = value > 100 ? (value - 100) / -100 : (value === 100 ? 0 : (value - 100) * -1 / 100);
+    return x * 2;
+}
 
 function nbsSong(bytes, fileName) {
     let offset = 0;
@@ -161,6 +240,11 @@ function nbsSong(bytes, fileName) {
         offset += 1;
         return value;
     };
+    const readUByte = () => {
+        const value = bytes.readUInt8(offset);
+        offset += 1;
+        return value;
+    };
     const readString = () => {
         const length = readInt();
         if (length < 0 || length > bytes.length) throw new Error('String is too large');
@@ -168,7 +252,21 @@ function nbsSong(bytes, fileName) {
         offset += length;
         return text;
     };
-    const milli = (tick, tempo) => Math.trunc(1000 * tick * 100 / tempo);
+
+    // Tempo changes split the song into sections. A tick's time is the seconds
+    // of every section before it plus its own part, as in the reference.
+    const tempoSections = [];
+    const milli = tick => {
+        let total = 0;
+        for (let i = 0; i < tempoSections.length; i++) {
+            const current = tempoSections[i];
+            if (tick < current.startTick) break;
+            const next = tempoSections[i + 1];
+            const endTick = next ? Math.min(next.startTick, tick) : tick;
+            total += Math.trunc(1000 * (endTick - current.startTick) * 100 / current.tempo);
+        }
+        return total;
+    };
 
     let songLength = readShort();
     let format = 0;
@@ -182,6 +280,7 @@ function nbsSong(bytes, fileName) {
     readString(); // original author
     readString(); // description
     const tempo = readShort();
+    tempoSections.push({ startTick: 0, tempo });
     readByte(); // auto saving
     readByte(); // auto saving duration
     readByte(); // time signature
@@ -216,15 +315,15 @@ function nbsSong(bytes, fileName) {
             const note = {
                 tick,
                 layer,
-                instrument: readByte(),
-                key: readByte(),
+                instrument: readUByte(),
+                key: readUByte(),
                 velocity: 100,
                 panning: 100,
                 pitch: 0
             };
             if (format >= 4) {
-                note.velocity = readByte();
-                note.panning = readByte();
+                note.velocity = readUByte();
+                note.panning = readUByte();
                 note.pitch = readShort();
             }
             notes.push(note);
@@ -236,49 +335,75 @@ function nbsSong(bytes, fileName) {
         for (let i = 0; i < layerCount; i++) {
             const layer = { name: readString(), lock: 0, volume: 0, stereo: 100 };
             if (format >= 4) layer.lock = readByte();
-            layer.volume = readByte();
-            if (format >= 2) layer.stereo = readByte();
+            layer.volume = readUByte();
+            if (format >= 2) layer.stereo = readUByte();
             layers.push(layer);
         }
     }
 
-    const customInstruments = [];
+    // The custom instrument list comes last, and an old file can stop before it
+    // or carry a byte that is not a list at all. Then the notes on the vanilla
+    // instruments still play, so a broken trailer is not a broken song.
+    let customInstruments = [];
     if (offset < bytes.length) {
-        const count = readByte();
-        for (let i = 0; i < count; i++) {
-            const custom = {
-                name: readString(),
-                file: readString(),
-                pitch: readByte(),
-                key: readByte() !== 0
-            };
-            customInstruments.push(custom);
-        }
+        const found = [];
+        try {
+            const count = readUByte();
+            for (let i = 0; i < count; i++) {
+                const custom = {
+                    name: readString(),
+                    file: readString(),
+                    pitch: readByte(),
+                    key: readByte() !== 0
+                };
+                custom.isRainbowToggle = custom.name === 'Toggle Rainbow';
+                custom.isTempo = custom.name === 'Tempo Changer';
+                if (!custom.isRainbowToggle && !custom.isTempo) {
+                    custom.sound = customSound(custom.name, custom.file);
+                }
+                found.push(custom);
+            }
+            customInstruments = found;
+        } catch { /* keep the vanilla instruments */ }
     }
 
-    const song = new Song(songName.trim().length > 0 ? songName : fileName);
+    // A tempo changer is a custom instrument whose fine pitch sets the new
+    // tempo. Its notes are not sounds.
+    for (const note of notes) {
+        if (note.instrument < NBS_INSTRUMENTS.length) continue;
+        const custom = customInstruments[note.instrument - NBS_INSTRUMENTS.length];
+        if (custom?.isTempo) {
+            tempoSections.push({ startTick: note.tick, tempo: Math.abs(note.pitch) * 100 / 15 });
+        }
+    }
+    tempoSections.sort((a, b) => a.startTick - b.startTick);
+
+    const song = new Song((songName || '').trim().length > 0 ? songName : fileName);
     if (loop > 0) {
         song.looping = true;
-        song.loopPosition = milli(loopStartTick, tempo);
+        song.loopPosition = milli(loopStartTick);
         song.loopCount = maxLoopCount;
     }
 
     for (const note of notes) {
         let instrument;
-        let key = note.key;
+        let key;
         if (note.instrument < NBS_INSTRUMENTS.length) {
-            instrument = I(NBS_INSTRUMENTS[note.instrument]);
+            instrument = instruments[note.instrument];
+            key = note.key + note.pitch / 100;
         } else {
             const custom = customInstruments[note.instrument - NBS_INSTRUMENTS.length];
-            if (!custom) continue;
-            // A custom instrument is played as its own sound.
-            instrument = { id: -1, name: custom.name, sound: custom.name };
-            key += custom.pitch;
+            if (!custom || custom.isTempo) continue;
+            // The rainbow toggle is a chat effect in the reference, not a sound.
+            if (custom.isRainbowToggle) continue;
+            instrument = { id: -1, name: custom.name, sound: custom.sound };
+            key = note.key + custom.pitch - 45 + note.pitch / 100;
         }
 
-        const layerVolume = layers.length > note.layer ? layers[note.layer].volume : 100;
-        const pitch = key - 33;
-        song.add(new Note(instrument, pitch, note.velocity * layerVolume / 10000, milli(note.tick, tempo)));
+        const layer = layers.length > note.layer ? layers[note.layer] : null;
+        const layerVolume = layer ? layer.volume : 100;
+        const panning = layer ? panPosition(note.panning, layer.stereo) : panPosition(note.panning, 100);
+        song.add(new Note(instrument, key - 33, note.velocity * layerVolume / 10000, milli(note.tick), panning));
     }
 
     song.length = song.notes.length ? song.notes[song.notes.length - 1].time + 50 : 0;
@@ -332,6 +457,16 @@ const PERCUSSION = new Map([
     [77, [3, 5]], [78, [3, 22]], [79, [2, 19]], [80, [3, 17]], [81, [3, 22]], [82, [2, 22]],
     [83, [8, 24]], [84, [8, 24]], [85, [3, 21]], [86, [1, 14]], [87, [1, 7]]
 ].map(([pitch, [instrument, offset]]) => [pitch, { instrument, offset }]));
+
+// The instrument whose own 25 semitones hold the pitch, or the one whose range
+// is closest to it. A pitch between two ranges still gets an instrument, so the
+// note is heard somewhere instead of being dropped.
+function closestInstrument(candidates, pitch) {
+    const covering = candidates.find(candidate => pitch >= candidate.offset && pitch <= candidate.offset + 24);
+    if (covering) return covering;
+    return candidates.reduce((best, candidate) =>
+        Math.abs(candidate.offset - pitch) < Math.abs(best.offset - pitch) ? candidate : best);
+}
 
 function midiSong(bytes, fileName) {
     let offset = 0;
@@ -417,8 +552,7 @@ function midiSong(bytes, fileName) {
     const noteFor = (program, pitch, velocity) => {
         const candidates = MIDI_INSTRUMENTS.get(program);
         if (!candidates) return null;
-        const instrument = candidates.find(candidate => pitch >= candidate.offset && pitch <= candidate.offset + 24);
-        if (!instrument) return null;
+        const instrument = closestInstrument(candidates, pitch);
         return new Note(instrument, pitch - instrument.offset, velocity / 127, 0);
     };
 
@@ -511,21 +645,15 @@ function midiOf(freq) {
     return MIDI_OF_A4 + 12 * Math.log2(freq / 440);
 }
 
-// A note block covers 25 semitones from its own base, so a note outside the
-// range moves by octaves instead of turning into a different instrument.
-function foldPitch(value) {
-    let pitch = Math.round(value);
-    while (pitch < 0) pitch += 12;
-    while (pitch > 24) pitch -= 12;
-    return Math.max(0, Math.min(24, pitch));
-}
+// A piano is MIDI program 0, and the reference plays that on the harp, with the
+// bass below it and the bell above it. Same three sounds here, so a tune keeps
+// one colour instead of changing instrument every half second.
+const PIANO = [I('harp'), I('bass'), I('bell')];
 
-// A piano is played on the harp, the closest vanilla sound, for the whole
-// melody. Jumping to the guitar or the flute for a note or two was what made a
-// tune change colour every half second. The lowest notes go to the bass.
 function pianoNote(midi) {
-    if (midi < 54) return { inst: I('bass'), pitch: foldPitch(midi - I('bass').offset) };
-    return { inst: I('harp'), pitch: foldPitch(midi - I('harp').offset) };
+    const pitch = Math.round(midi);
+    const instrument = closestInstrument(PIANO, pitch);
+    return { inst: instrument, pitch: pitch - instrument.offset };
 }
 
 // YIN pitch detector: more robust than plain autocorrelation, with a proper
@@ -649,19 +777,13 @@ async function mp3Song(bytes, name, options = {}) {
     }
 
     // One frame per 50 ms, on the game's own tick, with two voices: the melody
-    // on the harp and the left hand on the bass. A piano piece is both at once,
-    // so one voice alone never sounds like the tune. Every buffer is reused
-    // between frames so a long song does not churn the heap.
+    // and the left hand. A piano piece is both at once, so one voice alone never
+    // sounds like the tune. Every buffer is reused between frames so a long song
+    // does not churn the heap.
     const melodyYin = {};
     const bassYin = {};
     const melodyLowpass = {};
     const bassLowpass = {};
-    // A note block sounds for about a second, so the same pitch sent again a
-    // frame later only makes the note rougher and doubles the commands. A piano
-    // cannot repeat a note faster than this either.
-    const RETRIGGER_MS = 90;
-    let lastMelody = null;
-    let lastBass = null;
     for (let start = 0; start + windowSize <= length; start += hop) {
         const samples = mono.subarray(start, start + windowSize);
         let sum = 0;
@@ -678,22 +800,18 @@ async function mp3Song(bytes, name, options = {}) {
                 // volume is the only dynamics a song has.
                 const volume = Math.min(1, 0.45 + rms * 3);
                 const tune = pianoNote(midiOf(melody));
-                const retriggered = lastMelody && lastMelody.inst === tune.inst &&
-                    lastMelody.pitch === tune.pitch && time - lastMelody.time < RETRIGGER_MS;
-                if (!retriggered) {
-                    song.add(new Note(tune.inst, tune.pitch, volume, time));
-                    lastMelody = { inst: tune.inst, pitch: tune.pitch, time };
-                }
+                // Every frame that has a pitch becomes a note, so a repeated
+                // note in the song is heard again instead of being merged into
+                // the one before it.
+                song.add(new Note(tune.inst, tune.pitch, volume, time));
 
                 const bass = detectPitch(lowpass(samples, sr, 260, bassLowpass), sr, bassYin);
                 if (bass && bass < melody * 0.8) {
                     const low = pianoNote(midiOf(bass));
-                    const same = low.inst === tune.inst && low.pitch === tune.pitch;
-                    const repeat = lastBass && lastBass.inst === low.inst &&
-                        lastBass.pitch === low.pitch && time - lastBass.time < RETRIGGER_MS;
-                    if (!same && !repeat) {
+                    // Two voices on the same note at the same moment would only
+                    // make that note louder, so the melody keeps it.
+                    if (low.inst !== tune.inst || low.pitch !== tune.pitch) {
                         song.add(new Note(low.inst, low.pitch, volume * 0.8, time));
-                        lastBass = { inst: low.inst, pitch: low.pitch, time };
                     }
                 }
             }
@@ -710,7 +828,6 @@ async function mp3Song(bytes, name, options = {}) {
     if (!song.size()) throw new Error('No notes extracted');
     return song;
 }
-
 
 async function songFromBytes(bytes, name, options = {}) {
     let song = null;
@@ -738,4 +855,3 @@ async function songFromBytes(bytes, name, options = {}) {
 }
 
 module.exports = { Song, Note, Instrument, instruments, songFromBytes };
-const __dp = detectPitch;

@@ -37,6 +37,17 @@ const PREROLL_MS = LEAD_MS;
 // skip. The cap only matters when the core stays down for a long time.
 const MAX_PENDING = 600;
 
+// A note block covers 25 semitones from its base. A note outside that range
+// moves by whole octaves until it is inside, as the reference does, so a high
+// or low note keeps its own pitch instead of being flattened onto one value.
+function playPitch(note, shift = 0) {
+    const semitones = note.pitch + shift / 10;
+    let key = semitones + 33;
+    while (key < 33) key += 12;
+    while (key > 57) key -= 12;
+    return Math.min(2, Math.max(0.5, 0.5 * (2 ** ((key - 33) / 12))));
+}
+
 function formatTime(millis) {
     const seconds = Math.trunc(millis / 1000);
     const minutes = String(Math.trunc(seconds / 60));
@@ -271,11 +282,17 @@ class SongPlayer {
                 this.noteDropped(note, note.time, now);
                 continue;
             }
-            const pitch = Math.min(2, Math.max(0,
-                0.5 * (2 ** ((note.pitch + (this.pitchValue / 10)) / 12))));
+            // A silent note is not worth a command, as in the reference.
+            if (note.volume <= 0) {
+                this.pending.shift();
+                continue;
+            }
+            const pitch = playPitch(note, this.pitchValue);
             // Play at each opted-in player's own position. A bare playsound with
-            // a selector does not place the sound for them on every server.
-            const sent = this.run(`execute as ${SELECTOR} at @s run playsound ${note.instrument.sound} record @s ~ ~ ~ `
+            // a selector does not place the sound for them on every server. The
+            // left offset is the song's pan, so a stereo song spreads out.
+            const left = Number(note.position || 0) === 0 ? '0' : Number(note.position).toFixed(2);
+            const sent = this.run(`execute as ${SELECTOR} at @s run playsound ${note.instrument.sound} record @s ^${left} ^0 ^0 `
                 + `${note.volume} ${pitch}`);
             if (!sent) {
                 this.noteRefused(note, note.time, now);
