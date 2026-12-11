@@ -508,12 +508,12 @@ function closestMinecraft(freq) {
 // YIN pitch detector: more robust than plain autocorrelation, with a proper
 // difference function, cumulative mean normalisation and parabolic
 // interpolation. It is the difference between a recognisable note and noise.
-function detectPitch(samples, sr) {
+function detectPitch(samples, sr, scratch = null) {
     const N = samples.length;
     let mean = 0;
     for (let i = 0; i < N; i++) mean += samples[i];
     mean /= N;
-    const x = new Float32Array(N);
+    const x = scratch?.x?.length >= N ? scratch.x : new Float32Array(N);
     for (let i = 0; i < N; i++) x[i] = samples[i] - mean;
 
     // Loudness gate: silence or near-silence has no pitch.
@@ -528,7 +528,8 @@ function detectPitch(samples, sr) {
     if (maxTau <= minTau) return null;
 
     // Difference function.
-    const diff = new Float32Array(maxTau + 1);
+    const diff = scratch?.diff?.length >= maxTau + 1 ? scratch.diff : new Float32Array(maxTau + 1);
+    if (scratch) { scratch.x = x; scratch.diff = diff; }
     for (let tau = 1; tau <= maxTau; tau++) {
         let sum = 0;
         const limit = N - tau;
@@ -540,7 +541,8 @@ function detectPitch(samples, sr) {
     }
 
     // Cumulative mean normalised difference.
-    const cmnd = new Float32Array(maxTau + 1);
+    const cmnd = scratch?.cmnd?.length >= maxTau + 1 ? scratch.cmnd : new Float32Array(maxTau + 1);
+    if (scratch) scratch.cmnd = cmnd;
     cmnd[0] = 1;
     let running = 0;
     for (let tau = 1; tau <= maxTau; tau++) {
@@ -597,6 +599,13 @@ function median(values) {
     return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 }
 
+// Converting a song is CPU heavy. Give the event loop a turn often enough that
+// the bot keeps answering while the song is being prepared.
+const yieldToLoop = () => new Promise(resolve => setImmediate(resolve));
+
+// Work for at most this long between yields.
+const YIELD_AFTER_MS = 15;
+
 async function mp3Song(bytes, name, options = {}) {
     const decoded = await audioDecode.default(Buffer.from(bytes));
     const channelData = decoded.channelData;
@@ -608,32 +617,49 @@ async function mp3Song(bytes, name, options = {}) {
     const hopMs = options.hopMs || 50;
     const hop = Math.round(sr * hopMs / 1000); // ms, matches the game tick
     const windowSize = options.windowSize || 2048;
+    const rmsThreshold = options.rmsThreshold || 0.01;
 
-    // First pass: per-frame RMS, pitch and MIDI note number.
-    const frames = [];
-    for (let start = 0; start + windowSize <= length; start += hop) {
-        const samples = new Float32Array(windowSize);
-        for (let i = 0; i < windowSize; i++) {
-            let v = 0;
-            for (let c = 0; c < channels; c++) v += channelData[c][start + i];
-            samples[i] = v / channels;
+    // Mix to mono once instead of once per frame, and let the event loop run
+    // while the mix is built.
+    const mono = new Float32Array(length);
+    let lastYield = Date.now();
+    for (let i = 0; i < length; i++) {
+        let v = 0;
+        for (let c = 0; c < channels; c++) v += channelData[c][i];
+        mono[i] = v / channels;
+        if ((i & 0xffff) === 0xffff && Date.now() - lastYield >= YIELD_AFTER_MS) {
+            await yieldToLoop();
+            lastYield = Date.now();
         }
+    }
+
+    // First pass: per-frame RMS, pitch and MIDI note number. The pitch buffers
+    // are reused between frames so a long song does not churn the heap.
+    const frames = [];
+    const scratch = {};
+    for (let start = 0; start + windowSize <= length; start += hop) {
+        const samples = mono.subarray(start, start + windowSize);
         let sum = 0;
         for (let i = 0; i < windowSize; i++) sum += samples[i] * samples[i];
         const rms = Math.sqrt(sum / windowSize);
         const time = Math.trunc((start / sr) * 1000);
 
-        if (rms < (options.rmsThreshold || 0.01)) {
+        if (rms < rmsThreshold) {
             frames.push({ time, rms: 0, freq: null, midi: null });
-            continue;
+        } else {
+            const freq = detectPitch(samples, sr, scratch);
+            if (!freq || !isFinite(freq)) {
+                frames.push({ time, rms, freq: null, midi: null });
+            } else {
+                const midi = 69 + 12 * Math.log2(freq / 440);
+                frames.push({ time, rms, freq, midi });
+            }
         }
-        const freq = detectPitch(samples, sr);
-        if (!freq || !isFinite(freq)) {
-            frames.push({ time, rms, freq: null, midi: null });
-            continue;
+
+        if (Date.now() - lastYield >= YIELD_AFTER_MS) {
+            await yieldToLoop();
+            lastYield = Date.now();
         }
-        const midi = 69 + 12 * Math.log2(freq / 440);
-        frames.push({ time, rms, freq, midi });
     }
 
     // Smooth the MIDI note number over three frames to kill octave blips.

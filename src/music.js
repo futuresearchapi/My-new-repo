@@ -123,10 +123,10 @@ class SongPlayer {
             if (!note) break;
             const pitch = Math.min(2, Math.max(0,
                 0.5 * (2 ** ((note.pitch + (this.pitchValue / 10)) / 12))));
-            // Target the opted-in players directly instead of `execute as`, which
-            // some servers block. playsound plays at each target's own position
-            // when no position is given.
-            this.run(`playsound ${note.instrument.sound} record ${SELECTOR} ${note.volume} ${pitch}`);
+            // Play at each opted-in player's own position. A bare playsound with
+            // a selector does not place the sound for them on every server.
+            this.run(`execute as ${SELECTOR} at @s run playsound ${note.instrument.sound} record @s ~ ~ ~ `
+                + `${note.volume} ${pitch}`);
         }
 
         if (this.current.finished()) {
