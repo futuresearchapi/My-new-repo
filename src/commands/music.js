@@ -114,10 +114,10 @@ function announceToggle(ctx) {
     const offComponent = bot.clickTokens?.transform
         ? bot.clickTokens.transform(optInMessage(ctx), 'music')
         : optInMessage(ctx);
-    const onCmd = tellraw.command('@a[tag=vbot_music]', onComponent, version).replace(/^\//, '');
-    const offCmd = tellraw.command('@a[tag=!vbot_music]', offComponent, version).replace(/^\//, '');
-    bot.sendChat(`/${onCmd}`);
-    bot.sendChat(`/${offCmd}`);
+    // Through the core, like every other command. A tellraw this long does not
+    // fit the 256 character chat limit, so sending it as chat lost it.
+    ctx.run(tellraw.command('@a[tag=vbot_music]', onComponent, version));
+    ctx.run(tellraw.command('@a[tag=!vbot_music]', offComponent, version));
 }
 
 
