@@ -115,6 +115,96 @@ function command(target, component, version) {
     return `/tellraw ${target} ${payload(component, version)}`;
 }
 
+// One command can hold only one chat line. A longer command is cut by the
+// server in the middle of the JSON, and the rest shows up as plain text in
+// chat, so a long message is sent as several whole commands instead.
+const COMMAND_LIMIT = 256;
+
+// Every piece of text with the style it inherits, in reading order, so a
+// message can be packed into commands part by part.
+function flatten(component, inherited = {}) {
+    const out = [];
+    const walk = (current, style) => {
+        if (Array.isArray(current)) {
+            for (const part of current) walk(part, style);
+            return;
+        }
+        if (!current || typeof current !== 'object') return;
+
+        const own = { ...style };
+        for (const key of ['color', 'bold', 'italic', 'underlined', 'strikethrough', 'obfuscated']) {
+            if (current[key] !== undefined) own[key] = current[key];
+        }
+
+        const text = current.text === undefined ? '' : String(current.text);
+        if (text) {
+            out.push({
+                ...own,
+                text,
+                ...(current.click ? { click: current.click } : {}),
+                ...(current.hover ? { hover: current.hover } : {})
+            });
+        }
+        if (Array.isArray(current.extra)) {
+            for (const part of current.extra) walk(part, own);
+        }
+    };
+    walk(component, inherited);
+    return out;
+}
+
+// Commands that carry the whole component, each one short enough to arrive as
+// a single line. The text is never cut out of the message: only the split
+// point between parts moves.
+function commands(target, component, version, limit = COMMAND_LIMIT) {
+    const parts = flatten(component);
+    if (!parts.length) return [command(target, component, version)];
+
+    const render = group => command(target, group.length === 1 ? group[0] : group, version);
+
+    const out = [];
+    let group = [];
+    const flush = () => {
+        if (!group.length) return;
+        out.push(render(group));
+        group = [];
+    };
+
+    for (const part of parts) {
+        // A button starts its own line when the message does not fit on one:
+        // then the words the button belongs to stay beside it.
+        if (group.length && part.click && out.length === 0
+            && render(parts).length > limit) {
+            flush();
+        }
+        if (group.length && render([...group, part]).length > limit) flush();
+
+        // A part that cannot fit even on its own is cut by characters, and the
+        // pieces before the last lose a button or a hover that would not work.
+        if (render([part]).length > limit) {
+            let rest = part.text;
+            while (rest) {
+                let take = rest.length;
+                while (take > 1
+                    && render([{ ...part, text: rest.slice(0, take) }]).length > limit) take--;
+                const piece = { ...part, text: rest.slice(0, take) };
+                if (take < rest.length) {
+                    delete piece.click;
+                    delete piece.hover;
+                }
+                out.push(render([piece]));
+                rest = rest.slice(take);
+            }
+            continue;
+        }
+
+        group.push(part);
+    }
+    flush();
+
+    return out;
+}
+
 function text(value, style = {}) {
     return { text: String(value), ...style };
 }
@@ -165,4 +255,4 @@ function colorize(value) {
     return parts.length ? parts : null;
 }
 
-module.exports = { colorize, command, isModern, json, payload, snbt, text };
+module.exports = { colorize, command, commands, flatten, isModern, json, payload, snbt, text, COMMAND_LIMIT };

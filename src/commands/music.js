@@ -88,6 +88,18 @@ function optOutMessage(ctx) {
     };
 }
 
+// Core only: a command block takes a tellraw of any length, and a command that
+// went out as chat was cut in the middle of its JSON. When the core cannot take
+// it right now, try again for a moment instead of using chat.
+function sendCore(run, text, tries = 8) {
+    const attempt = left => {
+        if (run(text) || left <= 0) return;
+        const timer = setTimeout(() => attempt(left - 1), 250);
+        timer.unref?.();
+    };
+    attempt(tries);
+}
+
 // The message a player gets is private, so the button is theirs: its token only
 // answers for the player it was sent to.
 function sendToggle(ctx, bot, name) {
@@ -96,8 +108,7 @@ function sendToggle(ctx, bot, name) {
         ? bot.clickTokens.transform(message, 'music', { player: name })
         : message;
     const version = bot.client?.version || ctx.config.minecraft?.version || null;
-    const text = tellraw.command(name, component, version);
-    if (typeof bot.chat === 'function') bot.chat(text);
+    sendCore(text => bot.chat(text), tellraw.command(name, component, version));
 }
 
 
@@ -114,10 +125,11 @@ function announceToggle(ctx) {
     const offComponent = bot.clickTokens?.transform
         ? bot.clickTokens.transform(optInMessage(ctx), 'music')
         : optInMessage(ctx);
-    // Through the core, like every other command. A tellraw this long does not
-    // fit the 256 character chat limit, so sending it as chat lost it.
-    ctx.run(tellraw.command('@a[tag=vbot_music]', onComponent, version));
-    ctx.run(tellraw.command('@a[tag=!vbot_music]', offComponent, version));
+    // Through the core, like every other command: one whole tellraw each, which
+    // a command block takes at any length. Chat cuts a long one in half, and the
+    // cut half must never appear as text.
+    sendCore(ctx.run, tellraw.command('@a[tag=vbot_music]', onComponent, version));
+    sendCore(ctx.run, tellraw.command('@a[tag=!vbot_music]', offComponent, version));
 }
 
 

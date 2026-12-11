@@ -483,26 +483,47 @@ function midiSong(bytes, fileName) {
 
 // ---- MP3 -------------------------------------------------------------------
 
-function baseFreq(offset) {
-    return 440 * Math.pow(2, (offset - 69) / 12);
+// A single pole low pass, run both ways so the window keeps its timing. The
+// harmonics of a piano note are louder than its fundamental, and that is what
+// makes a pitch detector answer an octave too high.
+function lowpass(samples, sr, cutoff, scratch) {
+    const out = scratch?.out?.length === samples.length ? scratch.out : new Float32Array(samples.length);
+    if (scratch) scratch.out = out;
+    const a = Math.exp(-2 * Math.PI * cutoff / sr);
+    let y = 0;
+    for (let i = 0; i < samples.length; i++) {
+        y = (1 - a) * samples[i] + a * y;
+        out[i] = y;
+    }
+    y = 0;
+    for (let i = samples.length - 1; i >= 0; i--) {
+        y = (1 - a) * out[i] + a * y;
+        out[i] = y;
+    }
+    return out;
 }
 
-function closestMinecraft(freq) {
-    let best = null;
-    let bestErr = Infinity;
-    for (const inst of instruments) {
-        const base = baseFreq(inst.offset);
-        const p = 12 * Math.log2(freq / base);
-        const pr = Math.round(p);
-        const pc = Math.max(0, Math.min(24, pr));
-        const f = base * Math.pow(2, pc / 12);
-        const err = Math.abs(f - freq);
-        if (err < bestErr) {
-            bestErr = err;
-            best = { inst, pitch: pc };
-        }
-    }
-    return best;
+const MIDI_OF_A4 = 69;
+
+function midiOf(freq) {
+    return MIDI_OF_A4 + 12 * Math.log2(freq / 440);
+}
+
+// A note block covers 25 semitones from its own base, so a note outside the
+// range moves by octaves instead of turning into a different instrument.
+function foldPitch(value) {
+    let pitch = Math.round(value);
+    while (pitch < 0) pitch += 12;
+    while (pitch > 24) pitch -= 12;
+    return Math.max(0, Math.min(24, pitch));
+}
+
+// A piano is played on the harp, the closest vanilla sound, for the whole
+// melody. Jumping to the guitar or the flute for a note or two was what made a
+// tune change colour every half second. The lowest notes go to the bass.
+function pianoNote(midi) {
+    if (midi < 54) return { inst: I('bass'), pitch: foldPitch(midi - I('bass').offset) };
+    return { inst: I('harp'), pitch: foldPitch(midi - I('harp').offset) };
 }
 
 // YIN pitch detector: more robust than plain autocorrelation, with a proper
@@ -625,10 +646,14 @@ async function mp3Song(bytes, name, options = {}) {
         }
     }
 
-    // One note per frame, on the game's own 50 ms tick. The tune plays at the
-    // real speed only when the notes land this often. The pitch buffers are
-    // reused between frames so a long song does not churn the heap.
-    const scratch = {};
+    // One frame per 50 ms, on the game's own tick, with two voices: the melody
+    // on the harp and the left hand on the bass. A piano piece is both at once,
+    // so one voice alone never sounds like the tune. Every buffer is reused
+    // between frames so a long song does not churn the heap.
+    const melodyYin = {};
+    const bassYin = {};
+    const melodyLowpass = {};
+    const bassLowpass = {};
     for (let start = 0; start + windowSize <= length; start += hop) {
         const samples = mono.subarray(start, start + windowSize);
         let sum = 0;
@@ -636,12 +661,22 @@ async function mp3Song(bytes, name, options = {}) {
         const rms = Math.sqrt(sum / windowSize);
 
         if (rms >= rmsThreshold) {
-            const freq = detectPitch(samples, sr, scratch);
-            if (freq) {
-                const match = closestMinecraft(freq);
-                if (match) {
-                    const volume = Math.min(1, Math.max(0.25, rms * 4));
-                    song.add(new Note(match.inst, match.pitch, volume, Math.trunc((start / sr) * 1000)));
+            // Below 2 kHz, above the harmonics that confuse the detector, and
+            // below 260 Hz for the bass line.
+            const melody = detectPitch(lowpass(samples, sr, 2000, melodyLowpass), sr, melodyYin);
+            if (melody) {
+                const time = Math.trunc((start / sr) * 1000);
+                // Soft frames stay audible, loud ones stay loud: the note block
+                // volume is the only dynamics a song has.
+                const volume = Math.min(1, 0.45 + rms * 3);
+                const tune = pianoNote(midiOf(melody));
+                song.add(new Note(tune.inst, tune.pitch, volume, time));
+
+                const bass = detectPitch(lowpass(samples, sr, 260, bassLowpass), sr, bassYin);
+                if (bass && bass < melody * 0.8) {
+                    const low = pianoNote(midiOf(bass));
+                    const same = low.inst === tune.inst && low.pitch === tune.pitch;
+                    if (!same) song.add(new Note(low.inst, low.pitch, volume * 0.8, time));
                 }
             }
         }

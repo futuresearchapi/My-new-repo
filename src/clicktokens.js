@@ -138,6 +138,9 @@ class ClickTokens {
     handle(line) {
         const text = stripColors(String(line || '')).trim();
         if (!text || !text.toLowerCase().includes('/random value')) return false;
+        // Only the server's echo of a command is a click. A leaked or cut
+        // tellraw carries the same token, and its text is not a player name.
+        if (text.includes('{') || /tellraw|click_event|clickEvent/i.test(text)) return false;
 
         for (const pattern of PATTERNS) {
             const match = pattern.exec(text);

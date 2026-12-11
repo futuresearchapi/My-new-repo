@@ -427,14 +427,16 @@ class CommandRegistry {
         }
 
         const version = bot?.client?.version || this.config.minecraft?.version || null;
-        const command = tellraw.command(target || username || '@a', component, version);
-        // A reply has to reach the player even when the core is not ready to
-        // run it as a block command (a broken or not-yet-built core would
-        // otherwise swallow it silently). Plain chat is the fallback that still
-        // executes the tellraw on the server.
-        const sent = typeof bot?.chat === 'function' ? bot.chat(command) : false;
-        if (sent) return sent;
-        return typeof bot?.sendChat === 'function' ? bot.sendChat(command) : false;
+        const address = target || username || '@a';
+        // The core takes the whole reply, however long it is: a command block
+        // has no chat line limit. Chat is only the way out when the core is not
+        // up yet, and then a long message goes as several whole commands, never
+        // as one command cut in the middle of its JSON.
+        const whole = tellraw.command(address, component, version);
+        if (typeof bot?.chat === 'function' && bot.chat(whole)) return true;
+        if (typeof bot?.sendChat !== 'function') return false;
+        for (const command of tellraw.commands(address, component, version)) bot.sendChat(command);
+        return true;
     }
 
     // Runs a server command. Bot.chat decides whether it goes through a core

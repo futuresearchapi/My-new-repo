@@ -1053,6 +1053,10 @@ class Core {
     chatRun(text) {
         if (!this.chatFallback) return null;
         if (typeof this.bot?.sendChat !== 'function') return null;
+        // One chat line is one command. A longer command is cut by the server in
+        // the middle, and the rest shows up in chat as plain text - with a click
+        // token in it that must never be read as a click.
+        if (`/${text}`.length > 255) return null;
         const now = Date.now();
         if (now - this.lastChatRunAt < CHAT_RUN_MS) return null;
         if (!this.bot.sendChat(`/${chatSafe(text)}`)) return null;
