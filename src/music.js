@@ -21,6 +21,10 @@ const SELECTOR = '@a[tag=vbot_music]';
 const SONG_DIR = path.join(__dirname, '..', 'songs');
 const MAX_BYTES = 10 * 1024 * 1024;
 const TICK_MS = 50;
+// Notes that the core did not take yet, oldest first. They are retried on the
+// next tick instead of being dropped, so a busy core does not make the song
+// skip. The cap only matters when the core stays down for a long time.
+const MAX_PENDING = 600;
 
 function formatTime(millis) {
     const seconds = Math.trunc(millis / 1000);
@@ -38,6 +42,7 @@ class SongPlayer {
         this.onStart = null;
         this.current = null;
         this.queue = [];
+        this.pending = [];
         this.loading = null;
         this.pitchValue = 0;
         this.ticksUntilPausedActionbar = 20;
@@ -56,6 +61,7 @@ class SongPlayer {
         this.timer = null;
         this.current = null;
         this.queue = [];
+        this.pending = [];
     }
 
     async load(location) {
@@ -106,6 +112,7 @@ class SongPlayer {
         if (!this.current) {
             if (!this.queue.length) return;
             this.current = this.queue.shift();
+            this.pending = [];
             this.tell(`Now playing ${this.current.name}`);
             this.current.play();
             try { this.onStart?.(); } catch { /* a button is never fatal */ }
@@ -118,20 +125,34 @@ class SongPlayer {
         if (this.current.paused) return;
 
         this.current.advanceTime();
-        while (this.current.reachedNextNote()) {
+        this.flushNotes();
+        while (this.pending.length < MAX_PENDING && this.current.reachedNextNote()) {
             const note = this.current.getNextNote();
             if (!note) break;
-            const pitch = Math.min(2, Math.max(0,
-                0.5 * (2 ** ((note.pitch + (this.pitchValue / 10)) / 12))));
-            // Play at each opted-in player's own position. A bare playsound with
-            // a selector does not place the sound for them on every server.
-            this.run(`execute as ${SELECTOR} at @s run playsound ${note.instrument.sound} record @s ~ ~ ~ `
-                + `${note.volume} ${pitch}`);
+            this.pending.push(note);
         }
+        this.flushNotes();
 
         if (this.current.finished()) {
             this.tell(`Finished playing ${this.current.name}`);
             this.current = null;
+            this.pending = [];
+        }
+    }
+
+    // Sends as many due notes as the core takes this tick. The rest wait here,
+    // still in time order, so the next tick picks them up.
+    flushNotes() {
+        while (this.pending.length) {
+            const note = this.pending[0];
+            const pitch = Math.min(2, Math.max(0,
+                0.5 * (2 ** ((note.pitch + (this.pitchValue / 10)) / 12))));
+            // Play at each opted-in player's own position. A bare playsound with
+            // a selector does not place the sound for them on every server.
+            const sent = this.run(`execute as ${SELECTOR} at @s run playsound ${note.instrument.sound} record @s ~ ~ ~ `
+                + `${note.volume} ${pitch}`);
+            if (!sent) return;
+            this.pending.shift();
         }
     }
 

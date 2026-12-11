@@ -163,12 +163,14 @@ module.exports = {
             if (!player.current) return ctx.reply('No song is currently playing');
             player.current = null;
             player.queue = [];
+            player.pending = [];
             return ctx.reply('Stopped music playback');
         }
 
         if (sub === 'skip') {
             if (!player.current) return ctx.reply('No song is currently playing');
             player.current = null;
+            player.pending = [];
             return ctx.reply('Skipped the current song');
         }
 

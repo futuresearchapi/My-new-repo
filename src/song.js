@@ -591,14 +591,6 @@ function detectPitch(samples, sr, scratch = null) {
     return freq;
 }
 
-// Median of a small numeric array, ignoring nulls.
-function median(values) {
-    const sorted = values.filter(v => v !== null && isFinite(v)).sort((a, b) => a - b);
-    if (!sorted.length) return null;
-    const mid = Math.floor(sorted.length / 2);
-    return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
-}
-
 // Converting a song is CPU heavy. Give the event loop a turn often enough that
 // the bot keeps answering while the song is being prepared.
 const yieldToLoop = () => new Promise(resolve => setImmediate(resolve));
@@ -633,26 +625,24 @@ async function mp3Song(bytes, name, options = {}) {
         }
     }
 
-    // First pass: per-frame RMS, pitch and MIDI note number. The pitch buffers
-    // are reused between frames so a long song does not churn the heap.
-    const frames = [];
+    // One note per frame, on the game's own 50 ms tick. The tune plays at the
+    // real speed only when the notes land this often. The pitch buffers are
+    // reused between frames so a long song does not churn the heap.
     const scratch = {};
     for (let start = 0; start + windowSize <= length; start += hop) {
         const samples = mono.subarray(start, start + windowSize);
         let sum = 0;
         for (let i = 0; i < windowSize; i++) sum += samples[i] * samples[i];
         const rms = Math.sqrt(sum / windowSize);
-        const time = Math.trunc((start / sr) * 1000);
 
-        if (rms < rmsThreshold) {
-            frames.push({ time, rms: 0, freq: null, midi: null });
-        } else {
+        if (rms >= rmsThreshold) {
             const freq = detectPitch(samples, sr, scratch);
-            if (!freq || !isFinite(freq)) {
-                frames.push({ time, rms, freq: null, midi: null });
-            } else {
-                const midi = 69 + 12 * Math.log2(freq / 440);
-                frames.push({ time, rms, freq, midi });
+            if (freq) {
+                const match = closestMinecraft(freq);
+                if (match) {
+                    const volume = Math.min(1, Math.max(0.25, rms * 4));
+                    song.add(new Note(match.inst, match.pitch, volume, Math.trunc((start / sr) * 1000)));
+                }
             }
         }
 
@@ -660,66 +650,6 @@ async function mp3Song(bytes, name, options = {}) {
             await yieldToLoop();
             lastYield = Date.now();
         }
-    }
-
-    // Smooth the MIDI note number over three frames to kill octave blips.
-    const smoothed = frames.map((f, i) => {
-        if (f.midi === null) return null;
-        return median([frames[i - 1]?.midi ?? null, f.midi, frames[i + 1]?.midi ?? null]);
-    });
-
-    // Onset detection: a note is played when the sound attacks (energy rises)
-    // or the pitch changes, not on every 50 ms frame. That is what stops a
-    // sustained note from becoming a machine gun of identical notes.
-    const MIN_GAP_MS = options.minGapMs || 90;
-    let lastEmitTime = -Infinity;
-    let lastEmitMidi = null;
-    let prevRms = 0;
-    let prevMidi = null;
-
-    for (let i = 0; i < frames.length; i++) {
-        const f = frames[i];
-        const midiSmoothed = smoothed[i];
-        if (f.rms < (options.rmsThreshold || 0.01) || midiSmoothed === null) {
-            prevRms = f.rms;
-            prevMidi = null;
-            continue;
-        }
-        const midi = Math.max(0, Math.min(127, Math.round(midiSmoothed)));
-
-        // Pitch stability: only trust a frame whose neighbour agrees, unless it
-        // is the very start of a sound.
-        const neighbourAgrees =
-            (i > 0 && smoothed[i - 1] !== null && Math.abs(smoothed[i - 1] - midiSmoothed) < (options.pitchTolerance || 0.75)) ||
-            (i < frames.length - 1 && smoothed[i + 1] !== null && Math.abs(smoothed[i + 1] - midiSmoothed) < (options.pitchTolerance || 0.75));
-        const soundStart = prevRms < (options.rmsThreshold || 0.01);
-        if (!neighbourAgrees && !soundStart) {
-            prevRms = f.rms;
-            prevMidi = midi;
-            continue;
-        }
-
-        // Onset conditions.
-        let onset = false;
-        if (soundStart) onset = true;
-        if (f.rms > prevRms * (options.attackRatio || 1.35) && f.rms - prevRms > (options.attackAbs || 0.004)) onset = true;
-        if (lastEmitMidi !== null && Math.abs(midi - lastEmitMidi) >= 1 && f.rms >= prevRms * 0.95) onset = true;
-        // Re-trigger a repeated note after a real gap in energy.
-        if (lastEmitMidi !== null && midi === lastEmitMidi && f.rms > prevRms * (options.retriggerRatio || 1.6) && f.time - lastEmitTime > (options.retriggerGapMs || 250)) onset = true;
-
-        if (onset && f.time - lastEmitTime >= MIN_GAP_MS) {
-            const freq = 440 * Math.pow(2, (midi - 69) / 12);
-            const match = closestMinecraft(freq);
-            if (match) {
-                const volume = Math.min(1, Math.max(0.25, f.rms * 4));
-                song.add(new Note(match.inst, match.pitch, volume, f.time));
-                lastEmitTime = f.time;
-                lastEmitMidi = midi;
-            }
-        }
-
-        prevRms = f.rms;
-        prevMidi = midi;
     }
 
     song.length = Math.trunc((length / sr) * 1000);
