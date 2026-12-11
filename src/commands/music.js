@@ -173,7 +173,6 @@ module.exports = {
 
         if (sub === 'stop') {
             if (!player.current) return ctx.reply('No song is currently playing');
-            player.finishStats('stopped');
             player.current = null;
             player.queue = [];
             player.pending = [];
@@ -182,7 +181,6 @@ module.exports = {
 
         if (sub === 'skip') {
             if (!player.current) return ctx.reply('No song is currently playing');
-            player.finishStats('skipped');
             player.current = null;
             player.pending = [];
             return ctx.reply('Skipped the current song');
