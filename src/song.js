@@ -109,8 +109,10 @@ class Song {
         this.currentLoop++;
     }
 
-    reachedNextNote() {
-        if (this.position < this.notes.length) return this.notes[this.position].time <= this.time;
+    // `at` lets the player ask about a moment slightly ahead of the clock, so a
+    // note can be sent before it is due.
+    reachedNextNote(at = this.time) {
+        if (this.position < this.notes.length) return this.notes[this.position].time <= at;
         if (this.time > this.length && this.shouldLoop()) {
             this.loop();
             if (this.position < this.notes.length) return this.notes[this.position].time <= this.time;
@@ -654,6 +656,12 @@ async function mp3Song(bytes, name, options = {}) {
     const bassYin = {};
     const melodyLowpass = {};
     const bassLowpass = {};
+    // A note block sounds for about a second, so the same pitch sent again a
+    // frame later only makes the note rougher and doubles the commands. A piano
+    // cannot repeat a note faster than this either.
+    const RETRIGGER_MS = 90;
+    let lastMelody = null;
+    let lastBass = null;
     for (let start = 0; start + windowSize <= length; start += hop) {
         const samples = mono.subarray(start, start + windowSize);
         let sum = 0;
@@ -670,13 +678,23 @@ async function mp3Song(bytes, name, options = {}) {
                 // volume is the only dynamics a song has.
                 const volume = Math.min(1, 0.45 + rms * 3);
                 const tune = pianoNote(midiOf(melody));
-                song.add(new Note(tune.inst, tune.pitch, volume, time));
+                const retriggered = lastMelody && lastMelody.inst === tune.inst &&
+                    lastMelody.pitch === tune.pitch && time - lastMelody.time < RETRIGGER_MS;
+                if (!retriggered) {
+                    song.add(new Note(tune.inst, tune.pitch, volume, time));
+                    lastMelody = { inst: tune.inst, pitch: tune.pitch, time };
+                }
 
                 const bass = detectPitch(lowpass(samples, sr, 260, bassLowpass), sr, bassYin);
                 if (bass && bass < melody * 0.8) {
                     const low = pianoNote(midiOf(bass));
                     const same = low.inst === tune.inst && low.pitch === tune.pitch;
-                    if (!same) song.add(new Note(low.inst, low.pitch, volume * 0.8, time));
+                    const repeat = lastBass && lastBass.inst === low.inst &&
+                        lastBass.pitch === low.pitch && time - lastBass.time < RETRIGGER_MS;
+                    if (!same && !repeat) {
+                        song.add(new Note(low.inst, low.pitch, volume * 0.8, time));
+                        lastBass = { inst: low.inst, pitch: low.pitch, time };
+                    }
                 }
             }
         }
