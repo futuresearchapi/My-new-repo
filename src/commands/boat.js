@@ -54,7 +54,7 @@ module.exports = {
 
         const width = Math.floor(widthArg / 2);
 
-        const spot = await playerdata.position(ctx, ctx.username);
+        const spot = await playerdata.position(ctx, ctx.self);
         if (!spot) return ctx.reply('Failed to get your position');
 
         const point = (x, y) => ({ x, y });

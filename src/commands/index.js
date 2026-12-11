@@ -203,10 +203,15 @@ class CommandRegistry {
         const replyTarget = broadcast ? '@a' : (parsed.username || '@a');
         // A direct reply goes to the player's uuid, never to a name: a name can
         // be a nick or a renamed profile and then reaches nobody.
-        const replyUuid = broadcast ? null : (parsed.uuid
-            || (typeof bot.uuidFor === 'function' && parsed.username
-                ? bot.uuidFor(parsed.username)
-                : null));
+        const selfUuid = parsed.uuid
+            || (typeof bot.uuidFor === 'function' && parsed.username ? bot.uuidFor(parsed.username) : null);
+        const replyUuid = broadcast ? null : selfUuid;
+        // The same selector for commands that act on the player's own entity:
+        // `data get entity <name>` fails for a nick, a uuid never does.
+        const version = bot?.client?.version || this.config.minecraft?.version || null;
+        const selfSelector = selfUuid && tellraw.uuidSupported(version)
+            ? tellraw.uuidSelector(selfUuid)
+            : (parsed.username || '@p');
 
         const reply = text => {
             if (typeof sink === 'function') {
@@ -357,7 +362,9 @@ class CommandRegistry {
                 if (real && String(real).toLowerCase() !== String(name).toLowerCase()) return real;
                 return typeof bot.accountFor === 'function' ? bot.accountFor(name) : real;
             },
-            uuid: parsed.uuid ?? (typeof bot.uuidFor === 'function' ? bot.uuidFor(parsed.username) : null),
+            uuid: selfUuid,
+            // The player who asked, as a selector: names break with a nick.
+            self: selfSelector,
             verified,
             trustedName,
             level,
@@ -433,7 +440,9 @@ class CommandRegistry {
         }
 
         const version = bot?.client?.version || this.config.minecraft?.version || null;
-        const address = uuid ? tellraw.uuidSelector(uuid) : (target || username || '@a');
+        const address = uuid && tellraw.uuidSupported(version)
+            ? tellraw.uuidSelector(uuid)
+            : (target || username || '@a');
         // The core takes the whole reply, however long it is: a command block
         // has no chat line limit. Chat is only the way out when the core is not
         // up yet, and then a long message goes as several whole commands, never

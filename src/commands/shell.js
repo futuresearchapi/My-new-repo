@@ -11,7 +11,7 @@
 
 const playerdata = require('../playerdata');
 const {
-    Shell, Screen, loadCharacterWidths, SCREEN_TAG, SCREEN_NBT
+    Shell, Screen, loadCharacterWidths, dockerAvailable, SCREEN_TAG, SCREEN_NBT
 } = require('../shell');
 
 const state = new WeakMap();
@@ -88,7 +88,12 @@ module.exports = {
             if (mode !== 'textdisplay') return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
 
             if (shell) return ctx.reply('A shell is already open on this bot!');
-            const spot = await playerdata.position(ctx, ctx.username);
+            // The shell runs in Docker on the bot's own machine, so without it
+            // there is nothing to draw on the screen.
+            if (!dockerAvailable()) {
+                return ctx.reply('The shell needs Docker on the bot host, and Docker did not answer.');
+            }
+            const spot = await playerdata.position(ctx, ctx.self);
             if (!spot) return ctx.reply("Couldn't get your position");
 
             const created = new Shell({

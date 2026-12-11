@@ -10,6 +10,7 @@
 
 const playerdata = require('../playerdata');
 const { Board, Game } = require('../chess');
+const { uuidSelector, uuidSupported } = require('../minecraft/tellraw');
 
 const NAME = /^[A-Za-z0-9_]{1,16}$/;
 const games = new WeakMap();
@@ -97,7 +98,7 @@ module.exports = {
             return ctx.reply(`Player ${opponent.name} has disabled chess.`);
         }
 
-        const spot = await playerdata.position(ctx, ctx.username);
+        const spot = await playerdata.position(ctx, ctx.self);
         if (!spot) return ctx.reply('Failed to get your position');
 
         const botPos = { x: spot.x, y: spot.y - 5, z: spot.z };
@@ -105,19 +106,29 @@ module.exports = {
 
         ctx.run(`tp ${bot.server?.username || bot.id} ${botPos.x} ${botPos.y} ${botPos.z}`);
 
+        // Both players are addressed by uuid: a nick or a renamed profile makes
+        // every command that names them reach nobody.
+        const version = ctx.bot?.client?.version || null;
+        const opponentSelector = opponent.uuid && uuidSupported(version)
+            ? uuidSelector(opponent.uuid)
+            : opponent.name;
+        const selectorFor = player => (String(player).toLowerCase() === String(ctx.username).toLowerCase()
+            ? ctx.self
+            : opponentSelector);
+
         const board = new Board(null, origin);
         const game = new Game({
-            version: ctx.bot?.client?.version || ctx.bot?.version || null,
+            version,
             run: command => ctx.run(command),
             white: { name: ctx.username, uuid: ctx.uuid },
             black: { name: opponent.name, uuid: opponent.uuid },
             board,
             announce: text => ctx.reply(text),
-            actionbar: (player, text) => ctx.run(`title ${player} actionbar ${JSON.stringify({ text })}`),
+            actionbar: (player, text) => ctx.run(`title ${selectorFor(player)} actionbar ${JSON.stringify({ text })}`),
             sound: player => {
                 const entity = bot.entities?.byUuid(player === ctx.username ? ctx.uuid : opponent.uuid);
                 const at = entity || { x: origin.x, y: origin.y, z: origin.z };
-                ctx.run(`playsound minecraft:block.note_block.bell player ${player} ${at.x} ${at.y} ${at.z} 1`);
+                ctx.run(`playsound minecraft:block.note_block.bell player ${selectorFor(player)} ${at.x} ${at.y} ${at.z} 1`);
             }
         });
         board.game = game;
@@ -127,14 +138,18 @@ module.exports = {
         ctx.reply(`● ${ctx.username} ● vs ● ${opponent.name} ●`);
 
         // The rockets, one token a second each, and the firework watcher.
+        const players = [
+            { name: ctx.username, selector: ctx.self },
+            { name: opponent.name, selector: opponentSelector }
+        ];
         const tokens = new Map();
         let running = true;
         const rockets = setInterval(() => {
             if (!running) return;
-            for (const player of [ctx.username, opponent.name]) {
+            for (const player of players) {
                 const token = Math.floor(Math.random() * Number.MAX_SAFE_INTEGER);
                 tokens.set(token, player);
-                giveRocket(command => ctx.run(command), player, token);
+                giveRocket(command => ctx.run(command), player.selector, token);
             }
         }, 1000);
         rockets.unref?.();
@@ -153,9 +168,11 @@ module.exports = {
                     }
                 }
                 if (!matched) continue;
-                tokens.delete([...tokens].find(([, player]) => player === matched)?.[0]);
+                for (const [key, player] of tokens) {
+                    if (player === matched) tokens.delete(key);
+                }
                 ctx.run(`minecraft:kill ${entity.uuid || entity.id}`);
-                const interaction = game.interactions.find(entry => entry.player.name === matched);
+                const interaction = game.interactions.find(entry => entry.player.name === matched.name);
                 try {
                     interaction?.run({ x: Math.floor(entity.x), y: Math.floor(entity.y), z: Math.floor(entity.z) });
                 } catch (error) {

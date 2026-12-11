@@ -10,7 +10,7 @@ const hangman = require('../hangman');
 module.exports = {
     name: 'hangman',
     description: 'Play Hangman with the bot',
-    usage: 'hangman [max guesses]',
+    usage: 'hangman [start|max guesses]',
     level: 'public',
     hover: [
         'Guess a letter by saying one capital letter, with no prefix',
@@ -28,6 +28,12 @@ module.exports = {
 
     async execute(ctx) {
         const asked = String(ctx.args[0] || '').trim();
+        // A word is picked when the module loads, but a game only really starts
+        // when someone says so.
+        if (asked.toLowerCase() === 'start' || asked.toLowerCase() === 'new') {
+            hangman.startGame();
+            return ctx.reply('A new game of hangman has started. Guess a letter by saying one capital letter.');
+        }
         if (asked) {
             const value = Number.parseInt(asked, 10);
             if (!Number.isFinite(value) || value < 1) return ctx.reply('That is not a number of guesses.');

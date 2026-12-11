@@ -24,6 +24,17 @@ const SCREEN_NBT = '{Tags:[HermitBotShellDisplay], background: 0xFF000000, align
 
 // The reference's font widths: four bytes per character, the character, a
 // space, its width as a digit, and a newline.
+// Docker is what the shell runs in. Without it, `shell start` must say so
+// instead of pretending a shell is up.
+function dockerAvailable() {
+    try {
+        execFileSync('docker', ['info'], { stdio: 'ignore', timeout: 3000 });
+        return true;
+    } catch {
+        return false;
+    }
+}
+
 function loadCharacterWidths(file = path.join(__dirname, 'shell-fontwidths.txt')) {
     const widths = new Map();
     let data;
@@ -336,6 +347,7 @@ module.exports = {
     Shell,
     Screen,
     loadCharacterWidths,
+    dockerAvailable,
     SCREEN_WIDTH,
     SCREEN_HEIGHT,
     SCREEN_TAG,

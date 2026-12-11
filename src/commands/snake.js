@@ -124,7 +124,7 @@ module.exports = {
 
         let game = null;
         try {
-            const spot = await playerdata.position(ctx, ctx.username);
+            const spot = await playerdata.position(ctx, ctx.self);
             if (!spot) {
                 running.delete(ctx.bot);
                 return ctx.reply('Failed to get your position');
@@ -135,7 +135,7 @@ module.exports = {
 
             let direction = 'EAST';
             while (!game.over) {
-                const held = await playerdata.selectedItemName(ctx, ctx.username);
+                const held = await playerdata.selectedItemName(ctx, ctx.self);
                 if (held === 'North') direction = 'NORTH';
                 else if (held === 'East') direction = 'EAST';
                 else if (held === 'South') direction = 'SOUTH';

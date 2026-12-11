@@ -118,8 +118,19 @@ function command(target, component, version) {
 // The target for a reply to one player. A name can be a nick or a renamed
 // profile, and tellraw to that name reaches nobody; the uuid of the account
 // never changes, so the server picks the player with that uuid.
+//
+// The `uuid("...")` shape arrived in 1.20.5. An older server needs the name.
 function uuidSelector(uuid) {
     return `@p[nbt={UUID:uuid("${uuid}")}]`;
+}
+
+function uuidSupported(version) {
+    const match = /^(\d+)\.(\d+)(?:\.(\d+))?/.exec(String(version || ''));
+    if (!match) return true;
+    const [major, minor, patch] = [Number(match[1]), Number(match[2]), Number(match[3] || 0)];
+    if (major !== 1) return major > 1;
+    if (minor !== 20) return minor > 20;
+    return patch >= 5;
 }
 
 // One command can hold only one chat line. A longer command is cut by the
@@ -262,4 +273,4 @@ function colorize(value) {
     return parts.length ? parts : null;
 }
 
-module.exports = { colorize, command, commands, flatten, isModern, json, payload, snbt, text, uuidSelector, COMMAND_LIMIT };
+module.exports = { colorize, command, commands, flatten, isModern, json, payload, snbt, text, uuidSelector, uuidSupported, COMMAND_LIMIT };
