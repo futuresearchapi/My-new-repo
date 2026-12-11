@@ -4629,7 +4629,8 @@ async function main() {
         await registry.dispatch({ bot: nicked, parsed: { username: '[OP] a', message: 'v:whoami' }, verified: false });
 
         const reply = String(replies[0] || '');
-        assert.match(reply, /^\/tellraw NickTester /, `the reply goes to the account, not the decorated name (got ${reply.slice(0, 60)})`);
+        const nickTarget = `/tellraw @p[nbt={UUID:uuid("${offlineUuid('NickTester')}")}] `;
+        assert.ok(reply.startsWith(nickTarget), `the reply goes to the account uuid, not the decorated name (got ${reply.slice(0, 60)})`);
         const text = decodeReply(reply);
         assert.match(text, /trusted/, 'and the rank still applies');
         assert.match(text, /NickTester/, 'under the real name');
@@ -4672,10 +4673,11 @@ async function main() {
             verified: false
         });
 
-        // The renamed profile answers to the account name, not to the name it
-        // shows: the server refuses `tellraw a` once `/username` has rewritten it.
+        // The renamed profile is answered by the uuid of the account, not by a
+        // name the server would refuse once `/username` has rewritten it.
         const reply = String(replies[0] || '');
-        assert.match(reply, /^\/tellraw NickTester /, `the reply goes to the account (got ${reply.slice(0, 60)})`);
+        const renameTarget = `/tellraw @p[nbt={UUID:uuid("${account}")}] `;
+        assert.ok(reply.startsWith(renameTarget), `the reply goes to the account uuid (got ${reply.slice(0, 60)})`);
         assert.match(decodeReply(reply), /trusted/, 'and the rank follows the uuid');
         assert.strictEqual(renamed.online.has('a'), true, 'presence stays under the name the tab list shows');
 
@@ -5246,7 +5248,8 @@ async function main() {
         });
 
         assert.strictEqual(handled, true);
-        assert.ok(sent.some(line => line.startsWith('/tellraw VojtaV12 ')), 'the player is answered in game');
+        const rawTarget = `/tellraw @p[nbt={UUID:uuid("${fakeBot.uuidFor('VojtaV12')}")}] `;
+        assert.ok(sent.some(line => line.startsWith(rawTarget)), 'the player is answered in game');
         assert.strictEqual(lines.length, 1, 'and the same reply reaches the sink');
         assert.match(lines[0], /VojtaV12/);
     });
@@ -5320,7 +5323,7 @@ async function main() {
         await registry.dispatch({ bot: modernBot, parsed: parseChatLine('<Unranked> v:help') });
 
         // Clicking only works with the new field names, which is the whole point.
-        assert.match(sent[0], /^\/tellraw Unranked \[?\{text:'Commands'/);
+        assert.match(sent[0], /^\/tellraw @p\[nbt=\{UUID:uuid\("[0-9a-f-]+"\)\}\] \[?\{text:'Commands'/);
         assert.match(sent[0], /click_event:\{action:'suggest_command',command:'v:help /);
         assert.match(sent[0], /hover_event:\{action:'show_text',value:\{text:'/);
         assert.ok(!sent[0].includes('clickEvent'), 'the old field name is ignored by 1.21.5+');
@@ -5441,7 +5444,7 @@ async function main() {
     await check('replies are private tellraw, never chat', async () => {
         sent.length = 0;
         await registry.dispatch({ bot: fakeBot, parsed: parseChatLine('<Unranked> v:help') });
-        assert.match(sent[0], /^\/tellraw Unranked [[{]/);
+        assert.match(sent[0], /^\/tellraw @p\[nbt=\{UUID:uuid\("[0-9a-f-]+"\)\}\] [[{]/);
         assert.match(decodeReply(sent[0]), /Commands \(\d+\)/);
     });
 

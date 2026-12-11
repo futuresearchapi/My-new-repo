@@ -115,6 +115,13 @@ function command(target, component, version) {
     return `/tellraw ${target} ${payload(component, version)}`;
 }
 
+// The target for a reply to one player. A name can be a nick or a renamed
+// profile, and tellraw to that name reaches nobody; the uuid of the account
+// never changes, so the server picks the player with that uuid.
+function uuidSelector(uuid) {
+    return `@p[nbt={UUID:uuid("${uuid}")}]`;
+}
+
 // One command can hold only one chat line. A longer command is cut by the
 // server in the middle of the JSON, and the rest shows up as plain text in
 // chat, so a long message is sent as several whole commands instead.
@@ -255,4 +262,4 @@ function colorize(value) {
     return parts.length ? parts : null;
 }
 
-module.exports = { colorize, command, commands, flatten, isModern, json, payload, snbt, text, COMMAND_LIMIT };
+module.exports = { colorize, command, commands, flatten, isModern, json, payload, snbt, text, uuidSelector, COMMAND_LIMIT };
