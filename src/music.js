@@ -20,18 +20,7 @@ const { isSoundCloud, loadSoundCloud } = require('./soundcloud');
 const SELECTOR = '@a[tag=vbot_music]';
 const SONG_DIR = path.join(__dirname, '..', 'songs');
 const MAX_BYTES = 10 * 1024 * 1024;
-// Two sends per server tick. A note lands in a command block and the server runs
-// it on its next tick, so a 50 ms timer put every note one tick late and the
-// rhythm drifted. A finer timer keeps each note close to its real time.
-const TICK_MS = 25;
-// Notes go out this much before they are due. The block's own tick and the trip
-// to the server then use up the lead instead of delaying the sound.
-const LEAD_MS = 100;
-// A note later than this is dropped, not played. A burst of old notes is what
-// made the song sound like it was catching up in lumps.
-const LATE_MS = 250;
-// How long the pre-roll lasts: the first notes go out before the clock starts.
-const PREROLL_MS = LEAD_MS;
+const TICK_MS = 50;
 // Notes that the core did not take yet, oldest first. They are retried on the
 // next tick instead of being dropped, so a busy core does not make the song
 // skip. The cap only matters when the core stays down for a long time.
@@ -56,11 +45,7 @@ class SongPlayer {
         this.pending = [];
         this.loading = null;
         this.pitchValue = 0;
-        this.ticksUntilPausedActionbar = 40;
-        // Timing of the song that is playing, filled in by noteForLog and summed
-        // up when the song ends. It is what the lead and the late limit are
-        // tuned from, instead of a guess.
-        this.stats = null;
+        this.ticksUntilPausedActionbar = 20;
         this.timer = null;
         if (!fs.existsSync(SONG_DIR)) fs.mkdirSync(SONG_DIR, { recursive: true });
     }
@@ -74,99 +59,9 @@ class SongPlayer {
     stop() {
         if (this.timer) clearInterval(this.timer);
         this.timer = null;
-        this.finishStats('stopped');
         this.current = null;
         this.queue = [];
         this.pending = [];
-    }
-
-    // The bot's logger already carries the server's name. A missing logger is
-    // never an error here: the song still plays without its numbers.
-    log(level, text) {
-        const logger = this.bot?.log;
-        const write = logger?.[level] || logger?.info;
-        if (typeof write === 'function') write.call(logger, text);
-    }
-
-    // One record per song. `leads` holds every sent note's lead in ms, positive
-    // when the note went out before it was due. The count of notes and the note
-    // times are kept so the summary can say how much of the song was in time.
-    startStats(song) {
-        this.stats = {
-            name: song.name,
-            notes: song.size(),
-            startedAt: Date.now(),
-            sent: 0,
-            dropped: 0,
-            refused: 0,
-            lateSends: 0,
-            worstLate: 0,
-            dropWorst: 0,
-            refusedWorst: 0,
-            leads: []
-        };
-        this.log('info', `music ${song.name}: ${song.size()} notes, ${formatTime(song.length)} long`);
-    }
-
-    // A note goes out. `due` is the song clock time it should sound at and `at`
-    // is the song clock when the core took it, so the lead is `due - at`.
-    noteSent(note, due, at) {
-        const lead = due - at;
-        const stats = this.stats;
-        if (!stats) return;
-        stats.sent++;
-        stats.leads.push(lead);
-        if (lead < 0) {
-            stats.lateSends++;
-            if (-lead > stats.worstLate) stats.worstLate = -lead;
-        }
-        // `wall` is the real time the core took it, so a listener's own clock
-        // can be lined up against it.
-        this.log('debug', `music note due=${due} at=${at} lead=${lead} wall=${Date.now()} pitch=${note.pitch} vol=${note.volume}`);
-    }
-
-    // A note was still waiting when it was already too late to play in time.
-    noteDropped(note, due, at) {
-        const late = at - due;
-        const stats = this.stats;
-        if (stats) {
-            stats.dropped++;
-            if (late > stats.dropWorst) stats.dropWorst = late;
-        }
-        this.log('debug', `music drop due=${due} at=${at} late=${late} pitch=${note.pitch}`);
-    }
-
-    // The core refused the note this tick. The note stays first in line, so this
-    // counts the ticks spent waiting behind a full write budget.
-    noteRefused(note, due, at) {
-        const stats = this.stats;
-        if (!stats) return;
-        stats.refused++;
-        const late = at - due;
-        if (late > stats.refusedWorst) stats.refusedWorst = late;
-        this.log('debug', `music refused due=${due} at=${at} late=${late}`);
-    }
-
-    // One summary per song, at info level, so the numbers show without turning
-    // on debug for the whole bot.
-    finishStats(reason = 'ended') {
-        const stats = this.stats;
-        this.stats = null;
-        if (!stats) return;
-
-        const leads = stats.leads.sort((a, b) => a - b);
-        const count = leads.length;
-        const percentile = q => leads[Math.min(count - 1, Math.max(0, Math.floor(q * count)))];
-        const average = count ? Math.round(leads.reduce((sum, lead) => sum + lead, 0) / count) : 0;
-        const seconds = ((Date.now() - stats.startedAt) / 1000).toFixed(1);
-
-        this.log('info', `music ${stats.name} ${reason}: ${stats.sent}/${stats.notes} notes sent, `
-            + `${stats.dropped} dropped as late, ${stats.refused} core refusals, ${seconds} s`);
-        if (!count) return;
-        this.log('info', `music ${stats.name} lead (early is positive): average ${average} ms, `
-            + `p5 ${percentile(0.05)} ms, p50 ${percentile(0.5)} ms, min ${leads[0]} ms, max ${leads[count - 1]} ms; `
-            + `${stats.lateSends} sent late, worst ${stats.worstLate} ms; `
-            + `worst drop ${stats.dropWorst} ms late; worst refusal ${stats.refusedWorst} ms late`);
     }
 
     async load(location) {
@@ -218,26 +113,20 @@ class SongPlayer {
             if (!this.queue.length) return;
             this.current = this.queue.shift();
             this.pending = [];
-            this.startStats(this.current);
             this.tell(`Now playing ${this.current.name}`);
             this.current.play();
-            // Start the clock a moment later, so the opening notes have the same
-            // lead as every note after them.
-            this.current.startTime += PREROLL_MS;
             try { this.onStart?.(); } catch { /* a button is never fatal */ }
         }
 
         if (!this.current.paused || this.ticksUntilPausedActionbar-- < 0) {
-            this.ticksUntilPausedActionbar = 40;
+            this.ticksUntilPausedActionbar = 20;
             this.run(`title ${SELECTOR} actionbar ${JSON.stringify({ text: this.actionbarText() })}`);
         }
         if (this.current.paused) return;
 
         this.current.advanceTime();
         this.flushNotes();
-        // Collect what is due within the lead, not only what is due already.
-        const horizon = this.current.time + LEAD_MS;
-        while (this.pending.length < MAX_PENDING && this.current.reachedNextNote(horizon)) {
+        while (this.pending.length < MAX_PENDING && this.current.reachedNextNote()) {
             const note = this.current.getNextNote();
             if (!note) break;
             this.pending.push(note);
@@ -246,7 +135,6 @@ class SongPlayer {
 
         if (this.current.finished()) {
             this.tell(`Finished playing ${this.current.name}`);
-            this.finishStats('ended');
             this.current = null;
             this.pending = [];
         }
@@ -256,33 +144,15 @@ class SongPlayer {
     // still in time order, so the next tick picks them up.
     flushNotes() {
         while (this.pending.length) {
-            const song = this.current;
-            if (!song) {
-                this.pending = [];
-                return;
-            }
-            // The song clock is what a note's own time is measured against.
-            const now = song.time;
             const note = this.pending[0];
-            // Too late to play in time: skip it, so the rest of the song stays on
-            // the beat instead of arriving in one lump.
-            if (now - note.time > LATE_MS) {
-                this.pending.shift();
-                this.noteDropped(note, note.time, now);
-                continue;
-            }
             const pitch = Math.min(2, Math.max(0,
                 0.5 * (2 ** ((note.pitch + (this.pitchValue / 10)) / 12))));
             // Play at each opted-in player's own position. A bare playsound with
             // a selector does not place the sound for them on every server.
             const sent = this.run(`execute as ${SELECTOR} at @s run playsound ${note.instrument.sound} record @s ~ ~ ~ `
                 + `${note.volume} ${pitch}`);
-            if (!sent) {
-                this.noteRefused(note, note.time, now);
-                return;
-            }
+            if (!sent) return;
             this.pending.shift();
-            this.noteSent(note, note.time, now);
         }
     }
 
