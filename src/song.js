@@ -714,9 +714,10 @@ async function songFromBytes(bytes, name, options = {}) {
     } catch { /* not an NBS file */ }
     if (song && song.size()) return song;
 
-    const isMp3 = /\.mp3$/i.test(name || '') ||
+    const isMp3 = /\.(mp3|mp4|m4a|aac)$/i.test(name || '') ||
         (bytes.length > 2 && bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33) ||
-        (bytes.length > 1 && (bytes[0] & 0xff) === 0xff && (bytes[1] & 0xe0) === 0xe0);
+        (bytes.length > 1 && (bytes[0] & 0xff) === 0xff && (bytes[1] & 0xe0) === 0xe0) ||
+        (bytes.length > 8 && bytes.slice(4, 8).toString('latin1') === 'ftyp');
     if (isMp3) {
         try {
             song = await mp3Song(bytes, name, options);

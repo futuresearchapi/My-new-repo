@@ -13,6 +13,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { songFromBytes } = require('./song');
+const { isSoundCloud, loadSoundCloud } = require('./soundcloud');
 
 // Only players who opted in hear it. `music join` adds the tag, `music leave`
 // removes it, and the button in chat is the same command as a click.
@@ -68,10 +69,13 @@ class SongPlayer {
         this.loading = (async () => {
             let bytes;
             let name;
-            if (isUrl) {
+            if (isUrl && isSoundCloud(location)) {
+                ({ bytes, name } = await loadSoundCloud(location));
+            } else if (isUrl) {
                 const response = await fetch(location);
                 if (!response.ok) throw new Error(`the download answered ${response.status}`);
                 bytes = Buffer.from(await response.arrayBuffer());
+                if (bytes.length > MAX_BYTES) throw new Error('That file is too large');
                 name = path.basename(new URL(location).pathname) || 'song';
             } else {
                 const target = path.resolve(SONG_DIR, location);
