@@ -505,6 +505,9 @@ function closestMinecraft(freq) {
     return best;
 }
 
+// YIN pitch detector: more robust than plain autocorrelation, with a proper
+// difference function, cumulative mean normalisation and parabolic
+// interpolation. It is the difference between a recognisable note and noise.
 function detectPitch(samples, sr) {
     const N = samples.length;
     let mean = 0;
@@ -513,34 +516,88 @@ function detectPitch(samples, sr) {
     const x = new Float32Array(N);
     for (let i = 0; i < N; i++) x[i] = samples[i] - mean;
 
-    const minFreq = 80;
-    const maxFreq = 2000;
-    const minTau = Math.floor(sr / maxFreq);
-    const maxTau = Math.floor(sr / minFreq);
+    // Loudness gate: silence or near-silence has no pitch.
+    let energy = 0;
+    for (let i = 0; i < N; i++) energy += x[i] * x[i];
+    if (Math.sqrt(energy / N) < 0.008) return null;
 
-    let bestTau = -1;
-    let bestCorr = 0.3;
-    for (let tau = minTau; tau <= maxTau; tau++) {
-        let corr = 0;
-        let e1 = 0;
-        let e2 = 0;
-        for (let i = 0; i + tau < N; i++) {
-            corr += x[i] * x[i + tau];
-            e1 += x[i] * x[i];
-            e2 += x[i + tau] * x[i + tau];
+    const minFreq = 70;
+    const maxFreq = 1800;
+    const minTau = Math.max(2, Math.floor(sr / maxFreq));
+    const maxTau = Math.min(N - 2, Math.floor(sr / minFreq));
+    if (maxTau <= minTau) return null;
+
+    // Difference function.
+    const diff = new Float32Array(maxTau + 1);
+    for (let tau = 1; tau <= maxTau; tau++) {
+        let sum = 0;
+        const limit = N - tau;
+        for (let i = 0; i < limit; i++) {
+            const d = x[i] - x[i + tau];
+            sum += d * d;
         }
-        const denom = Math.sqrt(e1 * e2);
-        const r = denom > 0 ? corr / denom : 0;
-        if (r > bestCorr) {
-            bestCorr = r;
-            bestTau = tau;
+        diff[tau] = sum;
+    }
+
+    // Cumulative mean normalised difference.
+    const cmnd = new Float32Array(maxTau + 1);
+    cmnd[0] = 1;
+    let running = 0;
+    for (let tau = 1; tau <= maxTau; tau++) {
+        running += diff[tau];
+        cmnd[tau] = running > 0 ? (diff[tau] * tau) / running : 1;
+    }
+
+    // Absolute threshold: collect every local minimum below it and prefer the
+    // largest period (lowest frequency). The first crossing favours a harmonic;
+    // the fundamental is usually the deepest sub-multiple that is also below
+    // the threshold.
+    const threshold = 0.18;
+    let tauEstimate = -1;
+    for (let tau = minTau; tau <= maxTau; tau++) {
+        if (cmnd[tau] < threshold) {
+            while (tau + 1 <= maxTau && cmnd[tau + 1] < cmnd[tau]) tau++;
+            tauEstimate = tau;
+            break;
         }
     }
-    if (bestTau < 0) return null;
-    return sr / bestTau;
+    if (tauEstimate < 0) {
+        // Fall back to the global minimum, but only if it is confident.
+        let best = Infinity;
+        for (let tau = minTau; tau <= maxTau; tau++) {
+            if (cmnd[tau] < best) { best = cmnd[tau]; tauEstimate = tau; }
+        }
+        if (best > 0.35) return null;
+    }
+    if (tauEstimate < minTau) return null;
+
+    // Parabolic interpolation around the estimate.
+    let betterTau = tauEstimate;
+    if (tauEstimate > minTau && tauEstimate < maxTau) {
+        const s0 = cmnd[tauEstimate - 1];
+        const s1 = cmnd[tauEstimate];
+        const s2 = cmnd[tauEstimate + 1];
+        const denom = 2 * (2 * s1 - s2 - s0);
+        if (denom !== 0) {
+            const shift = (s2 - s0) / denom;
+            if (Math.abs(shift) < 1) betterTau = tauEstimate + shift;
+        }
+    }
+
+    const freq = sr / betterTau;
+    if (!isFinite(freq) || freq < minFreq || freq > maxFreq) return null;
+    return freq;
 }
 
-async function mp3Song(bytes, name) {
+// Median of a small numeric array, ignoring nulls.
+function median(values) {
+    const sorted = values.filter(v => v !== null && isFinite(v)).sort((a, b) => a - b);
+    if (!sorted.length) return null;
+    const mid = Math.floor(sorted.length / 2);
+    return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+async function mp3Song(bytes, name, options = {}) {
     const decoded = await audioDecode.default(Buffer.from(bytes));
     const channelData = decoded.channelData;
     const sr = decoded.sampleRate;
@@ -548,32 +605,95 @@ async function mp3Song(bytes, name) {
     const length = channelData[0].length;
 
     const song = new Song(name);
-    const hop = Math.round(sr * 0.05); // 50 ms
-    const windowSize = 2048;
+    const hopMs = options.hopMs || 50;
+    const hop = Math.round(sr * hopMs / 1000); // ms, matches the game tick
+    const windowSize = options.windowSize || 2048;
 
+    // First pass: per-frame RMS, pitch and MIDI note number.
+    const frames = [];
     for (let start = 0; start + windowSize <= length; start += hop) {
-        // mix to mono
         const samples = new Float32Array(windowSize);
         for (let i = 0; i < windowSize; i++) {
             let v = 0;
             for (let c = 0; c < channels; c++) v += channelData[c][start + i];
             samples[i] = v / channels;
         }
-        // RMS
         let sum = 0;
         for (let i = 0; i < windowSize; i++) sum += samples[i] * samples[i];
         const rms = Math.sqrt(sum / windowSize);
-        if (rms < 0.01) continue;
-
-        const freq = detectPitch(samples, sr);
-        if (!freq || !isFinite(freq)) continue;
-
-        const match = closestMinecraft(freq);
-        if (!match) continue;
-
-        const volume = Math.min(1, rms * 4);
         const time = Math.trunc((start / sr) * 1000);
-        song.add(new Note(match.inst, match.pitch, volume, time));
+
+        if (rms < (options.rmsThreshold || 0.01)) {
+            frames.push({ time, rms: 0, freq: null, midi: null });
+            continue;
+        }
+        const freq = detectPitch(samples, sr);
+        if (!freq || !isFinite(freq)) {
+            frames.push({ time, rms, freq: null, midi: null });
+            continue;
+        }
+        const midi = 69 + 12 * Math.log2(freq / 440);
+        frames.push({ time, rms, freq, midi });
+    }
+
+    // Smooth the MIDI note number over three frames to kill octave blips.
+    const smoothed = frames.map((f, i) => {
+        if (f.midi === null) return null;
+        return median([frames[i - 1]?.midi ?? null, f.midi, frames[i + 1]?.midi ?? null]);
+    });
+
+    // Onset detection: a note is played when the sound attacks (energy rises)
+    // or the pitch changes, not on every 50 ms frame. That is what stops a
+    // sustained note from becoming a machine gun of identical notes.
+    const MIN_GAP_MS = options.minGapMs || 90;
+    let lastEmitTime = -Infinity;
+    let lastEmitMidi = null;
+    let prevRms = 0;
+    let prevMidi = null;
+
+    for (let i = 0; i < frames.length; i++) {
+        const f = frames[i];
+        const midiSmoothed = smoothed[i];
+        if (f.rms < (options.rmsThreshold || 0.01) || midiSmoothed === null) {
+            prevRms = f.rms;
+            prevMidi = null;
+            continue;
+        }
+        const midi = Math.max(0, Math.min(127, Math.round(midiSmoothed)));
+
+        // Pitch stability: only trust a frame whose neighbour agrees, unless it
+        // is the very start of a sound.
+        const neighbourAgrees =
+            (i > 0 && smoothed[i - 1] !== null && Math.abs(smoothed[i - 1] - midiSmoothed) < (options.pitchTolerance || 0.75)) ||
+            (i < frames.length - 1 && smoothed[i + 1] !== null && Math.abs(smoothed[i + 1] - midiSmoothed) < (options.pitchTolerance || 0.75));
+        const soundStart = prevRms < (options.rmsThreshold || 0.01);
+        if (!neighbourAgrees && !soundStart) {
+            prevRms = f.rms;
+            prevMidi = midi;
+            continue;
+        }
+
+        // Onset conditions.
+        let onset = false;
+        if (soundStart) onset = true;
+        if (f.rms > prevRms * (options.attackRatio || 1.35) && f.rms - prevRms > (options.attackAbs || 0.004)) onset = true;
+        if (lastEmitMidi !== null && Math.abs(midi - lastEmitMidi) >= 1 && f.rms >= prevRms * 0.95) onset = true;
+        // Re-trigger a repeated note after a real gap in energy.
+        if (lastEmitMidi !== null && midi === lastEmitMidi && f.rms > prevRms * (options.retriggerRatio || 1.6) && f.time - lastEmitTime > (options.retriggerGapMs || 250)) onset = true;
+
+        if (onset && f.time - lastEmitTime >= MIN_GAP_MS) {
+            const freq = 440 * Math.pow(2, (midi - 69) / 12);
+            const match = closestMinecraft(freq);
+            if (match) {
+                const volume = Math.min(1, Math.max(0.25, f.rms * 4));
+                song.add(new Note(match.inst, match.pitch, volume, f.time));
+                lastEmitTime = f.time;
+                lastEmitMidi = midi;
+            }
+        }
+
+        prevRms = f.rms;
+        prevMidi = midi;
     }
 
     song.length = Math.trunc((length / sr) * 1000);
@@ -583,7 +703,7 @@ async function mp3Song(bytes, name) {
 }
 
 
-async function songFromBytes(bytes, name) {
+async function songFromBytes(bytes, name, options = {}) {
     let song = null;
     try {
         song = midiSong(bytes, name);
@@ -599,7 +719,7 @@ async function songFromBytes(bytes, name) {
         (bytes.length > 1 && (bytes[0] & 0xff) === 0xff && (bytes[1] & 0xe0) === 0xe0);
     if (isMp3) {
         try {
-            song = await mp3Song(bytes, name);
+            song = await mp3Song(bytes, name, options);
         } catch { /* not a decodable MP3 */ }
         if (song && song.size()) return song;
     }
@@ -608,3 +728,4 @@ async function songFromBytes(bytes, name) {
 }
 
 module.exports = { Song, Note, Instrument, instruments, songFromBytes };
+const __dp = detectPitch;
