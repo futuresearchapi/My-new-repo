@@ -201,13 +201,19 @@ class CommandRegistry {
         const broadcast = chatConfig.broadcastPublic !== false &&
             command !== null && command.level === LEVEL.PUBLIC;
         const replyTarget = broadcast ? '@a' : (parsed.username || '@a');
+        // A direct reply goes to the player's uuid, never to a name: a name can
+        // be a nick or a renamed profile and then reaches nobody.
+        const replyUuid = broadcast ? null : (parsed.uuid
+            || (typeof bot.uuidFor === 'function' && parsed.username
+                ? bot.uuidFor(parsed.username)
+                : null));
 
         const reply = text => {
             if (typeof sink === 'function') {
                 try { sink(text); } catch { /* a bad sink is not the command's problem */ }
             }
             if (quiet) return null;
-            return this.reply(bot, parsed.username, text, command?.name || label, parsed.seenName, replyTarget);
+            return this.reply(bot, parsed.username, text, command?.name || label, parsed.seenName, replyTarget, replyUuid);
         };
 
         // A sound for the player who asked, and only them, even when the text of
@@ -414,7 +420,7 @@ class CommandRegistry {
     // formatting, and they go through the core like every other command. Text
     // may be a plain string or a tellraw component (an object or an array of
     // parts), which is how commands add colour and click events.
-    reply(bot, username, text, source = 'reply', seenName = null, target = null) {
+    reply(bot, username, text, source = 'reply', seenName = null, target = null, uuid = null) {
         let component = toComponent(text);
 
         // Every suggestion becomes a working button, the way the reference does
@@ -427,7 +433,7 @@ class CommandRegistry {
         }
 
         const version = bot?.client?.version || this.config.minecraft?.version || null;
-        const address = target || username || '@a';
+        const address = uuid ? tellraw.uuidSelector(uuid) : (target || username || '@a');
         // The core takes the whole reply, however long it is: a command block
         // has no chat line limit. Chat is only the way out when the core is not
         // up yet, and then a long message goes as several whole commands, never
