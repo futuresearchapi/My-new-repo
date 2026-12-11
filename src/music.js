@@ -20,7 +20,18 @@ const { isSoundCloud, loadSoundCloud } = require('./soundcloud');
 const SELECTOR = '@a[tag=vbot_music]';
 const SONG_DIR = path.join(__dirname, '..', 'songs');
 const MAX_BYTES = 10 * 1024 * 1024;
-const TICK_MS = 50;
+// Two sends per server tick. A note lands in a command block and the server runs
+// it on its next tick, so a 50 ms timer put every note one tick late and the
+// rhythm drifted. A finer timer keeps each note close to its real time.
+const TICK_MS = 25;
+// Notes go out this much before they are due. The block's own tick and the trip
+// to the server then use up the lead instead of delaying the sound.
+const LEAD_MS = 100;
+// A note later than this is dropped, not played. A burst of old notes is what
+// made the song sound like it was catching up in lumps.
+const LATE_MS = 250;
+// How long the pre-roll lasts: the first notes go out before the clock starts.
+const PREROLL_MS = LEAD_MS;
 // Notes that the core did not take yet, oldest first. They are retried on the
 // next tick instead of being dropped, so a busy core does not make the song
 // skip. The cap only matters when the core stays down for a long time.
@@ -45,7 +56,7 @@ class SongPlayer {
         this.pending = [];
         this.loading = null;
         this.pitchValue = 0;
-        this.ticksUntilPausedActionbar = 20;
+        this.ticksUntilPausedActionbar = 40;
         this.timer = null;
         if (!fs.existsSync(SONG_DIR)) fs.mkdirSync(SONG_DIR, { recursive: true });
     }
@@ -115,18 +126,23 @@ class SongPlayer {
             this.pending = [];
             this.tell(`Now playing ${this.current.name}`);
             this.current.play();
+            // Start the clock a moment later, so the opening notes have the same
+            // lead as every note after them.
+            this.current.startTime += PREROLL_MS;
             try { this.onStart?.(); } catch { /* a button is never fatal */ }
         }
 
         if (!this.current.paused || this.ticksUntilPausedActionbar-- < 0) {
-            this.ticksUntilPausedActionbar = 20;
+            this.ticksUntilPausedActionbar = 40;
             this.run(`title ${SELECTOR} actionbar ${JSON.stringify({ text: this.actionbarText() })}`);
         }
         if (this.current.paused) return;
 
         this.current.advanceTime();
         this.flushNotes();
-        while (this.pending.length < MAX_PENDING && this.current.reachedNextNote()) {
+        // Collect what is due within the lead, not only what is due already.
+        const horizon = this.current.time + LEAD_MS;
+        while (this.pending.length < MAX_PENDING && this.current.reachedNextNote(horizon)) {
             const note = this.current.getNextNote();
             if (!note) break;
             this.pending.push(note);
@@ -143,8 +159,15 @@ class SongPlayer {
     // Sends as many due notes as the core takes this tick. The rest wait here,
     // still in time order, so the next tick picks them up.
     flushNotes() {
+        const now = this.current ? this.current.time : 0;
         while (this.pending.length) {
             const note = this.pending[0];
+            // Too late to play in time: skip it, so the rest of the song stays on
+            // the beat instead of arriving in one lump.
+            if (now - note.time > LATE_MS) {
+                this.pending.shift();
+                continue;
+            }
             const pitch = Math.min(2, Math.max(0,
                 0.5 * (2 ** ((note.pitch + (this.pitchValue / 10)) / 12))));
             // Play at each opted-in player's own position. A bare playsound with
