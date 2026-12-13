@@ -21,7 +21,8 @@
   },
   "tor": {
     "enabled": true,
-    "country": "us"
+    "country": "us",
+    "bundle": true
   },
   "bot": {
     "prefixes": [

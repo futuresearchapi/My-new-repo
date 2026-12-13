@@ -6,13 +6,17 @@
 // same server has to be reached from somewhere else. That is what this is: a
 // tor process with a fixed exit country, and the bot's socket through it.
 //
-// Nothing here assumes tor is installed. Without the binary the first attempt
-// records why and every later call answers false, so the bot goes on trying the
-// way it did before instead of waiting on a tunnel that will never come up.
+// Nothing here assumes tor is installed. On Linux a tor binary and its geoip
+// data ship in two npm packages, so a host with no tor at all still gets an
+// onion route; the system binary is used when `binary` names one. Without
+// either, the first attempt records why and every later call answers false, so
+// the bot goes on trying the way it did before instead of waiting on a tunnel
+// that will never come up.
 
 const fs = require('node:fs');
 const net = require('node:net');
 const path = require('node:path');
+const zlib = require('node:zlib');
 const { spawn } = require('node:child_process');
 const { socksConnect } = require('./socks');
 const { clientGone } = require('./warp');
@@ -33,6 +37,21 @@ const GEOIP_PATHS = [
     '/usr/share/tor/geoip6',
     '/usr/local/share/tor/geoip6'
 ];
+
+// The npm packages that carry a tor build: the executable per architecture
+// (gzipped, next to the libtor.so it loads) and the geoip files the exit
+// country needs. They are optional dependencies, so a platform without a
+// build simply falls back to a system tor.
+const BUNDLE_EXEC = 'kmp-tor.resource-exec-tor.linux-libc';
+const BUNDLE_GEOIP = 'kmp-tor.resource-geoip';
+const ARCH_DIRS = {
+    x64: 'x86_64',
+    arm64: 'aarch64',
+    arm: 'armv7',
+    ia32: 'x86',
+    ppc64: 'ppc64',
+    riscv64: 'riscv64'
+};
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -74,6 +93,70 @@ function torrcFor({ host = '127.0.0.1', port = DEFAULT_PORT, dataDir, country = 
     return `${lines.join('\n')}\n`;
 }
 
+function bundledDir(name) {
+    const dir = path.join(ROOT, 'node_modules', name);
+    return fs.existsSync(path.join(dir, 'package.json')) ? dir : null;
+}
+
+// Unpacks the npm tor into `dataDir/bin` once, then reuses it. The program
+// loads libtor.so from its own directory, so both files live together and the
+// child gets that directory in LD_LIBRARY_PATH.
+//
+// The build is glibc, so Android (bionic) and every non-Linux host return null
+// and keep looking for a system tor. Nothing here throws: a corrupt archive or
+// a read-only data directory only means the bundled route is not available.
+function prepareBundle({ dataDir, platformInfo = platform.detect(), log } = {}) {
+    if (!dataDir || process.platform !== 'linux') return null;
+    if (platformInfo?.android) return null;
+    const arch = ARCH_DIRS[process.arch];
+    if (!arch) return null;
+
+    const exec = bundledDir(BUNDLE_EXEC);
+    if (!exec) return null;
+    const source = path.join(exec, arch);
+    const torSource = path.join(source, 'tor.gz');
+    const libSource = path.join(source, 'libtor.so.gz');
+    if (!fs.existsSync(torSource) || !fs.existsSync(libSource)) return null;
+
+    const binDir = path.join(dataDir, 'bin');
+    const binary = path.join(binDir, 'tor');
+    const library = path.join(binDir, 'libtor.so');
+
+    const unpack = (from, to, mode) => {
+        fs.writeFileSync(to, zlib.gunzipSync(fs.readFileSync(from)), { mode });
+    };
+
+    try {
+        fs.mkdirSync(binDir, { recursive: true });
+        if (!fs.existsSync(binary)) unpack(torSource, binary, 0o755);
+        if (!fs.existsSync(library)) unpack(libSource, library, 0o644);
+    } catch (error) {
+        log?.warn?.(`the bundled tor could not be unpacked (${error.message})`);
+        return null;
+    }
+
+    // Without these, a pinned exit country cannot work: tor needs the address
+    // ranges of each country to pick a circuit.
+    let geoip = null;
+    const geo = bundledDir(BUNDLE_GEOIP);
+    if (geo && fs.existsSync(path.join(geo, 'geoip.gz'))) {
+        const target = path.join(dataDir, 'geoip');
+        try {
+            if (!fs.existsSync(target)) {
+                unpack(path.join(geo, 'geoip.gz'), target, 0o644);
+            }
+            if (fs.existsSync(path.join(geo, 'geoip6.gz')) && !fs.existsSync(`${target}6`)) {
+                unpack(path.join(geo, 'geoip6.gz'), `${target}6`, 0o644);
+            }
+            geoip = target;
+        } catch (error) {
+            log?.warn?.(`the bundled tor geoip data could not be unpacked (${error.message})`);
+        }
+    }
+
+    return { binary, binDir, geoip };
+}
+
 function geoipPath(binary) {
     const nearBinary = binary && !binary.includes(path.sep)
         ? null
@@ -89,9 +172,10 @@ function geoipPath(binary) {
 }
 
 class Tor {
-    constructor({ config = {}, logger, connect = socksConnect } = {}) {
+    constructor({ config = {}, logger, connect = socksConnect, platformInfo = platform.detect() } = {}) {
         this.config = config || {};
         this.log = logger;
+        this.platformInfo = platformInfo;
 
         this.enabled = this.config.enabled !== false;
         this.host = String(this.config.host || '127.0.0.1');
@@ -100,6 +184,11 @@ class Tor {
         // string lets tor decide.
         this.country = String(this.config.country ?? DEFAULT_COUNTRY).trim().toLowerCase();
         this.binary = this.config.binary ? String(this.config.binary) : 'tor';
+        // The npm tor is used unless the config names another binary. It needs
+        // no root and no package manager, which is what a plain hosting gives.
+        this.bundle = this.config.bundle !== false;
+        this.source = null;
+        this.bundleTried = false;
         this.dataDir = this.config.dataDir
             ? path.resolve(ROOT, String(this.config.dataDir))
             : path.join(ROOT, 'data', 'tor');
@@ -147,7 +236,18 @@ class Tor {
     async start() {
         fs.mkdirSync(this.dataDir, { recursive: true });
         const torrcPath = path.join(this.dataDir, 'torrc');
-        const geoip = geoipPath(this.binary);
+
+        // A binary named in the config is the answer; otherwise the bundled
+        // one is preferred and a system tor is only the fallback.
+        const wantBundled = this.bundle && (!this.config.binary || this.binary === 'tor');
+        const bundled = wantBundled
+            ? prepareBundle({ dataDir: this.dataDir, platformInfo: this.platformInfo, log: this.log })
+            : null;
+        this.bundleTried = wantBundled;
+        const binary = bundled ? bundled.binary : this.binary;
+        const geoip = bundled ? bundled.geoip : geoipPath(this.binary);
+        this.source = bundled ? 'bundled' : 'system';
+
         fs.writeFileSync(torrcPath, torrcFor({
             host: this.host,
             port: this.port,
@@ -157,7 +257,17 @@ class Tor {
         }));
 
         let stderr = '';
-        const child = spawn(this.binary, ['-f', torrcPath], { stdio: ['ignore', 'ignore', 'pipe'] });
+        const child = spawn(binary, ['-f', torrcPath], {
+            stdio: ['ignore', 'ignore', 'pipe'],
+            env: bundled
+                ? {
+                    ...process.env,
+                    LD_LIBRARY_PATH: [bundled.binDir, process.env.LD_LIBRARY_PATH]
+                        .filter(Boolean)
+                        .join(path.delimiter)
+                }
+                : process.env
+        });
         this.child = child;
         child.stderr?.on('data', chunk => {
             stderr = `${stderr}${chunk}`.slice(-4000);
@@ -166,7 +276,10 @@ class Tor {
         const failed = new Promise((resolve, reject) => {
             child.once('error', error => {
                 this.child = null;
-                reject(new Error(error.code === 'ENOENT' ? `${this.binary} is not installed` : error.message));
+                const missing = this.bundleTried
+                    ? `no bundled tor for ${process.platform}/${process.arch} and ${this.binary} is not installed`
+                    : `${this.binary} is not installed`;
+                reject(new Error(error.code === 'ENOENT' ? missing : error.message));
             });
             child.once('exit', code => {
                 this.child = null;
@@ -184,6 +297,7 @@ class Tor {
             if (await portOpen({ host: this.host, port: this.port })) {
                 this.log?.info?.(
                     `tor is up on ${this.proxyUrl}` +
+                    (this.source === 'bundled' ? ' (bundled tor)' : '') +
                     (this.country ? ` (exit ${this.country.toUpperCase()} only)` : ' (any exit)')
                 );
                 return true;
@@ -246,6 +360,7 @@ class Tor {
         return {
             enabled: this.enabled,
             running: Boolean(this.child),
+            source: this.source,
             country: this.country,
             proxyUrl: this.proxyUrl,
             failure: this.failure
@@ -262,4 +377,12 @@ class Tor {
     }
 }
 
-module.exports = { Tor, torrcFor, portOpen, geoipPath, DEFAULT_PORT, DEFAULT_COUNTRY };
+module.exports = {
+    Tor,
+    torrcFor,
+    portOpen,
+    geoipPath,
+    prepareBundle,
+    DEFAULT_PORT,
+    DEFAULT_COUNTRY
+};
