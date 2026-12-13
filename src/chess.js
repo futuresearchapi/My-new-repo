@@ -63,11 +63,15 @@ const isNewHeadFormat = (version) => {
 
 const headBlock = (isWhite, type, version = null) => {
     const texture = HEADS[isWhite ? 'WHITE' : 'BLACK'][type];
-    const rotation = isWhite ? 8 : 0;
+    // Both players stand on the same side of the board, so every head faces
+    // them instead of one side looking at the back of its pieces.
+    const rotation = 0;
     if (isNewHeadFormat(version)) {
         return `player_head[rotation=${rotation},profile={properties:[{name:"textures",value:"${texture}"}]}]`;
     }
-    return `player_head[rotation=${rotation}]{profile:{properties:[{name:"textures",value:"${texture}"}]}}`;
+    // Before 1.20.5 a skull's owner is a block entity tag, and it has its own
+    // shape: the property is `Value` with a capital letter.
+    return `player_head[rotation=${rotation}]{SkullOwner:{Properties:{textures:[{Value:"${texture}"}]}}}`;
 };
 
 const same = (a, b) => Boolean(a && b && a.x === b.x && a.y === b.y);

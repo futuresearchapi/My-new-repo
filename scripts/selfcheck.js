@@ -1969,13 +1969,13 @@ async function main() {
         };
 
         await sit.execute(ctx);
-        assert.match(sent[0], /summon minecraft:interaction .*Tags:\["vbot_sit_steve"\]/);
-        assert.match(sent[1], /ride Steve mount @e\[type=minecraft:interaction,tag=vbot_sit_steve/);
+        assert.match(sent[0], /summon minecraft:armor_stand ~ ~-2 ~ .*NoGravity:1b,Invisible:1b,Tags:\["steve_sit"\]/);
+        assert.match(sent[1], /ride Steve mount @e\[type=minecraft:armor_stand,tag=steve_sit/);
 
         ctx.args = ['stop', 'Steve'];
         await sit.execute(ctx);
         assert.ok(sent.includes('ride Steve dismount'));
-        assert.ok(sent.some(command => command.includes('kill @e[type=minecraft:interaction,tag=vbot_sit_steve')));
+        assert.ok(sent.some(command => command.includes('kill @e[type=minecraft:armor_stand,tag=steve_sit')));
 
         sent.length = 0;
         ctx.args = [];
@@ -4617,11 +4617,7 @@ async function main() {
         const nicked = {
             ...fakeBot,
             online: new Map([['a', { name: 'a', uuid: offlineUuid('NickTester') }]]),
-            realNames: {
-                usable: true,
-                cached: () => 'NickTester',
-                resolve: async () => 'NickTester'
-            },
+            accountFor: () => 'NickTester',
             chat: text => replies.push(text)
         };
 
@@ -4728,6 +4724,34 @@ async function main() {
         assert.strictEqual(renamed.accountFor('c', account), 'NickTester', 'the stored account is still the fallback');
         permissions.grant('NickTester', LEVEL.TRUSTED, 'selfcheck');
         renamed.destroy();
+    });
+
+    await check('a uuid remembers the name it joined under and forgets it on leave', () => {
+        const account = offlineUuid('NickTester');
+        const named = new Bot({
+            server: { id: 'named', host: '127.0.0.1', port: 1, username: 'vbot', auth: 'offline' },
+            config,
+            store,
+            permissions,
+            registry: { dispatch: async () => {} },
+            logger
+        });
+
+        named.handlePlayerInfo({ entries: [{ uuid: account, name: 'NickTester' }] });
+        assert.strictEqual(named.sessionNames.get(account), 'NickTester', 'the join name is tied to the uuid');
+
+        // A nick changes only the name shown; the account stays the join name.
+        named.handlePlayerInfo({ entries: [{ uuid: account, name: 'nice_nick' }] });
+        assert.strictEqual(named.accountFor('nice_nick', account), 'NickTester', 'the nick answers as the join name');
+
+        // Un-nicking shows the join name again, so it is no longer a nick.
+        named.handlePlayerInfo({ entries: [{ uuid: account, name: 'NickTester' }] });
+        assert.strictEqual(named.accountFor('NickTester', account), 'NickTester');
+
+        // Leaving wipes the tie, so the next session starts fresh.
+        named.handlePlayerRemove({ players: [{ uuid: account }] });
+        assert.strictEqual(named.sessionNames.has(account), false, 'a leave drops the tie');
+        named.destroy();
     });
 
     await check('a session rank from the last run is dropped at startup', () => {

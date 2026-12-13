@@ -192,6 +192,10 @@ class Bot extends EventEmitter {
         // The name being hidden is remembered here, keyed by uuid, so the pair
         // can still be linked into a rename.
         this.pendingRenames = new Map();
+        // uuid -> the name it was first listed under in this session. The join
+        // name is the account name, so a nick or a /username change only alters
+        // what the player shows. Dropped when the player leaves.
+        this.sessionNames = new Map();
         // The first tab list of a session is everyone already online, not a set
         // of joins, so only entries after it are treated as arrivals.
         this.onlinePrimed = false;
@@ -624,6 +628,7 @@ class Bot extends EventEmitter {
             // A rename belongs to the session it happened in, like a rank.
             this.renames.clear();
             this.pendingRenames.clear();
+            this.sessionNames.clear();
             this.onlinePrimed = false;
             this.mailNotice?.destroy();
             if (this.scanTimer) clearInterval(this.scanTimer);
@@ -780,6 +785,9 @@ class Bot extends EventEmitter {
             }
         }
         for (const [name, uuid] of leaving) {
+            // The join name goes with the player: a later session ties the uuid
+            // to whatever name it joins under then.
+            if (uuid) this.sessionNames.delete(uuid);
             // A profile rename keeps a rename pointing at the old name, so an
             // old name that is still referenced must not be forgotten (nor its
             // rank cleared) just because the tab list dropped it.
@@ -920,6 +928,9 @@ class Bot extends EventEmitter {
             const previous = this.online.get(key);
             this.online.set(key, { name, uuid, gamemode: entry.gamemode ?? previous?.gamemode });
             this.listed.add(key);
+            // The name a uuid is first listed under is its account name for the
+            // session. A later nick never replaces it.
+            if (uuid && !this.sessionNames.has(uuid)) this.sessionNames.set(uuid, name);
             if (isNew) {
                 this.resolveStore(name, real => {
                     this.store.recordServer(real, this.id);
@@ -958,15 +969,13 @@ class Bot extends EventEmitter {
     // row of its own. The lookup is cached and best effort: when it cannot be
     // resolved (no nick, or the command is unavailable) the seen name is used.
     resolveStore(name, write) {
-        // Nothing can resolve without a ready core, so write straight away and
-        // keep the scan synchronous: no core means no /realname to ask.
-        if (!this.realNames?.usable || !name || this.core?.ready !== true) {
-            write(name);
-            return;
-        }
-        this.realNames.resolve(name)
-            .then(real => write(real || name))
-            .catch(() => write(name));
+        // The uuid the player is online with ties the name to their join name,
+        // so the write goes there and no server command runs.
+        const online = this.onlinePlayer(name);
+        const real = typeof this.accountFor === 'function'
+            ? this.accountFor(name, online?.uuid || null)
+            : name;
+        write(real || name);
     }
 
     // The name a player's uuid is known by. Extras' `/username` rewrites the
@@ -982,6 +991,8 @@ class Bot extends EventEmitter {
         const seen = String(name || '').trim();
         if (!seen) return name;
 
+        const id = normalizeUuid(uuid) || this.uuidFor(seen);
+
         let current = seen;
         const visited = new Set();
         for (let step = 0; step < 8; step++) {
@@ -994,7 +1005,11 @@ class Bot extends EventEmitter {
         }
         if (current.toLowerCase() !== seen.toLowerCase()) return current;
 
-        const id = normalizeUuid(uuid) || this.uuidFor(seen);
+        // The name the uuid joined under is the account name. This is what a
+        // nick hides, and it needs no server command to find.
+        const joined = id ? this.sessionNames.get(id) : null;
+        if (joined) return joined;
+
         if (!id) return name;
 
         // Prefer a name the nick resolver already settled on, so a display name
@@ -1035,10 +1050,6 @@ class Bot extends EventEmitter {
         for (const player of this.online.values()) {
             if (!player?.name) continue;
             if (String(player.name).toLowerCase() === wanted) return player;
-            const cached = typeof this.realNames?.cached === 'function'
-                ? this.realNames.cached(player.name)
-                : null;
-            if (cached && String(cached).toLowerCase() === wanted) return player;
             const account = this.accountFor(player.name, player.uuid);
             if (account && String(account).toLowerCase() === wanted) return player;
         }

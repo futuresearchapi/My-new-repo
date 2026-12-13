@@ -159,25 +159,6 @@ class CommandRegistry {
             if (bare && bare !== parsed.username) parsed = { ...parsed, username: bare };
         }
 
-        // A display name (EssentialsX nick) is not the account name: tellraw to
-        // the nick reaches nobody and a store lookup misses it. Resolve it lazily
-        // here, when the player actually runs a command, so a freshly set nick
-        // works on the very next command instead of waiting for a background
-        // scan or the cache to warm up. Skipped for raw dispatch (Discord /sudo).
-        if (!raw && parsed.username && bot.realNames) {
-            const seen = parsed.username;
-            let resolved = bot.realNames.cached(seen);
-            if (!resolved) {
-                try { resolved = await bot.realNames.resolve(seen); }
-                catch { resolved = seen; }
-            }
-            if (resolved && resolved !== seen) {
-                // Presence is keyed by the name the tab list shows (the nick), so
-                // keep it: only the name used for lookups and replies changes.
-                parsed = { ...parsed, username: resolved, seenName: seen };
-            }
-        }
-
         // A reply has to be addressed to a name the server can select. Extras'
         // `/username` rewrites the game profile, and the name it shows stops
         // being a player name (tellraw to it answers "player not found") while
@@ -356,11 +337,10 @@ class CommandRegistry {
             // The account name behind the seen name, when they differ (a nick,
             // or a profile renamed with Extras' `/username`).
             account: accountName || parsed.username,
-            // Display name -> real account name, through the server's /realname.
+            // Display name -> the name its uuid joined under. No server command.
             resolveName: async name => {
-                const real = bot.realNames ? await bot.realNames.resolve(name) : name;
-                if (real && String(real).toLowerCase() !== String(name).toLowerCase()) return real;
-                return typeof bot.accountFor === 'function' ? bot.accountFor(name) : real;
+                const real = typeof bot.accountFor === 'function' ? bot.accountFor(name) : name;
+                return real || name;
             },
             uuid: selfUuid,
             // The player who asked, as a selector: names break with a nick.

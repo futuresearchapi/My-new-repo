@@ -43,8 +43,13 @@ async function rotation(ctx, name) {
 }
 
 // The `minecraft:item_name` component of the item a player holds, or null.
+// The whole held stack is read, because a server may print a plain string or a
+// text component, and the name sits inside both.
 async function selectedItemName(ctx, name) {
-    const output = await dataOf(ctx, `data get entity ${name} SelectedItem.components.minecraft:item_name`);
+    const output = await dataOf(ctx, `data get entity ${name} SelectedItem`);
+    const named = /minecraft:item_name[^:]*:\s*(?:"([^"]*)"|\{[^{}]*"?text"?\s*:\s*"([^"]*)")/.exec(output);
+    if (named) return named[1] || named[2] || null;
+    // Older servers keep the name in the item's display name instead.
     const match = QUOTED.exec(output);
     return match ? match[1] : null;
 }

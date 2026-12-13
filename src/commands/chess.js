@@ -3,10 +3,12 @@
 // Chess, ported from HermitBot's ChessPlugin: `chess challenge <player>`,
 // `chess resign`, `chess enable` and `chess disable`.
 //
-// The board is built around the challenger. Clicks are read the reference's way:
-// each player is given a firework rocket with a token in its custom data, the
-// token changes every second, and the firework the player throws at a square is
-// matched by token and turned into a move.
+// The board is built on the ground in front of the challenger, from white and
+// black concrete with a head as every piece. A click is a thrown item: white
+// throws a firework rocket and black a snowball, so the item that lands on a
+// square says who clicked it. The reference put a token in the item's data, but
+// the server never sends that data of a projectile to other clients, so a token
+// can never be read here. The item type can.
 
 const playerdata = require('../playerdata');
 const { Board, Game } = require('../chess');
@@ -17,37 +19,22 @@ const games = new WeakMap();
 const disabled = new WeakMap();
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-function tokenIn(value, seen = new Set()) {
-    if (!value || typeof value !== 'object' || seen.has(value)) return null;
-    seen.add(value);
-    for (const [key, entry] of Object.entries(value)) {
-        if (key === 'hermit_token' || key === 'hermit_token_long') {
-            const number = Number(entry?.value ?? entry);
-            if (Number.isFinite(number)) return number;
-        }
-        const found = tokenIn(entry, seen);
-        if (found !== null) return found;
-    }
-    return null;
-}
-
-function fireworkId(bot) {
-    if (bot.chessFireworkId !== undefined) return bot.chessFireworkId;
+// The entity id of a thrown item, so the bot knows a sighting of it is a click.
+function projectileId(bot, name) {
+    const cache = bot.chessProjectileIds || (bot.chessProjectileIds = {});
+    if (name in cache) return cache[name];
     let id = null;
     try {
         const data = require('minecraft-data')(bot.client?.version || bot.version);
-        id = data.entitiesByName?.firework_rocket?.id ?? null;
-    } catch { /* no data, no fireworks */ }
-    bot.chessFireworkId = id;
+        id = data.entitiesByName?.[name]?.id ?? null;
+    } catch { /* no data, no clicks */ }
+    cache[name] = id;
     return id;
 }
 
-// Hands one player the interaction rocket. The token is what makes a click
-// theirs and nobody else's.
-function giveRocket(run, player, token) {
-    run(`minecraft:item replace entity ${player} weapon.offhand with `
-        + 'firework_rocket[custom_name={text:"HermitBot Interaction",italic:0,color:gray},'
-        + `fireworks={flight_duration:0},custom_data={hermit_token:${token}L},item_model="air"] 1`);
+// Hands one player the item they throw at a square.
+function giveItem(run, player, item) {
+    run(`minecraft:item replace entity ${player} weapon.offhand with ${item} 1`);
 }
 
 module.exports = {
@@ -102,7 +89,9 @@ module.exports = {
         if (!spot) return ctx.reply('Failed to get your position');
 
         const botPos = { x: spot.x, y: spot.y - 5, z: spot.z };
-        const origin = { x: spot.x - 4, y: spot.y - 1, z: spot.z - 4 };
+        // The board lies on the ground a few blocks in front of the player, so
+        // the pieces are in view instead of under their feet.
+        const origin = { x: spot.x - 4, y: spot.y - 1, z: spot.z - 10 };
 
         ctx.run(`tp ${bot.server?.username || bot.id} ${botPos.x} ${botPos.y} ${botPos.z}`);
 
@@ -137,46 +126,42 @@ module.exports = {
         game.setup();
         ctx.reply(`● ${ctx.username} ● vs ● ${opponent.name} ●`);
 
-        // The rockets, one token a second each, and the firework watcher.
+        // White throws a firework, black throws a snowball: the item that lands
+        // on a square tells the bot who clicked it.
         const players = [
-            { name: ctx.username, selector: ctx.self },
-            { name: opponent.name, selector: opponentSelector }
+            { name: ctx.username, selector: ctx.self, item: 'firework_rocket' },
+            { name: opponent.name, selector: opponentSelector, item: 'snowball' }
         ];
-        const tokens = new Map();
-        let running = true;
-        const rockets = setInterval(() => {
-            if (!running) return;
-            for (const player of players) {
-                const token = Math.floor(Math.random() * Number.MAX_SAFE_INTEGER);
-                tokens.set(token, player);
-                giveRocket(command => ctx.run(command), player.selector, token);
-            }
-        }, 1000);
-        rockets.unref?.();
+        ctx.reply('Throw the item in your offhand at a square to move. '
+            + `${players[0].name} throws a firework, ${players[1].name} throws a snowball.`);
 
+        let running = true;
+        const supply = setInterval(() => {
+            if (!running) return;
+            for (const player of players) giveItem(command => ctx.run(command), player.selector, player.item);
+        }, 1000);
+        supply.unref?.();
+
+        const seen = new Set();
         const watch = setInterval(() => {
             if (!running) return;
-            const id = fireworkId(bot);
-            if (id === null) return;
-            for (const entity of bot.entities?.ofType(id) || []) {
-                let matched = null;
-                for (const value of entity.metadata.values()) {
-                    const token = tokenIn(value);
-                    if (token !== null && tokens.has(token)) {
-                        matched = tokens.get(token);
-                        break;
+            for (const player of players) {
+                const id = projectileId(bot, player.item);
+                if (id === null) continue;
+                for (const entity of bot.entities?.ofType(id) || []) {
+                    if (seen.has(entity.id)) continue;
+                    const x = Math.floor(entity.x);
+                    const y = Math.floor(entity.z);
+                    // A throw that misses the board is not a click.
+                    if (x < origin.x || x > origin.x + 7 || y < origin.z || y > origin.z + 7) continue;
+                    seen.add(entity.id);
+                    ctx.run(`kill @e[type=${player.item},x=${entity.x},y=${entity.y},z=${entity.z},distance=..2]`);
+                    const interaction = game.interactions.find(entry => entry.player.name === player.name);
+                    try {
+                        interaction?.run({ x, y });
+                    } catch (error) {
+                        ctx.logger?.debug?.(`chess click failed: ${error.message}`);
                     }
-                }
-                if (!matched) continue;
-                for (const [key, player] of tokens) {
-                    if (player === matched) tokens.delete(key);
-                }
-                ctx.run(`minecraft:kill ${entity.uuid || entity.id}`);
-                const interaction = game.interactions.find(entry => entry.player.name === matched.name);
-                try {
-                    interaction?.run({ x: Math.floor(entity.x), y: Math.floor(entity.y), z: Math.floor(entity.z) });
-                } catch (error) {
-                    ctx.logger?.debug?.(`chess click failed: ${error.message}`);
                 }
             }
         }, 100);
@@ -194,10 +179,11 @@ module.exports = {
             }
         } finally {
             running = false;
-            clearInterval(rockets);
+            clearInterval(supply);
             clearInterval(watch);
             games.delete(bot);
             ctx.run('kill @e[type=firework_rocket]');
+            ctx.run('kill @e[type=snowball]');
             // Keep the board in the world for a bit, as the reference does.
             await sleep(5000);
         }

@@ -227,7 +227,7 @@ function defaults() {
         // Persistent per-server command loops (cloop).
         cloops: {
             enabled: true,
-            minIntervalMs: 100
+            minIntervalMs: 0
         },
         // The weather command asks weatherapi.com; the key is the operator's
         // own and is not in the repository.
