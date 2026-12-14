@@ -27,7 +27,8 @@ const COLOR = {
 // One line starts here: the same marker on every list, so the pages read as
 // one block instead of loose sentences.
 function marker() {
-    return { text: '» ', color: COLOR.marker };
+    // No colour: the marker keeps the chat font colour.
+    return { text: '» ' };
 }
 
 function label(text) {
