@@ -1,6 +1,7 @@
 'use strict';
 
 const { levelName } = require('../permissions');
+const { icon } = require('../icons');
 
 module.exports = {
     name: 'core',
@@ -19,7 +20,11 @@ module.exports = {
         const first = String(ctx.args[0] || 'status').toLowerCase();
 
         if (first === 'status' || !ctx.argString) {
-            ctx.reply(core.miniStatusParts());
+            ctx.reply([
+                icon(core.ready ? 'core' : 'warn', ctx.bot?.client?.version),
+                { text: ' ' },
+                ...core.miniStatusParts()
+            ]);
             return;
         }
 
@@ -30,9 +35,9 @@ module.exports = {
         }
 
         if (first === 'refill') {
-            // Chat only: the fill goes out as a command line, never through a
-            // block. Forced, so it runs even while another refill is settling.
-            const started = core.refill('command', { chatOnly: true, force: true });
+            // Forced, so it runs even while another refill is settling. It goes
+            // through a block, or as chat only when the config allows that.
+            const started = core.refill('command', { force: true });
             ctx.reply(started ? 'Refilling the core.' : 'Core refill is disabled or the area is not placed.');
             return;
         }

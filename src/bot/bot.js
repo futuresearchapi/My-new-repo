@@ -1279,7 +1279,10 @@ class Bot extends EventEmitter {
         setTimeout(() => {
             if (this.state !== 'ready') return;
             this.log.info(`setting chat prefix to ${tag}`);
-            this.sendChat(`/prefix ${tag}`);
+            // A core block, never a chat line: a server can kick a client that
+            // types a command into chat.
+            if (this.core?.ready && this.core.run(`prefix ${tag}`)) return;
+            this.log.debug('the core is not ready, so the chat prefix was not set');
         }, 1200).unref?.();
     }
 

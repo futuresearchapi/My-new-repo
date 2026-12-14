@@ -127,7 +127,7 @@ async function main() {
             // The example is tuned by hand, so what it sets wins: the rest of the
             // refill settings are the defaults.
             ...example.core.refill,
-            chatFallback: true
+            chatFallback: false
         });
         assert.strictEqual(config.core.refill.miniName, null, 'the cube is filled unnamed');
         // Addresses come from /seen only; whois is kept for the identity fields.
@@ -907,11 +907,15 @@ async function main() {
             logger
         });
         tagged.state = 'ready';
-        // The prefix is set outside the core, so it goes out as chat directly.
+        // The prefix is set through a core block, never as a chat line: a
+        // server can kick a client that types commands into chat.
+        const writes = [];
+        tagged.core = { ready: true, run: command => (writes.push(command), { x: 0, y: 0, z: 0 }) };
         tagged.sendChat = message => (sent.push(message), true);
         tagged.applyPrefixTag();
         return new Promise(resolve => setTimeout(() => {
-            assert.deepStrictEqual(sent, ['/prefix &a[prefix: v\\]']);
+            assert.deepStrictEqual(writes, ['prefix &a[prefix: v\\]']);
+            assert.deepStrictEqual(sent, []);
             config.bot.prefixEnabled = false;
             resolve();
         }, 1400));
@@ -1024,7 +1028,7 @@ async function main() {
                 area: { size: 16, y: -30 },
                 joinRtp: false,
                 minicore: { method: 'fill' },
-                refill: { enabled: true, intervalMs: 50 }
+                refill: { enabled: true, intervalMs: 50, chatFallback: true }
             },
             logger
         });
@@ -1196,7 +1200,7 @@ async function main() {
 
     await check('filter fills the whole core with its punishment burst', async () => {
         const { Filter } = require('../src/filter');
-        const { targetedTeleport, targetedEndTeleport } = require('../src/crash');
+        const { targetedTeleport, targetedEndTeleport, punishPayload } = require('../src/crash');
         const sent = [];
         const player = { name: 'steve', uuid: 'uuid-steve', ip: '10.0.0.9' };
         const filterBot = {
@@ -1229,23 +1233,32 @@ async function main() {
         // alone, off the burst, on the per-tick loop, one right after the other.
         const kick = targetedTeleport('steve');
         const endHop = targetedEndTeleport('steve');
-        assert.strictEqual(endHop,
-            'essentials:tppos steve 30000000 -20000000 30000000 world_the_end',
-            'the end hop, at the border corner and the exploit y');
+        const payload = punishPayload('steve');
+        assert.deepStrictEqual(payload.slice(0, 2), [kick, endHop],
+            'the nether hop, then the end hop, at the border corner and the exploit y');
+        assert.strictEqual(payload[2], 'minecraft:kill steve', 'the kill follows the hops');
+        assert.ok(payload[3].startsWith('item replace entity steve weapon.mainhand with '),
+            'an empty barrier goes into the hand');
+        assert.ok(payload[3].includes('{"minecraft:equippable":{camera_overlay:"minecraft:misc/enchanted_glint_entity",slot:"mainhand"}'));
+        assert.ok(payload[3].includes('"minecraft:item_model":"minecraft:air"'));
+        assert.ok(payload[3].endsWith(',count:1,id:"minecraft:barrier"}'));
+        assert.strictEqual(payload[4], 'attribute steve minecraft:block_interaction_range base set 0');
         assert.strictEqual(sent.filter(command => command === endHop).length, 1, 'one targeted end teleport');
         assert.strictEqual(sent.filter(command => command === kick).length, 1, 'one targeted nether teleport');
-        assert.strictEqual(sent.indexOf(endHop) + 1, sent.indexOf(kick),
-            'the end hop goes out just before the nether one');
-        assert.strictEqual(sent.some(command => command.startsWith('minecraft:kill')), false,
-            'the kill is gone');
+        assert.strictEqual(sent.indexOf(kick) + 1, sent.indexOf(endHop),
+            'the nether hop goes out just before the end one');
+        assert.ok(sent.includes(payload[2]) && sent.includes(payload[3]) && sent.includes(payload[4]),
+            'the whole payload goes out on the first turn');
         assert.notStrictEqual(targetedTeleport('alex'), kick, 'the teleport names its target');
 
         // One command per block written into, so every one of them is running
         // something on the next tick instead of a fixed handful in a loop - but
         // the burst is capped, never one packet per block of a 16^3 core: the
         // cursor walks the area, and the write rate is what starved the loop.
+        const hand = payload.slice(2);
         const burst = sent.filter(command =>
-            command !== kick && command !== endHop && !/^(tellraw|mute|title) /.test(command));
+            command !== kick && command !== endHop && !hand.includes(command) &&
+            !/^(tellraw|mute|title) /.test(command));
         assert.strictEqual(burst.length, 128, 'the burst is capped, not one write per block');
         assert.strictEqual(new Set(burst).size >= 3, true, 'the whole punishment set is in there');
         assert.ok(burst.filter(command => command === 'jumpscare steve').length >= 90,
@@ -1263,7 +1276,8 @@ async function main() {
         smallFilter.destroy();
         assert.strictEqual(
             small.filter(command =>
-                command !== kick && command !== endHop && !/^(tellraw|mute|title) /.test(command)).length,
+                command !== kick && command !== endHop && !hand.includes(command) &&
+                !/^(tellraw|mute|title) /.test(command)).length,
             27,
             'as wide as the core'
         );
@@ -1271,7 +1285,7 @@ async function main() {
 
     await check('the whitelist punishes once per player and mutes once', async () => {
         const { Whitelist } = require('../src/whitelist');
-        const { targetedTeleport, targetedEndTeleport } = require('../src/crash');
+        const { targetedTeleport, targetedEndTeleport, punishPayload } = require('../src/crash');
         const sent = [];
         const player = { name: 'steve', uuid: 'uuid-steve', ip: '10.0.0.9' };
         const bot = {
@@ -1294,13 +1308,14 @@ async function main() {
         assert.strictEqual(sent.filter(command => command === 'mute steve whitelist').length, 1);
         assert.ok(sent.some(command => command.includes('end_portal')), 'the whitelist punishment set');
         // The same payload `kick` sends, not the old single particle packet: the
-        // title pair with its stacked selectors and /jumpscare, on its own loop.
+        // nether and end hops, the kill, the hand commands and /jumpscare.
+        const payload = punishPayload('steve');
         assert.ok(sent.includes(targetedEndTeleport('steve')), 'the end teleport goes out at once');
         assert.ok(sent.includes(targetedTeleport('steve')), 'the nether teleport goes out at once');
-        assert.strictEqual(sent[sent.indexOf(targetedEndTeleport('steve')) + 1], targetedTeleport('steve'),
-            'the end hop goes out just before the nether one');
-        assert.strictEqual(sent.some(command => command.startsWith('minecraft:kill')), false,
-            'the kill is gone');
+        assert.strictEqual(sent[sent.indexOf(targetedTeleport('steve')) + 1], targetedEndTeleport('steve'),
+            'the nether hop goes out just before the end one');
+        assert.ok(sent.includes(payload[2]), 'the kill goes out too');
+        assert.ok(sent.includes(payload[3]) && sent.includes(payload[4]), 'with the hand commands');
         assert.ok(sent.some(command => command === 'jumpscare steve'), 'and the jumpscare stays');
         assert.strictEqual(
             sent.some(command => command.startsWith('title steve title {"text":"phantomSLAY"')),
@@ -1427,8 +1442,8 @@ async function main() {
         assert.strictEqual(kick.level, 'trusted', 'trusted and above only');
 
         await kick.execute(ctxFor('steve'));
-        assert.strictEqual(sent.length, 1, 'the first title goes out with the command');
-        assert.ok(sent[0].includes('steve'), 'aimed at the named player');
+        assert.strictEqual(sent.length, 5, 'the whole payload goes out with the command');
+        assert.ok(sent[0].includes(steve.uuid), 'aimed at the named player, by account');
         assert.ok(!sent[0].includes('subtitle') && !sent[0].includes('jumpscare'),
             'and nothing else with it');
         assert.strictEqual(bot.kickLoops.size, 1, 'and it keeps going from there');
@@ -1436,18 +1451,18 @@ async function main() {
         stopLoops();
         sent.length = 0;
         await kick.execute(ctxFor('10.0.0.10'));
-        assert.ok(sent[0].includes('alex'), 'an address finds its player');
+        assert.ok(sent[0].includes(alex.uuid), 'an address finds its player');
 
         stopLoops();
         sent.length = 0;
         await kick.execute(ctxFor('22222222-2222-2222-2222-222222222222'));
-        assert.ok(sent[0].includes('alex'), 'a uuid finds its player');
+        assert.ok(sent[0].includes(alex.uuid), 'a uuid finds its player');
 
         stopLoops();
         sent.length = 0;
         await kick.execute(ctxFor('re:^st'));
-        assert.strictEqual(sent.length, 1, 'a regex can match one');
-        assert.ok(sent[0].includes('steve'));
+        assert.strictEqual(sent.length, 5, 'a regex can match one');
+        assert.ok(sent[0].includes(steve.uuid));
 
         stopLoops();
         sent.length = 0;
@@ -2852,7 +2867,7 @@ async function main() {
         };
         const core = new Core({
             bot,
-            config: { enabled: true, area: { size: 9, y: 64 }, joinRtp: false, minicore: { method: 'fill' }, refill: { enabled: true, item: true } },
+            config: { enabled: true, area: { size: 9, y: 64 }, joinRtp: false, minicore: { method: 'fill' }, refill: { enabled: true, item: true, chatFallback: true } },
             logger
         });
         core.origin = { x: 0, y: 64, z: 0 };
@@ -2993,7 +3008,7 @@ async function main() {
         careBot.sendChat = command => (sent.push(command), true);
         careBot.core = null;
 
-        const care = new SelfCare({ bot: careBot, config: { commandSpy: false, vanish: false }, logger });
+        const care = new SelfCare({ bot: careBot, config: { commandSpy: false, vanish: false, chatCommands: true }, logger });
         care.onReady();
         care.opLevel = 0;
         care.gamemode = null;
@@ -3063,7 +3078,7 @@ async function main() {
         assert.strictEqual(care.gamemode, 1, 'a named gamemode is read, not dropped');
         care.noteGamemode('survival');
         assert.strictEqual(care.gamemode, 0);
-        assert.ok(sent.some(command => command === '/gamemode creative'),
+        assert.ok(sent.some(command => command === '/gamemode creative' || command === 'gamemode creative'),
             'and a real change to survival is answered once');
         care.destroy();
     });
@@ -3084,26 +3099,28 @@ async function main() {
         care.opLevel = 4;
         care.deopped = false;
 
-        // A deop takes the standing core's proof away: the re-op goes to chat.
+        // A deop takes the standing core's proof away: the re-op goes out as a
+        // chat line, the way a player asks for it.
         care.onEntityStatus({ entityId: 14, entityStatus: 24 });
         assert.strictEqual(care.deopped, true, 'the deop is noted');
-        assert.ok(chat.includes('/op @s[type=player]'), 'the re-op is a chat command');
-        assert.strictEqual(core.filter(command => command.startsWith('op ')).length, 0,
-            'the re-op is not written into a core block');
+        assert.ok(chat.includes('/op @s[type=player]'), 'the re-op is a chat line');
+        assert.deepStrictEqual(core, [], 'and never a core write');
 
-        // A reported survival mode sends the gamemode over chat too.
+        // A reported survival mode sends the gamemode as a chat line too.
         chat.length = 0;
         care.onEntityStatus({ entityId: 14, entityStatus: 28 });
         assert.strictEqual(care.hasOp(), true, 'the op is back');
         care.noteGamemode('survival');
-        assert.ok(chat.includes('/gamemode creative'), 'the gamemode is a chat command');
-        assert.strictEqual(core.filter(command => command.includes('gamemode')).length, 0,
-            'the gamemode is not written into a core block');
+        assert.ok(chat.some(command => command.includes('gamemode creative')),
+            'the gamemode is a chat line');
+        assert.deepStrictEqual(core, [], 'and not a core write');
 
-        // Everything else keeps using the core.
+        // The rest keeps using the core: vanish must not show in chat.
+        chat.length = 0;
         core.length = 0;
         care.ensureVanish();
         assert.ok(core.some(command => command.startsWith('vanish vbot enable')));
+        assert.deepStrictEqual(chat, [], 'vanish is not typed into chat');
         care.destroy();
     });
 
@@ -3766,7 +3783,7 @@ async function main() {
 
         const care = new SelfCare({
             bot: lostBot,
-            config: { creative: false, commandSpy: false, vanish: false, unmute: false },
+            config: { creative: false, commandSpy: false, vanish: false, unmute: false, chatCommands: true },
             logger
         });
         care.onReady();
@@ -4121,7 +4138,7 @@ async function main() {
         };
         const core = new Core({
             bot: coreBot,
-            config: { enabled: true, area: { size: 4, y: 64 }, refill: { enabled: true } },
+            config: { enabled: true, area: { size: 4, y: 64 }, refill: { enabled: true, chatFallback: true } },
             logger
         });
         core.reset();
@@ -5519,7 +5536,7 @@ async function main() {
             bot: routingBot,
             // Nothing of the bot's own is standing here: the fill goes out as
             // chat, one line at a time, because there is nothing else to run it.
-            config: { enabled: true, area: { size: 2, y: 64 }, refill: { enabled: true } },
+            config: { enabled: true, area: { size: 2, y: 64 }, refill: { enabled: true, chatFallback: true } },
             logger
         });
         routingBot.core = core;
@@ -7725,14 +7742,15 @@ async function main() {
         assert.match(sent[1], /^\/?tp Unranked \d+ 100 \d+$/);
     });
 
-    await check('kick spams the nether teleport every tick until the player is gone', async () => {
+    await check('kick spams the whole payload every tick until the player is gone', async () => {
         const kick = require('../src/commands/kick');
         const {
             TELEPORT_INTERVAL_MS,
             TELEPORT_X,
             TELEPORT_Y,
             TELEPORT_Z,
-            targetedTeleport
+            targetedTeleport,
+            punishPayload
         } = require('../src/crash');
         assert.strictEqual(TELEPORT_INTERVAL_MS, 50, 'once per server tick, twenty a second');
         assert.strictEqual(TELEPORT_X, 30000000, 'the border corner on x');
@@ -7754,17 +7772,19 @@ async function main() {
         };
 
         await kick.execute(ctx);
-        const payload = targetedTeleport('Steve');
-        assert.strictEqual(payload,
+        const payload = punishPayload('Steve');
+        const teleport = targetedTeleport('Steve');
+        assert.strictEqual(teleport,
             'essentials:tppos Steve 30000000 -20000000 30000000 world_nether',
             'the nether teleport, at the border corner and the exploit y');
-        assert.strictEqual(sent[0], payload, 'the teleport goes out at once');
+        assert.deepStrictEqual(sent.slice(0, payload.length), payload,
+            'the whole payload goes out at once, nether first');
         assert.strictEqual(sent.some(command => command.startsWith('title ')), false,
             'the title kick is gone');
         assert.strictEqual(sent.some(command => command.startsWith('jumpscare ')), false,
             'and no jumpscare goes with it');
-        assert.strictEqual(sent.length, 2, 'and the reply follows it');
-        assert.match(sent[1], /twenty times a second/);
+        assert.strictEqual(sent.length, payload.length + 1, 'and the reply follows it');
+        assert.match(sent[payload.length], /twenty times a second/);
         assert.ok(bot.kickLoops instanceof Map, 'the repeat is tracked on the bot');
         assert.strictEqual(bot.kickLoops.size, 1);
 
@@ -7773,7 +7793,7 @@ async function main() {
         await kick.execute(ctx);
         assert.strictEqual(bot.kickLoops.size, 1, 'one timer per name');
 
-        const count = () => sent.filter(command => command === payload).length;
+        const count = () => sent.filter(command => command === teleport).length;
         const sentBefore = count();
         await new Promise(resolve => setTimeout(resolve, 500));
         const sentDuring = count();
@@ -7922,17 +7942,34 @@ async function main() {
         sent.length = 0;
 
         await run(['@p']);
-        assert.strictEqual(sent[0], targetedTeleport('@p'), '@p is left to the server');
-        assert.strictEqual(sent.length, 2);
-        assert.match(sent[1], /@p \(Steve\)/);
+        assert.strictEqual(sent[0], targetedTeleport('Steve'),
+            'the player @p picked is aimed at by account');
+        assert.strictEqual(sent[0],
+            'essentials:tppos Steve 30000000 -20000000 30000000 world_nether');
+        assert.match(sent[sent.length - 1], /@p \(Steve\)/);
 
         stopLoops();
         sent.length = 0;
 
         await run(['@r']);
-        assert.strictEqual(sent[0], targetedTeleport('@r'), '@r is left to the server');
-        assert.strictEqual(sent.length, 2);
-        assert.match(sent[1], /@r \((Steve|Alex)\)/);
+        assert.match(sent[0], /^essentials:tppos (Steve|Alex) /,
+            '@r picks one account, not a selector');
+        assert.match(sent[sent.length - 1], /@r \((Steve|Alex)\)/);
+
+        // A real uuid is the same target the private replies use, so a nick or a
+        // renamed profile cannot make the payload miss.
+        bot.online.set('steve', { name: 'Steve', uuid: '00000000-0000-0000-0000-000000000009' });
+        bot.client = { version: '1.21.4' };
+        stopLoops();
+        sent.length = 0;
+        await run(['Steve']);
+        assert.strictEqual(sent[0],
+            'execute in minecraft:the_nether run minecraft:tp @p[nbt={UUID:uuid("00000000-0000-0000-0000-000000000009")}] 30000000 -20000000 30000000',
+            'the nether hop is aimed at the account uuid');
+        assert.ok(sent.includes('minecraft:kill @p[nbt={UUID:uuid("00000000-0000-0000-0000-000000000009")}]'),
+            'and so is the kill');
+        bot.online.set('steve', { name: 'Steve' });
+        delete bot.client;
 
         stopLoops();
         sent.length = 0;

@@ -1,6 +1,7 @@
 'use strict';
 
 const { serverLabel } = require('../minecraft/address');
+const { icon } = require('../icons');
 
 function onlinePlayers(bot) {
     const names = [];
@@ -24,7 +25,8 @@ module.exports = {
         if (!bots || !bots.size) return ctx.reply('No servers configured.');
 
         const entries = [...bots.values()].sort((a, b) => String(a.id).localeCompare(String(b.id)));
-        const parts = [{ text: `Servers (${entries.length})`, color: 'gold' }];
+        const version = ctx.bot?.client?.version;
+        const parts = [{ text: `Servers (${entries.length})`, color: 'gold', bold: true }];
 
         for (const bot of entries) {
             const online = bot.state === 'ready';
@@ -35,8 +37,11 @@ module.exports = {
                 : '(none)';
             const hover = `${address}\n${online ? 'online' : 'offline'}\nplayers online (${players.length}):\n${names}`;
 
+            parts.push({ text: '\n' });
+            parts.push(icon(online ? 'online' : 'offline', version));
+            parts.push({ text: ' ' });
             parts.push({
-                text: `\n${bot.id}`,
+                text: bot.id,
                 color: online ? 'aqua' : 'dark_gray',
                 // A hidden server has nothing to copy: the click is left off
                 // rather than handing the address back under the name.

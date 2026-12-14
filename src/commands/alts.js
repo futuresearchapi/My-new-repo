@@ -132,7 +132,7 @@ async function byPlayer(ctx, player, askedPage = 1) {
     const page = clampPage(askedPage, pages);
 
     const parts = [
-        { text: 'alts ', color: 'gold' },
+        { text: 'alts ', color: 'gold', bold: true },
         { text: player, color: 'white', hover: nameHover(ctx.bot, player, `Show the addresses of ${player}`) },
         {
             text: ips.length

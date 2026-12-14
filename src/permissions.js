@@ -30,9 +30,12 @@ class Permissions {
         this.logger = logger;
     }
 
-    // Highest of: configured lists, stored grant. A name or a uuid can appear in
-    // the config lists; stored grants are matched by uuid first, so a player who
-    // renames keeps their rank.
+    // Highest of: configured lists, stored grant.
+    //
+    // The account is the uuid, never the name on the chat line. Extras'
+    // `/username` gives a player any name they like while the uuid stays their
+    // own, so a name from a config list only counts when the stored row for that
+    // name carries the same uuid. Anyone who copies a name keeps their own rank.
     levelFor({ name, uuid } = {}) {
         const key = String(name || '').toLowerCase();
         const id = normalizeUuid(uuid);
@@ -42,18 +45,36 @@ class Permissions {
             const list = Array.isArray(this.config[rank]) ? this.config[rank] : [];
             const hit = list.some(entry => {
                 const value = String(entry);
-                if (value.toLowerCase() === key) return true;
-                return id !== null && normalizeUuid(value) === id;
+                const entryId = normalizeUuid(value);
+                if (entryId) return id !== null && entryId === id;
+                if (id !== null) {
+                    // A name stands for the account that name belongs to. With no
+                    // row for the name, there is no account to compare against,
+                    // and the name is all the config ever had.
+                    const row = this.store?.getPlayer(value);
+                    if (!row) return value.toLowerCase() === key;
+                    return normalizeUuid(row.uuid) === id;
+                }
+                return value.toLowerCase() === key;
             });
             if (hit) level = Math.max(level, parseLevel(rank));
         }
 
-        const byName = this.store?.getUser(name);
-        if (byName) level = Math.max(level, parseLevel(byName.level) ?? LEVEL.PUBLIC);
-
         if (id) {
             const byUuid = this.store?.getUserByUUID(id);
             if (byUuid) level = Math.max(level, parseLevel(byUuid.level) ?? LEVEL.PUBLIC);
+            else {
+                // A grant stored before the account uuid was known.
+                const legacy = this.store?.getUser(name);
+                if (legacy && !normalizeUuid(legacy.uuid)) {
+                    level = Math.max(level, parseLevel(legacy.level) ?? LEVEL.PUBLIC);
+                }
+            }
+        } else {
+            // No uuid at all: the name is the only key left, and only for a
+            // server that cannot tell the account apart.
+            const byName = this.store?.getUser(name);
+            if (byName) level = Math.max(level, parseLevel(byName.level) ?? LEVEL.PUBLIC);
         }
 
         return level;

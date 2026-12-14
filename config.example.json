@@ -54,7 +54,8 @@
     "historyMessages": 20
   },
   "selfCare": {
-    "vanish": true
+    "vanish": true,
+    "chatCommands": true
   },
   "permissions": {
     "keys": {

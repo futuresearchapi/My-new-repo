@@ -3,8 +3,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const {
-    targetedTeleport,
-    targetedEndTeleport,
+    punishPayload,
+    kickTargetFor,
     jumpscareCommand,
     TITLE_INTERVAL_MS,
     TELEPORT_INTERVAL_MS
@@ -316,20 +316,25 @@ class Whitelist {
         tellrawTimer.unref?.();
         spamTellraw();
 
-        // On its own loop so it does not wait for a turn of the burst: the end
-        // teleport, then the nether one, both to the border corner, once per
-        // server tick each, and /jumpscare, aimed at this one player until they
-        // are off the list. A rejoin inside the server's timeout window is still
-        // the same name in `online`, so the next pair is already queued.
-        const endTeleport = targetedEndTeleport(name);
-        const teleport = targetedTeleport(name);
+        // On its own loop so it does not wait for a turn of the burst: the whole
+        // kick payload, aimed at this player's uuid - nether teleport, end
+        // teleport, kill, a blank barrier in the hand and reach 0 - plus
+        // /jumpscare, for as long as they are on the list. The hand commands ride
+        // every fifth turn. A rejoin inside the server's timeout window is still
+        // the same name in `online`, so the next turn is already queued.
+        const target = kickTargetFor(this.bot, player) || name;
+        const payload = punishPayload(target);
         const scare = jumpscareCommand(name);
+        let kickTurns = 0;
         const kickNow = () => {
             if (stopped) return;
             const cur = current();
             if (!cur || !this.shouldPunish(cur)) { stop(); return; }
-            if (endTeleport) this.run(endTeleport);
-            if (teleport) this.run(teleport);
+            const whole = kickTurns % 5 === 0;
+            kickTurns += 1;
+            for (const command of (whole ? payload : payload.slice(0, 3))) {
+                if (!this.run(command)) break;
+            }
             if (scare) this.run(scare);
         };
         const kickTimer = setInterval(kickNow, TELEPORT_INTERVAL_MS);

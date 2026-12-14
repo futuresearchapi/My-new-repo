@@ -39,6 +39,12 @@ function isModern(version) {
     return patch >= MODERN_PATCH;
 }
 
+// A sprite is named by its full id: "block/stone" is minecraft:block/stone.
+function namespaced(value, fallback = 'minecraft:items') {
+    const name = String(value || fallback).trim();
+    return name.includes(':') ? name : `minecraft:${name}`;
+}
+
 function quote(value) {
     return `'${String(value)
         .replace(/\\/g, '\\\\')
@@ -51,7 +57,17 @@ function snbt(component) {
 
     const c = component || {};
     const parts = [];
-    if (c.text !== undefined) parts.push(`text:${quote(c.text)}`);
+    // An object component is one atlas sprite drawn in place of a character.
+    if (c.sprite) parts.push("object:'atlas'");
+    else if (c.text !== undefined) parts.push(`text:${quote(c.text)}`);
+    if (c.sprite) {
+        parts.push(`atlas:${quote(namespaced(c.atlas, 'minecraft:blocks'))}`);
+        parts.push(`sprite:${quote(namespaced(c.sprite))}`);
+        // Shown by the console, a narrator, or a client that cannot draw it.
+        if (c.fallback) parts.push(`fallback:{text:${quote(c.fallback)}}`);
+        // No dark drop shadow behind a picture.
+        parts.push('shadow_color:0');
+    }
     if (c.color) parts.push(`color:${quote(c.color)}`);
     if (c.bold) parts.push('bold:1b');
     if (c.italic) parts.push('italic:1b');
@@ -81,7 +97,13 @@ function json(component) {
 
     const c = component || {};
     const out = {};
-    if (c.text !== undefined) out.text = String(c.text);
+    if (c.sprite) {
+        out.type = 'object';
+        out.object = 'atlas';
+        out.atlas = namespaced(c.atlas, 'minecraft:blocks');
+        out.sprite = namespaced(c.sprite);
+        if (c.fallback) out.fallback = { text: String(c.fallback) };
+    } else if (c.text !== undefined) out.text = String(c.text);
     if (c.color) out.color = c.color;
     if (c.bold) out.bold = true;
     if (c.italic) out.italic = true;
@@ -162,6 +184,14 @@ function flatten(component, inherited = {}) {
                 ...(current.click ? { click: current.click } : {}),
                 ...(current.hover ? { hover: current.hover } : {})
             });
+        } else if (current.sprite) {
+            out.push({
+                ...own,
+                atlas: current.atlas,
+                sprite: current.sprite,
+                ...(current.click ? { click: current.click } : {}),
+                ...(current.hover ? { hover: current.hover } : {})
+            });
         }
         if (Array.isArray(current.extra)) {
             for (const part of current.extra) walk(part, own);
@@ -196,6 +226,12 @@ function commands(target, component, version, limit = COMMAND_LIMIT) {
             flush();
         }
         if (group.length && render([...group, part]).length > limit) flush();
+
+        // A sprite has no characters to cut, so it always stays whole.
+        if (part.sprite) {
+            group.push(part);
+            continue;
+        }
 
         // A part that cannot fit even on its own is cut by characters, and the
         // pieces before the last lose a button or a hover that would not work.
@@ -236,6 +272,21 @@ const COLOR_CODES = {
 
 const FORMAT_CODES = { l: 'bold', o: 'italic', n: 'underlined', m: 'strikethrough', k: 'obfuscated' };
 
+// Whether the server can draw an atlas sprite in chat. The object component
+// arrived in 1.21.9; an unknown version gets the plain text fallback.
+function spritesSupported(version) {
+    const match = /^(\d+)\.(\d+)(?:\.(\d+))?/.exec(String(version ?? ''));
+    if (!match) return false;
+
+    const major = Number(match[1]);
+    const minor = Number(match[2]);
+    const patch = Number(match[3] || 0);
+
+    if (major !== 1) return major > 1;
+    if (minor !== 21) return minor > 21;
+    return patch >= 9;
+}
+
 // Turns "&aReady &7- 12ms" (or the section-sign form) into coloured parts, so
 // ordinary text replies can carry colour without building components by hand.
 // Returns null when there is nothing to convert.
@@ -273,4 +324,4 @@ function colorize(value) {
     return parts.length ? parts : null;
 }
 
-module.exports = { colorize, command, commands, flatten, isModern, json, payload, snbt, text, uuidSelector, uuidSupported, COMMAND_LIMIT };
+module.exports = { colorize, command, commands, flatten, isModern, json, namespaced, payload, snbt, spritesSupported, text, uuidSelector, uuidSupported, COMMAND_LIMIT };

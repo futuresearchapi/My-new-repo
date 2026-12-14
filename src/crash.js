@@ -1,5 +1,7 @@
 'use strict';
 
+const { uuidSelector, uuidSupported } = require('./minecraft/tellraw');
+
 // Shared by the two crash commands: `crashchest` builds the block, and
 // `servercrash scoreboard` points a sidebar display name at it. `servercrash
 // destroy` builds the same chest and then breaks it with setblock's destroy
@@ -108,6 +110,44 @@ function targetedEndTeleport(name) {
     const target = String(name || '').trim();
     if (!target) return null;
     return tpposCommand(target, END_WORLD, 'the_end');
+}
+
+// The same target the private replies use: `@p[nbt={UUID:uuid("...")}]`. A name
+// can be a nick or a renamed profile, and a command sent to that name reaches
+// nobody; the account uuid never changes. A value that is not a uuid, or a
+// server too old for `uuid()`, keeps the name it was given.
+const BARE_UUID = /^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/i;
+
+function kickTargetFor(bot, player) {
+    const name = String(player?.name || player?.username || player || '').trim();
+    const uuid = String(player?.uuid || '').trim();
+    if (!uuid || !BARE_UUID.test(uuid)) return name || null;
+    const version = bot?.client?.version || bot?.version || null;
+    if (version && !uuidSupported(version)) return name || null;
+    return uuidSelector(uuid);
+}
+
+// One turn of the kick payload: the nether teleport, the end teleport, a kill,
+// an empty barrier in the mainhand and reach set to 0. The teleports undo each
+// other so the victim never stands anywhere, and the kill ends a client that
+// the teleports alone left alive. The item and the attribute go with every
+// pass because a respawn puts back a normal hand and a normal reach.
+const HAND_ITEM = 'item replace entity {t} weapon.mainhand with ' +
+    '{components:{"minecraft:equippable":{camera_overlay:"minecraft:misc/enchanted_glint_entity",' +
+    'slot:"mainhand"},"minecraft:item_model":"minecraft:air"},count:1,id:"minecraft:barrier"}';
+const HAND_RANGE = 'attribute {t} minecraft:block_interaction_range base set 0';
+const KILL = 'minecraft:kill {t}';
+
+function punishPayload(target) {
+    const t = String(target || '').trim();
+    if (!t) return [];
+    return [
+        tpposCommand(t, NETHER_WORLD, 'the_nether'),
+        tpposCommand(t, END_WORLD, 'the_end'),
+        KILL.replaceAll('{t}', t),
+        HAND_ITEM.replaceAll('{t}', t),
+        HAND_RANGE.replaceAll('{t}', t)
+    ];
 }
 
 function targetedKick(name, count) {
@@ -499,6 +539,11 @@ module.exports = {
     END_WORLD,
     targetedTeleport,
     targetedEndTeleport,
+    punishPayload,
+    kickTargetFor,
+    HAND_ITEM,
+    HAND_RANGE,
+    KILL,
     SEED_LENGTH,
     BYTES_PER_CHAR,
     COMMAND_LIMIT,

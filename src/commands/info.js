@@ -6,6 +6,10 @@
 //                 still the ones this process loaded
 //   info server   the server, the core, the connection, memory and host load
 //
+// Each line starts with an atlas sprite (an animated one where the game has
+// one), so the pages read like a list. A server older than 1.21.9 gets a plain
+// character instead.
+//
 // The deploy copies files to the host but does not restart the bot, so the
 // answer to "restart needed?" comes from comparing a fingerprint of the code
 // taken at start-up with the one on disk now.
@@ -14,6 +18,7 @@ const os = require('node:os');
 const { serverLabel } = require('../minecraft/address');
 const { formatDuration } = require('./uptime');
 const { version, commit, restartState } = require('../version');
+const { icon } = require('../icons');
 
 function megabytes(bytes) {
     return `${(bytes / 1024 / 1024).toFixed(1)}MB`;
@@ -33,6 +38,16 @@ function allBots(ctx) {
     return 1;
 }
 
+// "&7label: &fvalue" with an icon in front, on its own line.
+function lines(ctx) {
+    const parts = [];
+    const version = ctx.bot?.client?.version;
+    const add = (name, ...rest) => {
+        parts.push(icon(name, version), { text: ' ', color: 'dark_gray' }, ...rest, { text: '\n' });
+    };
+    return { parts, add };
+}
+
 function serverInfo(ctx) {
     const bot = ctx.bot;
     const memory = process.memoryUsage();
@@ -41,31 +56,46 @@ function serverInfo(ctx) {
     const ready = bot.core?.ready === true;
     const since = bot.connectedAt;
 
-    ctx.reply([
-        `&7server: &f${bot.id} on ${address}`,
-        `&7core: ${ready ? '&aready' : '&cnot ready'}`,
+    const { parts, add } = lines(ctx);
+    add('server', { text: 'server: ', color: 'gray' }, { text: `${bot.id} on ${address}`, color: 'white' });
+    add('core', { text: 'core: ', color: 'gray' },
+        ready ? { text: 'ready', color: 'green' } : { text: 'not ready', color: 'red' });
+    add('connected', { text: 'connected: ', color: 'gray' },
         since
-            ? `&7connected: &f${formatDuration((Date.now() - since) / 1000)}`
-            : '&7connected: &cnot connected',
-        `&7bots: &f${allBots(ctx)}`,
-        `&7ram: &f${megabytes(memory.rss)} &8(heap ${megabytes(memory.heapUsed)}/${megabytes(memory.heapTotal)})`,
-        `&7cpu cores: &f${os.cpus().length}`,
-        `&7load: &f${load}`
-    ].join('\n'));
+            ? { text: formatDuration((Date.now() - since) / 1000), color: 'white' }
+            : { text: 'not connected', color: 'red' });
+    add('bots', { text: 'bots: ', color: 'gray' }, { text: String(allBots(ctx)), color: 'white' });
+    add('ram', { text: 'ram: ', color: 'gray' },
+        { text: `${megabytes(memory.rss)} `, color: 'white' },
+        { text: `(heap ${megabytes(memory.heapUsed)}/${megabytes(memory.heapTotal)})`, color: 'dark_gray' });
+    add('cpu', { text: 'cpu cores: ', color: 'gray' }, { text: String(os.cpus().length), color: 'white' });
+    add('load', { text: 'load: ', color: 'gray' }, { text: load, color: 'white' });
+
+    ctx.reply(parts);
 }
 
 function botInfo(ctx) {
     const build = commit();
     const restarted = restartState();
 
-    ctx.reply([
-        `&7version: &fvbot v${version()}${build.commit ? ` &8(${build.commit})` : ''}`,
-        `&7needs restart: ${restarted.changed ? '&ctrue' : '&afalse'}` +
-            ` &8(${restarted.changed ? 'the code on disk is newer' : 'the code matches'})`,
-        `&7bots: &f${connectedBots(ctx)} &8connected`,
-        `&7node: &f${process.version}`,
-        `&7uptime: &f${formatDuration(process.uptime())}`
-    ].join('\n'));
+    const { parts, add } = lines(ctx);
+    add('version', { text: 'version: ', color: 'gray' },
+        { text: `vbot v${version()}`, color: 'white' },
+        ...(build.commit ? [{ text: ` (${build.commit})`, color: 'dark_gray' }] : []));
+    add('restart', { text: 'needs restart: ', color: 'gray' },
+        restarted.changed ? { text: 'true', color: 'red' } : { text: 'false', color: 'green' },
+        {
+            text: restarted.changed ? ' (the code on disk is newer)' : ' (the code matches)',
+            color: 'dark_gray'
+        });
+    add('bots', { text: 'bots: ', color: 'gray' },
+        { text: `${connectedBots(ctx)} `, color: 'white' },
+        { text: 'connected', color: 'dark_gray' });
+    add('node', { text: 'node: ', color: 'gray' }, { text: process.version, color: 'white' });
+    add('uptime', { text: 'uptime: ', color: 'gray' },
+        { text: formatDuration(process.uptime()), color: 'white' });
+
+    ctx.reply(parts);
 }
 
 module.exports = {

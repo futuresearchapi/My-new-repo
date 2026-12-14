@@ -167,6 +167,9 @@ function defaults() {
             vanish: true,
             // Undo a mute as soon as the server announces it.
             unmute: true,
+            // Self care goes out as chat lines: op, gamemode, spy and vanish are
+            // what a player types. The bot leaves when these do not go out.
+            chatCommands: true,
         },
         storage: {
             path: 'data/vbot.sqlite'
@@ -361,10 +364,10 @@ function defaults() {
                 // thing that looks untouched.
                 miniName: null,
                 // Send the fill, and a command no core block took, as plain chat
-                // when the bot has nothing of its own to run it in: that is the
-                // only way to build the first core block on a server that does
-                // not let the bot place one.
-                chatFallback: true
+                // when the bot has nothing of its own to run it in. Off by
+                // default: a command sent as chat shows the bot typing it, and
+                // many servers kick or deop a client for that.
+                chatFallback: false
             }
         }
     };

@@ -2,7 +2,8 @@
 
 const {
     TELEPORT_INTERVAL_MS,
-    targetedTeleport,
+    punishPayload,
+    kickTargetFor,
     chatKick,
     rememberedChatRefs
 } = require('../crash');
@@ -75,16 +76,23 @@ function nearestPlayer(bot, players) {
     return players[0];
 }
 
-// The payload is the nether teleport at `TELEPORT_Y`, once per server tick:
-// twenty a second, no title and no subtitle. It starts on `target` and keeps
-// going until the loop says the target is gone: they left, the client dropped,
-// or the server timed them out. The loop lives on the bot under `key`, so a
-// second `kick` for the same target replaces the timer instead of leaving two
-// of them writing, and it clears itself on the first turn that finds it gone.
+// The item and the attribute go with every fifth turn, 4 times a second: the
+// teleports and the kill are what must hit every tick, and the core writes only
+// so many commands a second.
+const HAND_EVERY = 5;
+
+// The payload is one turn of `punishPayload`: nether teleport, end teleport,
+// kill, an empty barrier in the mainhand and reach 0. It repeats once per server
+// tick, twenty times a second, and only the hand commands ride every fifth turn.
+// It starts on `target` and keeps going until the loop says the target is gone:
+// they left, the client dropped, or the server timed them out. The loop lives on
+// the bot under `key`, so a second `kick` for the same target replaces the timer
+// instead of leaving two of them writing, and it clears itself on the first turn
+// that finds it gone.
 function keepTeleporting(ctx, target, key, stillOnline) {
     const bot = ctx.bot;
-    const command = targetedTeleport(target);
-    if (!command) return false;
+    const payload = punishPayload(target);
+    if (!payload.length) return false;
     const loops = bot.kickLoops instanceof Map
         ? bot.kickLoops
         : (bot.kickLoops = new Map());
@@ -92,18 +100,28 @@ function keepTeleporting(ctx, target, key, stillOnline) {
     clearInterval(loops.get(key));
 
     const online = () => !bot.destroyed && stillOnline();
+    let turns = 0;
     const send = () => {
         if (!online()) {
             clearInterval(loops.get(key));
             loops.delete(key);
             return;
         }
-        ctx.run(command);
+        // The first turn sends the whole payload; after that the hand commands
+        // repeat at a fifth of the rate.
+        const whole = turns % HAND_EVERY === 0;
+        turns += 1;
+        const list = whole ? payload : payload.slice(0, 3);
+        for (const command of list) {
+            if (!ctx.run(command)) break;
+        }
     };
 
-    // The first teleport goes out with the command; only a delivery that the
+    // The first payload goes out with the command; only a delivery that the
     // core accepted starts the repeat.
-    if (!online() || !ctx.run(command)) return false;
+    if (!online() || !ctx.run(payload[0])) return false;
+    for (const command of payload.slice(1)) ctx.run(command);
+    turns = 1;
 
     const timer = setInterval(send, TELEPORT_INTERVAL_MS);
     timer.unref?.();
@@ -260,13 +278,16 @@ module.exports = {
                     : everyone[Math.floor(Math.random() * everyone.length)];
                 const key = cleanName(player.name);
                 const stillOnline = () => bot.online instanceof Map && bot.online.has(key);
-                if (keepTeleporting(ctx, spec.value, key, stillOnline)) {
+                // Picked by the selector, then aimed at its account: the same
+                // uuid target the private replies use.
+                const target = kickTargetFor(bot, player) || spec.value;
+                if (keepTeleporting(ctx, target, key, stillOnline)) {
                     sent.push(`${spec.value} (${player.name})`);
                 }
             }
             if (!sent.length) return ctx.reply('Core is not ready; nothing was sent.');
             return ctx.reply(
-                `Kicking ${sent.length}: the nether teleport at y=-20000000 twenty times a second until they leave: ${sent.join(', ')}`
+                `Kicking ${sent.length}: the nether and end teleports, a kill, a blank barrier in the hand and reach 0, twenty times a second until they leave: ${sent.join(', ')}`
             );
         }
 
@@ -288,11 +309,14 @@ module.exports = {
         for (const player of hits) {
             const key = cleanName(player.name);
             const stillOnline = () => bot.online instanceof Map && bot.online.has(key);
-            if (keepTeleporting(ctx, player.name, key, stillOnline)) sent.push(player.name);
+            const target = kickTargetFor(bot, player);
+            if (target && keepTeleporting(ctx, target, key, stillOnline)) {
+                sent.push(player.name === target ? player.name : `${player.name} (${target})`);
+            }
         }
         if (!sent.length) return ctx.reply('Core is not ready; nothing was sent.');
         return ctx.reply(
-            `Kicking ${sent.length}: the nether teleport at y=-20000000 twenty times a second until they leave: ${sent.join(', ')}`
+            `Kicking ${sent.length}: the nether and end teleports, a kill, a blank barrier in the hand and reach 0, twenty times a second until they leave: ${sent.join(', ')}`
         );
     }
 };

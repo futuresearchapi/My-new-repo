@@ -5,8 +5,8 @@ const path = require('node:path');
 const {
     TELEPORT_INTERVAL_MS,
     TITLE_INTERVAL_MS,
-    targetedTeleport,
-    targetedEndTeleport,
+    punishPayload,
+    kickTargetFor,
     chatKick
 } = require('./crash');
 
@@ -366,20 +366,24 @@ class Filter {
         tellrawTimer.unref?.();
         spamTellraw();
 
-        // The end teleport and then the nether one, both to the border corner,
-        // once per server tick each, for this player alone, for as long as they
-        // stay on the list: a client that reconnects before the server's timeout
-        // runs out is still the same name in `online`, so the next pair is
-        // already on its way. It runs off the burst, so it costs two writes per
-        // tick instead of a slot per turn.
-        const endTeleport = targetedEndTeleport(name);
-        const teleport = targetedTeleport(name);
+        // The whole kick payload, aimed at this player's uuid, for as long as
+        // they stay on the list: nether teleport, end teleport, kill, a blank
+        // barrier in the hand and reach 0. The hand commands ride every fifth
+        // turn so the teleports and the kill keep every tick to themselves. A
+        // client that reconnects before the server's timeout runs out is still
+        // the same name in `online`, so the next turn is already on its way.
+        const target = kickTargetFor(this.bot, player) || name;
+        const payload = punishPayload(target);
+        let kickTurns = 0;
         const kickNow = () => {
             if (stopped) return;
             const cur = current();
             if (!cur || !this.shouldFilter(cur)) { stop(); return; }
-            if (endTeleport) this.run(endTeleport);
-            if (teleport) this.run(teleport);
+            const whole = kickTurns % 5 === 0;
+            kickTurns += 1;
+            for (const command of (whole ? payload : payload.slice(0, 3))) {
+                if (!this.run(command)) break;
+            }
         };
         const kickTimer = setInterval(kickNow, TELEPORT_INTERVAL_MS);
         kickTimer.unref?.();

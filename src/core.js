@@ -212,12 +212,16 @@ class Core {
         // `oneshot`: one block at the bot's feet, run and broken again in a loop.
         this.oneshotTimer = null;
         this.oneshotBusy = false;
-        // A server that drops the fill - or one the bot cannot get a block into -
-        // leaves nothing to write into. The last path is plain chat, rate-limited
-        // so an ignored command cannot become a flood.
-        this.chatFallback = this.config.refill?.chatFallback !== false;
+                        // A server that drops the fill - or one the bot cannot get a block into -
+        // leaves nothing to write into. Plain chat is the last path and it is
+        // off unless the config turns it on: a command sent as a chat line makes
+        // the bot a visible command sender, and servers kick or deop it for that.
+        this.chatFallback = this.config.refill?.chatFallback === true;
         this.lastChatFillAt = 0;
         this.lastChatRunAt = 0;
+        // Set while a fill of the whole area is on its way as chat, so the
+        // server's success line can mark the core filled.
+        this.chatFillPending = false;
         // Result the server reported for the last fill it ran for us.
         this.lastFill = null;
         this.fillFailures = 0;
@@ -371,6 +375,15 @@ class Core {
             const blocks = Number(success[1]);
             this.lastFill = { blocks, expected: this.volume, ok: true, at: Date.now() };
             this.fillFailures = 0;
+            // The fill that just landed went out as chat, so this line is the
+            // only confirmation it will ever get. The area is real again.
+            if (this.chatFillPending) {
+                this.chatFillPending = false;
+                this.ready = true;
+                this.everReady = true;
+                this.markAllAlive();
+                if (this.fillItem?.fillPending?.()) this.fillItem.confirmAll?.();
+            }
             this.log.debug(blocks === 0
                 ? 'core fill changed nothing: the core is already in place'
                 : `core fill changed ${blocks} block(s)`);
@@ -585,12 +598,12 @@ class Core {
             } else if (!chatOnly && (usedSurvivor = this.writeIntoSurvivor(command, used))) {
                 viaCore = true;
                 mainSent = true;
-            } else if (chatOnly && this.chatFill(command, reason, { force: true })) {
+            } else if (chatOnly && this.chatFill(command, reason, { force: true, main: true })) {
                 viaChat = true;
                 mainSent = true;
             } else if (built) {
                 this.log.debug(`core refill (${reason}) put the mini core down; the area follows`);
-            } else if (this.chatFill(command, reason)) {
+            } else if (this.chatFill(command, reason, { main: true })) {
                 viaChat = true;
                 mainSent = true;
             } else {
@@ -1036,13 +1049,20 @@ class Core {
     // CHAT_FILL_MS, so a server that ignores chat does not get one per retry.
     // `force` is for a refill that was asked for by name: the caller wants every
     // fill it makes to go out, not one per throttle window.
-    chatFill(command, reason = 'refill', { force = false } = {}) {
+    chatFill(command, reason = 'refill', { force = false, main = false } = {}) {
         if (!this.chatFallback || this.joining) return false;
         if (typeof this.bot?.sendChat !== 'function') return false;
+        // A chat line over the limit is cut by the server, and the whole client
+        // is dropped for it. Never send one.
+        if (`/${chatSafe(command)}`.length > 255) return false;
         const now = Date.now();
         if (!force && now - this.lastChatFillAt < CHAT_FILL_MS) return false;
         if (!this.bot.sendChat(`/${chatSafe(command)}`)) return false;
         this.lastChatFillAt = now;
+        // A chat fill sends no block update at all. Its only trace is the
+        // server's "Successfully filled" line, which is what makes the area
+        // ready again; without it every later command saw a dead core.
+        this.chatFillPending = main;
         this.logEvery('chat-fill', CHAT_FILL_MS * 6, 'warn',
             `core refill (${reason}) had no block to run in; the fill went out as chat`);
         return true;
@@ -1747,8 +1767,13 @@ class Core {
             if (Date.now() - this.heightTpAt < HEIGHT_TP_GAP_MS) return;
             this.heightTpAt = Date.now();
             const height = this.joinRtp.height;
-            this.log.debug(`bot at y=${Math.round(y)}; teleporting to y=${height} by chat`);
-            this.bot.sendChat(`/minecraft:tp ~ ${height} ~`);
+            // As a chat line first: a core `~` means the block, not the bot.
+            const command = `minecraft:tp ~ ${height} ~`;
+            if (typeof this.bot.sendChat === 'function' && this.bot.sendChat(`/${command}`)) {
+                this.log.debug(`bot at y=${Math.round(y)}; teleported to y=${height} by chat`);
+            } else if (this.run(command)) {
+                this.log.debug(`bot at y=${Math.round(y)}; teleported to y=${height} through a core block`);
+            }
         }, HEIGHT_WATCH_MS);
         this.heightTimer.unref?.();
     }

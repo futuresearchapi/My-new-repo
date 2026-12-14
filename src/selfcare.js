@@ -165,21 +165,28 @@ class SelfCare {
             if (cell) return true;
         }
 
+        if (!this.chatCommands) return false;
         return typeof this.bot.sendChat === 'function' ? this.bot.sendChat(`/${text}`) : false;
     }
 
-    // Plain chat command, never routed through core. Op and the gamemode are the
-    // two asks that must leave even when the core is the thing that is broken:
-    // a missing op is what makes every core write fail.
+    // Op and the gamemode go as a chat line, the way a player asks for them. A
+    // missing op is what makes every core write fail, so these two never wait
+    // for the core.
     runChat(command) {
         const text = String(command ?? '').replace(/^\//, '').trim();
         if (!text) return false;
+        if (!this.chatCommands) return false;
         return typeof this.bot.sendChat === 'function' ? this.bot.sendChat(`/${text}`) : false;
     }
 
-    // Commands that need the core: a chat line would make the bot visible, which
-    // is the opposite of what vanish is for, and every retry here is a block
-    // write until the core takes it.
+    // Whether a command may be sent as a chat line. On by default: the settings
+    // passed in win, then the live config.
+    get chatCommands() {
+        if (this.config && typeof this.config.chatCommands === 'boolean') return this.config.chatCommands;
+        return this.bot?.config?.selfCare?.chatCommands !== false;
+    }
+
+    // Commands that need the core: vanish and spy must not appear as chat lines.
     runWithCore(command, attempts = 10) {
         const text = String(command ?? '').replace(/^\//, '').trim();
         if (!text) return Promise.resolve(false);
