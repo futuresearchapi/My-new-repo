@@ -12,7 +12,8 @@
 
 const playerdata = require('../playerdata');
 const {
-    Shell, Screen, loadCharacterWidths, shellProblem, SCREEN_TAG, SCREEN_NBT
+    Shell, Screen, loadCharacterWidths, shellProblem,
+    SCREEN_TAG, SCREEN_TEXT_TAG, SCREEN_GAP, SCREEN_NBT, SCREEN_TEXT_NBT, blackText
 } = require('../shell');
 
 const state = new WeakMap();
@@ -57,7 +58,8 @@ async function draw(ctx, shell) {
             const output = screen.render();
             if (output !== last) {
                 last = output;
-                ctx.run(`data merge entity @e[tag=${SCREEN_TAG},limit=1] {text:{text:"${output}"}}`);
+                ctx.run(`data merge entity @e[tag=${SCREEN_TAG},limit=1] {text:{text:"${blackText(output)}"}}`);
+                ctx.run(`data merge entity @e[tag=${SCREEN_TEXT_TAG},limit=1] {text:{text:"${output}"}}`);
             }
         }
 
@@ -107,6 +109,7 @@ module.exports = {
             });
             setShell(ctx.bot, created);
             ctx.run(`summon text_display ${spot.x} ${spot.y} ${spot.z} ${SCREEN_NBT}`);
+            ctx.run(`summon text_display ${spot.x} ${spot.y} ${spot.z + SCREEN_GAP} ${SCREEN_TEXT_NBT}`);
             ctx.reply(`Shell started at ${spot.x} ${spot.y} ${spot.z}`);
             // The screen keeps drawing while the shell is open; the command
             // itself returns at once so other commands still run.
@@ -122,6 +125,7 @@ module.exports = {
             shell.kill();
             setShell(ctx.bot, null);
             ctx.run(`kill @e[tag=${SCREEN_TAG}]`);
+            ctx.run(`kill @e[tag=${SCREEN_TEXT_TAG}]`);
             return ctx.reply('Shell killed');
         }
 
@@ -143,8 +147,10 @@ module.exports = {
             if (!shell) return ctx.reply('There is no shell open to respawn');
             if (!shell.isTextDisplay) return ctx.reply('Can only respawn text display shells');
             ctx.run(`kill @e[tag=${SCREEN_TAG}]`);
+            ctx.run(`kill @e[tag=${SCREEN_TEXT_TAG}]`);
             await sleep(100);
             ctx.run(`summon text_display ${shell.x} ${shell.y} ${shell.z} ${SCREEN_NBT}`);
+            ctx.run(`summon text_display ${shell.x} ${shell.y} ${shell.z + SCREEN_GAP} ${SCREEN_TEXT_NBT}`);
             return ctx.reply('Respawned shell');
         }
 

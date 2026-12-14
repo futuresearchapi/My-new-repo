@@ -25,10 +25,23 @@ try {
 
 const SCREEN_WIDTH = 100;
 const SCREEN_HEIGHT = 50;
+// Two entities make the screen: a black backdrop, then the text a little in
+// front of it. One entity would keep text and background on the same plane,
+// and they flicker against each other.
 const SCREEN_TAG = 'HermitBotShellDisplay';
-const SCREEN_NBT = '{Tags:[HermitBotShellDisplay], background: 0xFF000000, alignment: left, '
-    + 'line_width: 1000, transformation: {translation: [0f, 0f, 0f], right_rotation: [1f, 0f, 0f, 0f], '
-    + 'left_rotation: [1f, 0f, 0f, 0f], scale: [2f, 2.1f, 0f]}}';
+const SCREEN_TEXT_TAG = 'HermitBotShellText';
+const SCREEN_GAP = 0.2;
+const SCREEN_TRANSFORM = 'alignment: left, line_width: 1000, '
+    + 'transformation: {translation: [0f, 0f, 0f], right_rotation: [1f, 0f, 0f, 0f], '
+    + 'left_rotation: [1f, 0f, 0f, 0f], scale: [2f, 2.1f, 0f]}';
+const SCREEN_NBT = `{Tags:[${SCREEN_TAG}], background: 0xFF000000, ${SCREEN_TRANSFORM}}`;
+const SCREEN_TEXT_NBT = `{Tags:[${SCREEN_TEXT_TAG}], background: 0, ${SCREEN_TRANSFORM}}`;
+
+// The same text in black: it is drawn on the backdrop only so the backdrop is
+// exactly as wide as the screen, and the black letters stay invisible.
+function blackText(output) {
+    return output.split('\\n').map(line => `§0${line.replaceAll('§r', '')}`).join('\\n');
+}
 
 // The reference's font widths: four bytes per character, the character, a
 // space, its width as a digit, and a newline.
@@ -419,5 +432,9 @@ module.exports = {
     SCREEN_WIDTH,
     SCREEN_HEIGHT,
     SCREEN_TAG,
-    SCREEN_NBT
+    SCREEN_TEXT_TAG,
+    SCREEN_GAP,
+    SCREEN_NBT,
+    SCREEN_TEXT_NBT,
+    blackText
 };
