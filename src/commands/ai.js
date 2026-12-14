@@ -25,6 +25,10 @@ const MAX_REPLY_LINES = 8;
 // one aside in chat instead of competing with the server's own colours.
 const TAG = '&b[ai]&r &7';
 const conversations = new Map();
+// A 3 second wait between two ai calls from the same player, so one player
+// cannot flood the model or the chat.
+const AI_RATE_LIMIT_MS = 3000;
+const lastAiUse = new Map();
 
 const RUN_COMMAND_TOOL = {
     type: 'function',
@@ -534,6 +538,20 @@ module.exports = {
         }
         if (prompt.length > MAX_PROMPT) {
             return ctx.reply(`Keep it under ${MAX_PROMPT} characters.`);
+        }
+
+        // 3 seconds between two calls from the same player.
+        const rateKey = `${ctx.bot?.id || 'bot'}:${String(ctx.username || '').toLowerCase()}`;
+        const now = Date.now();
+        const last = lastAiUse.get(rateKey) || 0;
+        if (now - last < AI_RATE_LIMIT_MS) {
+            const wait = Math.ceil((AI_RATE_LIMIT_MS - (now - last)) / 1000);
+            return ctx.reply(`${TAG}wait ${wait}s before asking again.`);
+        }
+        lastAiUse.set(rateKey, now);
+        if (lastAiUse.size > 500) {
+            const oldest = lastAiUse.keys().next().value;
+            if (oldest !== rateKey) lastAiUse.delete(oldest);
         }
 
         const { key, history } = historyFor(ctx);
