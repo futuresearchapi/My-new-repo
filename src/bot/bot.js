@@ -204,6 +204,10 @@ class Bot extends EventEmitter {
         // simply not support chat signing, so unsigned chat is all there is.
         this.signedChatSeen = false;
         this.prefixSent = false;
+        // Per-player throttle for chat dispatch: a custom client can flood the
+        // bot with chat lines, and running a command for every one of them
+        // crashes it. At most one dispatch per player every 500 ms.
+        this.lastDispatchAt = new Map();
         // The server keeps the player "loading terrain" until the client says the
         // world is done; block placement is ignored until then.
         this.loadedSent = false;
@@ -746,6 +750,13 @@ class Bot extends EventEmitter {
             sender === 'server' || sender === 'console' || sender === 'system'
         );
         if (parsed && !isOwnOutput) {
+            const senderKey = String(parsed.username || '').toLowerCase();
+            const now = Date.now();
+            const last = senderKey ? (this.lastDispatchAt.get(senderKey) || 0) : 0;
+            if (senderKey && now - last < 500) {
+                return;
+            }
+            if (senderKey) this.lastDispatchAt.set(senderKey, now);
             this.registry
                 .dispatch({ bot: this, parsed, line: chat.line, verified: chat.verified, real: chat.real })
                 .catch(error => this.log.error(`command dispatch failed: ${error.stack || error.message}`));
