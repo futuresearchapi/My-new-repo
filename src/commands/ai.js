@@ -107,7 +107,8 @@ const SHELL_TOOL = {
             'command runs on the machine the bot runs on, not on the player\'s computer and not inside Minecraft. ' +
             'Pass one command per call; use a longer timeoutMs for something slow. ' +
             'Use it carefully: it runs real commands on the bot\'s machine, so only use it when no other tool ' +
-            'can do the job, and never for a destructive command without a clear reason.',
+            'can do the job. Check if a command is dangerous before running it. Never run a destructive command ' +
+            'without a clear reason. The tool itself refuses commands that look dangerous.',
         parameters: {
             type: 'object',
             properties: {
@@ -363,10 +364,10 @@ function systemPrompt(ctx, commands) {
             'sandbox. Prefer them over guessing or over your own memory, which may be out of date. Say where something ' +
             'came from when it came from the wiki or the web.',
         'run_shell_command runs a shell command on the machine the bot runs on, in a temporary directory. The shell ' +
-            'starts by itself; the player does not need to open it. Use it carefully: it runs real commands on the ' +
-            'bot\'s machine, so only use it when no other tool can do the job, and never for a destructive command ' +
-            'without a clear reason. Give the player the short version of what it printed. Never claim a command ' +
-            'worked unless the tool returned ok:true.',
+            'starts by itself; the player does not need to open it. Use it very carefully: it runs real commands on ' +
+            'the bot\'s machine. Check if a command is dangerous before running it, and never run a destructive ' +
+            'command without a clear reason. The tool itself refuses commands that look dangerous. Give the player ' +
+            'the short version of what it printed. Never claim a command worked unless the tool returned ok:true.',
         `Commands ${name} may run:\n${list}`,
         `Final reminder: stay in the dry, unbothered voice, answer the actual question in a line or two, and keep ` +
             `${name}'s rank to ${name}${knownRank ? ` (${rank})` : ''}; nobody else has a rank you know.`,
@@ -442,16 +443,36 @@ async function runBotCommand(ctx, raw, visible = false, allowVisible = false) {
 // A raw server command goes out of the core exactly the way `cb` and `core`
 // send one, so a player who may run those may run this. Anything else would be
 // the model handing out a power the player does not have.
-// The shell tool is public, like the shell command. Only config can turn it
-// off, with shell.enabled: false, which is the same switch the command reads.
+// The shell tool stays public for the AI. The `shell` command itself is admin.
+// Only config can turn it off, with shell.enabled: false.
+function dangerousShellCommand(command) {
+    const c = String(command || '').toLowerCase();
+    const checks = [
+        [/\brm\s+-[a-z]*r[a-z]*f|rm\s+--no-preserve-root/, 'recursive force delete'],
+        [/\bdd\b/, 'disk write'],
+        [/\bmkfs\b/, 'format a filesystem'],
+        [/\b(shutdown|reboot|poweroff|halt)\b/, 'system shutdown'],
+        [/\bkill\s+-9\s+1\b|\bkillall\b/, 'killing processes'],
+        [/\bcurl\b[^|]*\|\s*(sh|bash)\b/, 'pipe to a shell'],
+        [/\bwget\b[^|]*\|\s*(sh|bash)\b/, 'pipe to a shell'],
+        [/\bsudo\b/, 'sudo'],
+        [/\bchmod\b[^\n]*777/, 'world-writable permissions'],
+        [/\bchown\b[^\n]*-r/, 'recursive ownership change'],
+        [/\btruncate\b/, 'truncate files'],
+        [/>\s*\/dev\/(sd|hd|nvme|vd)/, 'write to a block device'],
+        [/:\s*\(\)\s*\{/, 'fork bomb']
+    ];
+    for (const [re, reason] of checks) if (re.test(c)) return reason;
+    return null;
+}
+
 async function runShellCommand(ctx, raw, timeoutMs) {
-    if ((ctx.level ?? 0) < 2) {
-        return { ok: false, error: 'The shell needs admin.' };
-    }
     if (ctx.config?.shell?.enabled === false) {
         return { ok: false, error: 'The shell is off in config (shell.enabled).' };
     }
     if (!ctx.bot) return { ok: false, error: 'There is no bot to run a shell on.' };
+    const danger = dangerousShellCommand(raw);
+    if (danger) return { ok: false, error: `This command looks dangerous (${danger}). Refusing to run it.` };
     return runInShell(ctx.bot, raw, { timeoutMs });
 }
 
@@ -583,7 +604,7 @@ module.exports = {
                 tools: [
                     ...(commands.length ? [RUN_COMMAND_TOOL, HELP_TOOL] : []),
                     RUN_SERVER_TOOL,
-                    ...(ctx.level >= 2 ? [SHELL_TOOL] : []),
+                    SHELL_TOOL,
                     WAIT_TOOL,
                     ...LOOKUP_TOOLS
                 ],
