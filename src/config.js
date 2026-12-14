@@ -234,8 +234,8 @@ function defaults() {
         weather: {
             apiKey: null
         },
-        // The shell command runs a container on this machine; false turns the
-        // whole command into a refusal, the way the reference's config does.
+        // The shell command runs a shell on this machine, with no Docker; false
+        // turns the whole command into a refusal, the way the reference does.
         shell: {
             enabled: true
         },

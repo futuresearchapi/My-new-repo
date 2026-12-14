@@ -25,6 +25,7 @@
     "warproxy": "^0.2.0"
   },
   "optionalDependencies": {
+    "@homebridge/node-pty-prebuilt-multiarch": "^0.15.0",
     "kmp-tor.resource-exec-tor.linux-libc": "^409.5.1-SNAPSHOT.0",
     "kmp-tor.resource-geoip": "^409.5.1-SNAPSHOT.0"
   }

@@ -1,19 +1,27 @@
 'use strict';
 
-// A Linux shell in a container, ported from HermitBot's ShellPlugin.
+// A Linux shell on the bot's own machine, ported from HermitBot's ShellPlugin.
 //
-// The shell runs in Docker exactly like the reference runs it: `dictcp/utils`,
-// 1.2G and 0.2 CPU, no `audit_write`, on the `HermitBot` network. Output is
+// The reference runs it in Docker. Here it needs no Docker: the shell runs as
+// the bot's own user in a fresh temporary directory, through a real terminal
+// from `@homebridge/node-pty-prebuilt-multiarch` (an npm package with prebuilt
+// binaries), and through plain pipes when that package is missing. Output is
 // rendered into a 100x50 character grid by a small terminal emulator, and the
 // grid is written into a text_display entity above the player.
 //
-// Node has no PTY, so the container starts without one (`-i` instead of `-it`).
-// The emulator handles the escape sequences bash and its tools send anyway;
-// a real PTY would add the cursor-position queries the reference answers.
+// This is a convenience shell, not a security boundary: it can read what the
+// bot's user can read, and it stops when the bot stops.
 
-const { spawn, execFileSync } = require('node:child_process');
+const { spawn } = require('node:child_process');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
+
+// The prebuilt PTY is optional. Without it the shell still works, with pipes.
+let pty = null;
+try {
+    pty = require('@homebridge/node-pty-prebuilt-multiarch');
+} catch { pty = null; }
 
 const SCREEN_WIDTH = 100;
 const SCREEN_HEIGHT = 50;
@@ -24,15 +32,38 @@ const SCREEN_NBT = '{Tags:[HermitBotShellDisplay], background: 0xFF000000, align
 
 // The reference's font widths: four bytes per character, the character, a
 // space, its width as a digit, and a newline.
-// Docker is what the shell runs in. Without it, `shell start` must say so
-// instead of pretending a shell is up.
-function dockerAvailable() {
-    try {
-        execFileSync('docker', ['info'], { stdio: 'ignore', timeout: 3000 });
-        return true;
-    } catch {
-        return false;
+//
+// The shell to run: bash where there is one (Termux keeps it under $PREFIX),
+// sh anywhere else, and cmd.exe on Windows, which has no bash of its own.
+function findShell() {
+    if (process.platform === 'win32') {
+        return { file: process.env.ComSpec || 'cmd.exe', args: [] };
     }
+    const candidates = [
+        process.env.VBOT_SHELL,
+        process.env.PREFIX ? path.join(process.env.PREFIX, 'bin', 'bash') : null,
+        '/bin/bash',
+        '/usr/bin/bash',
+        process.env.SHELL,
+        '/bin/sh'
+    ].filter(Boolean);
+    for (const file of candidates) {
+        try {
+            fs.accessSync(file, fs.constants.X_OK);
+            const bash = path.basename(file).startsWith('bash');
+            return { file, args: bash ? ['--noprofile', '--norc', '-i'] : ['-i'] };
+        } catch { /* try the next one */ }
+    }
+    return null;
+}
+
+// null when the shell can start, otherwise a sentence for the player.
+function shellProblem() {
+    return findShell() ? null : 'This machine has no shell program to run.';
+}
+
+function shellAvailable() {
+    return shellProblem() === null;
 }
 
 function loadCharacterWidths(file = path.join(__dirname, 'shell-fontwidths.txt')) {
@@ -59,23 +90,47 @@ class Shell {
         this.y = y;
         this.z = z;
         this.closed = false;
-
-        try {
-            execFileSync('docker', ['network', 'create', '--subnet', '192.168.0.0/16', 'HermitBot'],
-                { stdio: 'ignore' });
-        } catch { /* it already exists, which is fine */ }
-
-        const args = [
-            'run', '--rm', '--memory=1.2G', '--cpus=0.2', '--cap-drop=audit_write',
-            '--network', 'HermitBot', '--name', this.name, '-i', 'dictcp/utils', 'bash'
-        ];
-        this.process = spawn('docker', args, { stdio: ['pipe', 'pipe', 'pipe'] });
-        this.process.on('error', () => { this.closed = true; });
-        this.process.on('exit', () => { this.closed = true; });
         this.output = [];
         this.waiters = [];
-        for (const stream of [this.process.stdout, this.process.stderr]) {
-            stream?.on('data', chunk => this.push(chunk));
+
+        const found = findShell();
+        if (!found) {
+            this.closed = true;
+            return;
+        }
+
+        // A fresh directory keeps the shell out of the bot's own files.
+        this.workdir = fs.mkdtempSync(path.join(os.tmpdir(), 'vbot-shell-'));
+        const env = { ...process.env, TERM: 'xterm-256color' };
+
+        let terminal = null;
+        if (pty?.spawn) {
+            try {
+                terminal = pty.spawn(found.file, found.args, {
+                    name: 'xterm-256color',
+                    cols: SCREEN_WIDTH,
+                    rows: SCREEN_HEIGHT,
+                    cwd: this.workdir,
+                    env
+                });
+            } catch { terminal = null; }
+        }
+        this.terminal = terminal;
+
+        if (terminal) {
+            terminal.onData(data => this.push(Buffer.from(data, 'utf-8')));
+            terminal.onExit(() => { this.closed = true; });
+        } else {
+            this.process = spawn(found.file, found.args, {
+                cwd: this.workdir,
+                env,
+                stdio: ['pipe', 'pipe', 'pipe']
+            });
+            this.process.on('error', () => { this.closed = true; });
+            this.process.on('exit', () => { this.closed = true; });
+            for (const stream of [this.process.stdout, this.process.stderr]) {
+                stream?.on('data', chunk => this.push(chunk));
+            }
         }
 
         const kill = () => this.kill();
@@ -114,24 +169,36 @@ class Shell {
 
     send(text) {
         if (this.closed) throw new Error('the shell has stopped');
-        this.process.stdin.write(text);
+        if (this.terminal) this.terminal.write(text);
+        else this.process.stdin.write(text);
     }
 
     sendInterrupt() {
+        // Ctrl+C through the terminal reaches the running program, not just
+        // the shell; a pipe gets SIGINT on the shell alone.
+        if (this.terminal) {
+            this.terminal.write('\u0003');
+            return;
+        }
         try {
-            execFileSync('docker', ['exec', this.name, 'sh', '-c', 'kill -INT -1'], { stdio: 'ignore' });
-        } catch { /* the container may already be gone */ }
+            this.process?.kill('SIGINT');
+        } catch { /* gone */ }
     }
 
     kill() {
         this.closed = true;
         this.removeExitHook?.();
         try {
-            execFileSync('docker', ['rm', '--force', this.name], { stdio: 'ignore' });
-        } catch { /* nothing to remove */ }
+            this.terminal?.kill();
+        } catch { /* gone */ }
         try {
             this.process?.kill('SIGKILL');
         } catch { /* gone */ }
+        if (this.workdir) {
+            try {
+                fs.rmSync(this.workdir, { recursive: true, force: true });
+            } catch { /* already gone */ }
+        }
         const waiters = this.waiters.splice(0);
         for (const waiter of waiters) waiter();
     }
@@ -347,7 +414,8 @@ module.exports = {
     Shell,
     Screen,
     loadCharacterWidths,
-    dockerAvailable,
+    shellAvailable,
+    shellProblem,
     SCREEN_WIDTH,
     SCREEN_HEIGHT,
     SCREEN_TAG,

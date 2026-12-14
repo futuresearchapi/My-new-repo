@@ -14,6 +14,8 @@ It is a, regrettably, a meme. The potential was always there.
 - `npm ci` once for dependencies.
 - Optional: `tor` (the fallback route for a server that never answers) and
   `sing-box` (the engine Cloudflare WARP needs on Android).
+- No Docker is needed. `npm ci` also installs a prebuilt terminal package for
+  the in-game `shell` command; without it the shell still runs.
 - Linux, macOS, Windows, and Android through Termux.
 
 ## Running it
