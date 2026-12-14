@@ -105,7 +105,9 @@ const SHELL_TOOL = {
             'Run a Linux shell command on the bot\'s own machine, in a temporary directory, and get what it ' +
             'printed. Use it for files, processes, downloads or anything the bot\'s other tools cannot do. The ' +
             'command runs on the machine the bot runs on, not on the player\'s computer and not inside Minecraft. ' +
-            'Pass one command per call; use a longer timeoutMs for something slow.',
+            'Pass one command per call; use a longer timeoutMs for something slow. ' +
+            'Use it carefully: it runs real commands on the bot\'s machine, so only use it when no other tool ' +
+            'can do the job, and never for a destructive command without a clear reason.',
         parameters: {
             type: 'object',
             properties: {
@@ -361,9 +363,10 @@ function systemPrompt(ctx, commands) {
             'sandbox. Prefer them over guessing or over your own memory, which may be out of date. Say where something ' +
             'came from when it came from the wiki or the web.',
         'run_shell_command runs a shell command on the machine the bot runs on, in a temporary directory. The shell ' +
-            'starts by itself; the player does not need to open it. Use it when the player asks for something only a ' +
-            'real shell can do, and give them the short version of what it printed. Never claim a command worked ' +
-            'unless the tool returned ok:true.',
+            'starts by itself; the player does not need to open it. Use it carefully: it runs real commands on the ' +
+            'bot\'s machine, so only use it when no other tool can do the job, and never for a destructive command ' +
+            'without a clear reason. Give the player the short version of what it printed. Never claim a command ' +
+            'worked unless the tool returned ok:true.',
         `Commands ${name} may run:\n${list}`,
         `Final reminder: stay in the dry, unbothered voice, answer the actual question in a line or two, and keep ` +
             `${name}'s rank to ${name}${knownRank ? ` (${rank})` : ''}; nobody else has a rank you know.`,
@@ -442,6 +445,9 @@ async function runBotCommand(ctx, raw, visible = false, allowVisible = false) {
 // The shell tool is public, like the shell command. Only config can turn it
 // off, with shell.enabled: false, which is the same switch the command reads.
 async function runShellCommand(ctx, raw, timeoutMs) {
+    if ((ctx.level ?? 0) < 2) {
+        return { ok: false, error: 'The shell needs admin.' };
+    }
     if (ctx.config?.shell?.enabled === false) {
         return { ok: false, error: 'The shell is off in config (shell.enabled).' };
     }
@@ -577,7 +583,7 @@ module.exports = {
                 tools: [
                     ...(commands.length ? [RUN_COMMAND_TOOL, HELP_TOOL] : []),
                     RUN_SERVER_TOOL,
-                    SHELL_TOOL,
+                    ...(ctx.level >= 2 ? [SHELL_TOOL] : []),
                     WAIT_TOOL,
                     ...LOOKUP_TOOLS
                 ],

@@ -147,7 +147,7 @@ module.exports = {
     name: 'shell',
     description: 'Use a linux shell',
     usage: 'shell start textdisplay|kill|int|run <command>|respawn|keys <keys>',
-    level: 'public',
+    level: 'admin',
 
     async execute(ctx) {
         // The reference turns the whole command into a refusal when its config
