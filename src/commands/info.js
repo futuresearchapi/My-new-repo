@@ -19,6 +19,7 @@ const { serverLabel } = require('../minecraft/address');
 const { formatDuration } = require('./uptime');
 const { version, commit, restartState } = require('../version');
 const { icon } = require('../icons');
+const { COLOR, marker } = require('../style');
 
 function megabytes(bytes) {
     return `${(bytes / 1024 / 1024).toFixed(1)}MB`;
@@ -42,8 +43,11 @@ function allBots(ctx) {
 function lines(ctx) {
     const parts = [];
     const version = ctx.bot?.client?.version;
-    const add = (name, ...rest) => {
-        parts.push(icon(name, version), { text: ' ', color: 'dark_gray' }, ...rest, { text: '\n' });
+    // The first part of every line is its label; it takes the label colour so
+    // no call has to repeat it.
+    const add = (name, first, ...rest) => {
+        parts.push(marker(), icon(name, version), { text: ' ', color: COLOR.hint },
+            { ...first, color: COLOR.label }, ...rest, { text: '\n' });
     };
     return { parts, add };
 }

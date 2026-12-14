@@ -19,13 +19,16 @@ const ICONS = {
     restart: { atlas: 'items', sprite: 'item/redstone', fallback: '!' },
     bots: { atlas: 'items', sprite: 'item/armor_stand', fallback: 'b' },
     node: { atlas: 'items', sprite: 'item/knowledge_book', fallback: 'n' },
-    uptime: { atlas: 'items', sprite: 'item/clock', fallback: 't' },
+    // 26.2 has no plain item/clock or item/compass sprite: the atlas holds
+    // the frames instead (item/clock_00, item/compass_00), so the plain name
+    // draws the missing-texture square. A frame name draws a real icon.
+    uptime: { atlas: 'items', sprite: 'item/clock_00', fallback: 't' },
 
     // info server
-    server: { atlas: 'items', sprite: 'item/compass', fallback: 's' },
+    server: { atlas: 'items', sprite: 'item/compass_00', fallback: 's' },
     core: { atlas: 'blocks', sprite: 'block/command_block_front', fallback: 'c' },
     connected: { atlas: 'blocks', sprite: 'block/redstone_lamp_on', fallback: '•' },
-    ram: { atlas: 'items', sprite: 'item/chest', fallback: 'r' },
+    ram: { atlas: 'items', sprite: 'item/bundle', fallback: 'r' },
     cpu: { atlas: 'items', sprite: 'item/repeater', fallback: 'p' },
     load: { atlas: 'items', sprite: 'item/comparator', fallback: 'l' },
 
@@ -33,16 +36,26 @@ const ICONS = {
     online: { atlas: 'blocks', sprite: 'block/redstone_lamp_on', fallback: '+' },
     offline: { atlas: 'blocks', sprite: 'block/redstone_lamp', fallback: '-' },
     alts: { atlas: 'items', sprite: 'item/name_tag', fallback: '>' },
-    server: { atlas: 'items', sprite: 'item/compass', fallback: 's' },
+    server: { atlas: 'items', sprite: 'item/compass_00', fallback: 's' },
     player: { atlas: 'items', sprite: 'item/armor_stand', fallback: 'p' },
     address: { atlas: 'items', sprite: 'item/map', fallback: 'i' },
     page: { atlas: 'items', sprite: 'item/book', fallback: '»' },
-    ping: { atlas: 'items', sprite: 'item/clock', fallback: 't' },
-    rank: { atlas: 'items', sprite: 'item/shield', fallback: '*' },
+    ping: { atlas: 'items', sprite: 'item/clock_00', fallback: 't' },
+    // There is no item/shield sprite either; a gold ingot reads as a rank.
+    rank: { atlas: 'items', sprite: 'item/gold_ingot', fallback: '*' },
     warn: { atlas: 'items', sprite: 'item/barrier', fallback: '!' }
 };
 
 const DEFAULT = { atlas: 'items', sprite: 'item/paper', fallback: '»' };
+
+// The face of a player, drawn before the name. It uses the same object
+// component as a sprite, so an older server gets no head instead of a broken
+// one. `name` is a real account name: that is the name the client looks the
+// skin up by.
+function head(name, version, { hat = true } = {}) {
+    if (!name || !spritesSupported(version)) return null;
+    return { head: { name: String(name), hat } };
+}
 
 // A part ready for ctx.reply. It is a sprite on a current server and plain
 // coloured text on an old one, so one line of code covers both.
@@ -58,4 +71,4 @@ function icon(name, version) {
     return { text: chosen.fallback, color: 'dark_gray' };
 }
 
-module.exports = { ICONS, icon };
+module.exports = { ICONS, head, icon };

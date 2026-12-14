@@ -13,6 +13,8 @@
 
 const { looksLikeIp } = require('../ip');
 const { withNotice } = require('../notice');
+const { head } = require('../icons');
+const { COLOR, marker, pageOf } = require('../style');
 
 const PER_PAGE_IPS = 8;
 const PER_PAGE_ACCOUNTS = 10;
@@ -24,8 +26,8 @@ const PER_IP_ACCOUNTS = 5;
 // resolved; the rest are one click away on the address itself.
 const MAX_OTHER_RESOLVES = PER_IP_ACCOUNTS * 4;
 const MAX_SERVERS = 3;
-const ONLINE_COLOUR = 'green';
-const IP_COLOUR = 'aqua';
+const ONLINE_COLOUR = COLOR.good;
+const IP_COLOUR = COLOR.heading;
 
 function timeAgo(ms) {
     if (!ms) return 'unknown';
@@ -35,6 +37,29 @@ function timeAgo(ms) {
         if (diff >= size) return `${Math.floor(diff / size)}${label} ago`;
     }
     return 'just now';
+}
+
+// Every server masks addresses its own way, so the alts run on one server show
+// only what that server reported. A bot without an id (a test) falls back to
+// the older global lists.
+function serverIps(ctx, player) {
+    const server = ctx.bot?.id;
+    if (server && typeof ctx.store?.ipsForServer === 'function') {
+        return ctx.store.ipsForServer(player, server);
+    }
+    return ctx.bot?.ipLookup?.historyFor?.(player) || ctx.store?.ipsFor?.(player) || [];
+}
+
+function accountsForIp(ctx, ip) {
+    const server = ctx.bot?.id;
+    if (server && typeof ctx.store?.playersForServerIp === 'function') {
+        return ctx.store.playersForServerIp(server, ip);
+    }
+    return ctx.store?.playersForIp?.(ip) || [];
+}
+
+function serverNote(ctx) {
+    return ctx.bot?.id ? ` on ${ctx.bot.id}` : '';
 }
 
 function onlineNames(bot) {
@@ -78,6 +103,13 @@ function nameHover(bot, name, hint) {
     return { text: lines.join('\n') };
 }
 
+// A face in front of a name. An older server gets no head, so the name still
+// reads as before.
+function pushFace(parts, bot, name) {
+    const face = head(name, bot?.client?.version);
+    if (face) parts.push(face, { text: ' ', color: 'dark_gray' });
+}
+
 function account({ name, prefix, bot }) {
     return {
         text: name,
@@ -112,7 +144,7 @@ function addPager(parts, ctx, { command, page, pages }) {
             click: { action: 'suggest_command', value: `${ctx.prefix}${command} ${page - 1}` }
         });
     }
-    parts.push({ text: `page ${page}/${pages}`, color: 'gray' });
+    parts.push(pageOf(page, pages));
     if (page < pages) {
         parts.push({
             text: ' ▶',
@@ -125,22 +157,23 @@ function addPager(parts, ctx, { command, page, pages }) {
 
 async function byPlayer(ctx, player, askedPage = 1) {
     const lookup = ctx.bot.ipLookup;
-    const known = lookup ? lookup.historyFor(player) : [];
-    const ips = known.length ? known : [];
+    const ips = serverIps(ctx, player);
+    const where = serverNote(ctx);
 
     const pages = Math.max(1, Math.ceil(ips.length / PER_PAGE_IPS));
     const page = clampPage(askedPage, pages);
 
-    const parts = [
-        { text: 'alts ', color: 'gold', bold: true },
+    const parts = [{ text: 'alts ', color: COLOR.note }];
+    pushFace(parts, ctx.bot, player);
+    parts.push(
         { text: player, color: 'white', hover: nameHover(ctx.bot, player, `Show the addresses of ${player}`) },
         {
             text: ips.length
-                ? ` — ${ips.length} address(es)${pages > 1 ? `, page ${page}/${pages}` : ''}`
-                : ' — no addresses stored yet',
+                ? ` — ${ips.length} address(es)${where}${pages > 1 ? `, page ${page}/${pages}` : ''}`
+                : ` — no addresses stored yet${where}`,
             color: 'gray'
         }
-    ];
+    );
 
     if (!ips.length) {
         parts.push({
@@ -164,11 +197,10 @@ async function byPlayer(ctx, player, askedPage = 1) {
         return resolved.get(key);
     };
     for (const row of shown) {
-        const others = ctx.store
-            .playersForIp(row.ip)
+        const others = accountsForIp(ctx, row.ip)
             .filter(entry => entry.name && entry.name.toLowerCase() !== player.toLowerCase());
 
-        parts.push({ text: '\n' });
+        parts.push({ text: '\n' }, marker());
         parts.push({
             text: row.ip,
             color: IP_COLOUR,
@@ -204,6 +236,7 @@ async function byPlayer(ctx, player, askedPage = 1) {
         const shownOthers = resolvedOthers;
         shownOthers.forEach((other, index) => {
             if (index) parts.push({ text: ', ', color: 'dark_gray' });
+            pushFace(parts, ctx.bot, other.name);
             const entryPart = account({ name: other.name, prefix: ctx.prefix, bot: ctx.bot });
             if (online.has(String(other.nick || other.name).toLowerCase())) {
                 entryPart.color = ONLINE_COLOUR;
@@ -227,7 +260,8 @@ async function byPlayer(ctx, player, askedPage = 1) {
 }
 
 async function byIp(ctx, ip, askedPage = 1) {
-    const rawAccounts = ctx.store.playersForIp(ip);
+    const rawAccounts = accountsForIp(ctx, ip);
+    const where = serverNote(ctx);
     // The page is cut first: an address with thousands of rows only resolves
     // the ten names it shows, not all of them.
     const pages = Math.max(1, Math.ceil(rawAccounts.length / PER_PAGE_ACCOUNTS));
@@ -253,8 +287,8 @@ async function byIp(ctx, ip, askedPage = 1) {
         { text: ip, color: IP_COLOUR },
         {
             text: rawAccounts.length
-                ? ` — ${rawAccounts.length} account(s)${pages > 1 ? `, page ${page}/${pages}` : ''}`
-                : ' — nobody seen',
+                ? ` — ${rawAccounts.length} account(s)${where}${pages > 1 ? `, page ${page}/${pages}` : ''}`
+                : ` — nobody seen${where}`,
             color: 'gray'
         }
     ];
@@ -264,7 +298,8 @@ async function byIp(ctx, ip, askedPage = 1) {
     for (const row of shown) {
         const name = row.name || '(unknown)';
         const isOnline = online.has(String(row.nick || row.name || name).toLowerCase());
-        parts.push({ text: '\n' });
+        parts.push({ text: '\n' }, marker());
+        pushFace(parts, ctx.bot, name);
         parts.push(account({ name, prefix: ctx.prefix, bot: ctx.bot }));
         parts.push({ text: ` ${timeAgo(row.last_seen)}`, color: 'dark_gray' });
         if (isOnline) parts.push({ text: ' (online)', color: ONLINE_COLOUR });
@@ -305,7 +340,7 @@ module.exports = {
         }
 
         if (lookup.usable && page <= 1) {
-            if (lookup.historyFor(target).length) {
+            if (serverIps(ctx, target).length) {
                 // Something is already stored, so the answer does not wait on a
                 // command block round trip: the page is shown now and a newer
                 // answer is fetched behind it for the next look.

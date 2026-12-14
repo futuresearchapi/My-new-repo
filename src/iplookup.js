@@ -71,11 +71,18 @@ class IpLookup {
         const cached = this.cache.get(key);
         if (cached && cached.ips.length && Date.now() - cached.at < this.cacheMs) return cached.ips[0];
 
-        const stored = this.store.ipsFor(name);
+        const stored = this.historyFor(name);
         return stored.length ? stored[0].ip : null;
     }
 
+    // The lookup runs on one server, and each server masks addresses its own
+    // way, so only that server's rows are returned. A store without the
+    // per-server table falls back to the older global list.
     historyFor(name) {
+        const server = this.bot?.id;
+        if (server && typeof this.store.ipsForServer === 'function') {
+            return this.store.ipsForServer(name, server);
+        }
         return this.store.ipsFor(name);
     }
 
@@ -211,7 +218,7 @@ class IpLookup {
         if (!force) {
             const cached = this.cache.get(key);
             if (cached && Date.now() - cached.at < this.cacheMs) return false;
-            if (!cached && this.store.ipsFor(name).length) return false;
+            if (!cached && this.historyFor(name).length) return false;
         }
 
         this.queued.add(key);

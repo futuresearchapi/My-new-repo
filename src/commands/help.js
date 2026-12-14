@@ -1,6 +1,7 @@
 'use strict';
 
 const { NAMES, levelName } = require('../permissions');
+const { COLOR } = require('../style');
 
 const RANK_COLOR = { public: 'gray', trusted: 'green', admin: 'red', owner: 'light_purple' };
 const COMMAND_COLOR = 'aqua';
@@ -82,9 +83,15 @@ module.exports = {
             ];
 
             // The same variants the list's hover names, so opening the help is
-            // not a step backwards from hovering it.
-            const aliases = aliasesOf(ctx.prefix, command);
-            if (aliases) parts.push({ text: aliases, color: 'dark_gray' });
+            // not a step backwards from hovering it. The label is the one word
+            // that stays aqua, as on the server's own pages.
+            if (command.aliases?.length) {
+                parts.push({ text: '\naliases: ', color: COLOR.label });
+                parts.push({
+                    text: command.aliases.map(alias => `${ctx.prefix}${alias}`).join(', '),
+                    color: COLOR.hint
+                });
+            }
 
             const details = detailsLines(command);
             if (details.length) parts.push({ text: `\n${details.join('\n')}`, color: 'dark_gray' });

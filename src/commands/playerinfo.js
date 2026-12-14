@@ -62,14 +62,14 @@ module.exports = {
 
         const lines = [];
         const vanished = online?.vanished === true;
-        lines.push(`&7player: &f${online?.name || record?.name || target}`);
-        lines.push(`&7rank: &f${levelName(level)}`);
-        lines.push(`&7uuid: &f${uuid || 'unknown'}`);
+        lines.push(`&bplayer: &f${online?.name || record?.name || target}`);
+        lines.push(`&brank: &f${levelName(level)}`);
+        lines.push(`&buuid: &f${uuid || 'unknown'}`);
 
         if (online) {
-            lines.push(`&7online: &ayes${vanished ? ' (vanished)' : ''} on ${ctx.bot.id}`);
+            lines.push(`&bonline: &ayes${vanished ? ' &8(vanished)' : ''} on ${ctx.bot.id}`);
         } else {
-            lines.push(`&7online: &cno${record ? ` (last seen ${ago(record.last_seen)})` : ''}`);
+            lines.push(`&bonline: &cno${record ? ` &8(last seen ${ago(record.last_seen)})` : ''}`);
         }
 
         if (online && ctx.bot.core?.ready === true) {
@@ -79,12 +79,12 @@ module.exports = {
                 () => ctx.bot.core.runTracked(`data get entity ${online.name} Pos`)
             );
             const position = positionOf(output);
-            lines.push(`&7position: &f${position || 'not reported'}`);
+            lines.push(`&bposition: &f${position || 'not reported'}`);
         }
 
         if (record) {
-            lines.push(`&7first seen: &f${stamp(record.first_seen)}`);
-            if (record.version) lines.push(`&7version: &f${record.version} (${ago(record.version_at)})`);
+            lines.push(`&bfirst seen: &f${stamp(record.first_seen)}`);
+            if (record.version) lines.push(`&bversion: &f${record.version} &8(${ago(record.version_at)})`);
         }
 
         const servers = ctx.store?.serversFor?.(target) || [];
@@ -92,11 +92,15 @@ module.exports = {
             const shown = servers
                 .slice(0, 4)
                 .map(server => `${server.server_id} (${ago(server.last_seen)})`);
-            lines.push(`&7servers: &f${shown.join(', ')}`);
+            lines.push(`&bservers: &f${shown.join(', ')}`);
         }
 
-        const ips = ctx.store?.ipsFor?.(target) || [];
-        lines.push(`&7addresses: &f${ips.length} on record${ips.length ? ` (${ctx.prefix}alts ${target})` : ''}`);
+        // Only this server's addresses: another server masks them its own way,
+        // so its rows say nothing about this one.
+        const ips = (ctx.store?.serverIpsFor?.(target) || [])
+            .filter(row => row.server_id === String(ctx.bot?.id));
+        const where = ctx.bot?.id ? ` on ${ctx.bot.id}` : ' on record';
+        lines.push(`&baddresses: &f${ips.length}&8${where}${ips.length ? ` &8(${ctx.prefix}alts ${target})` : ''}`);
 
         ctx.reply(lines.join('\n'));
     }

@@ -396,6 +396,32 @@ class Store {
         `).all(key);
     }
 
+    // The addresses a player was seen from on one server. Every server masks
+    // addresses its own way, so a row from another server must never answer a
+    // question about this one. `ipsFor` mixes them all; this does not.
+    ipsForServer(name, serverId) {
+        const key = Store.key(name);
+        const server = String(serverId || '').trim();
+        if (!key || !server) return [];
+        return this.db.prepare(`
+            SELECT ip, first_seen, last_seen FROM player_server_ips
+            WHERE name_key = ? AND server_id = ? ORDER BY last_seen DESC
+        `).all(key, server);
+    }
+
+    // The accounts seen from one address on one server, same rule: the answer
+    // stays inside the server that reported the address.
+    playersForServerIp(serverId, ip) {
+        const server = String(serverId || '').trim();
+        const address = String(ip || '').trim();
+        if (!server || !address) return [];
+        return this.db.prepare(`
+            SELECT p.name, p.uuid, p.last_seen, i.first_seen AS ip_first_seen
+            FROM player_server_ips i LEFT JOIN players p ON p.name_key = i.name_key
+            WHERE i.server_id = ? AND i.ip = ? ORDER BY i.last_seen DESC
+        `).all(server, address);
+    }
+
     // The version a player last joined on, read from viaver. The row is created
     // here if nothing else has seen them yet, and the time is what `alts` shows
     // as "last known".

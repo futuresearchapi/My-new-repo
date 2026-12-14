@@ -2,6 +2,7 @@
 
 const { serverLabel } = require('../minecraft/address');
 const { icon } = require('../icons');
+const { COLOR } = require('../style');
 
 function onlinePlayers(bot) {
     const names = [];
@@ -26,7 +27,10 @@ module.exports = {
 
         const entries = [...bots.values()].sort((a, b) => String(a.id).localeCompare(String(b.id)));
         const version = ctx.bot?.client?.version;
-        const parts = [{ text: `Servers (${entries.length})`, color: 'gold', bold: true }];
+        const parts = [
+            { text: 'servers', color: COLOR.note },
+            { text: ` (${entries.length} configured)`, color: COLOR.hint }
+        ];
 
         for (const bot of entries) {
             const online = bot.state === 'ready';
@@ -48,10 +52,11 @@ module.exports = {
                 ...(bot.server?.hidden ? {} : { click: { action: 'copy_to_clipboard', value: address } }),
                 hover: { text: hover }
             });
-            parts.push({ text: ' - ', color: 'dark_gray' });
+            parts.push({ text: ': ', color: 'dark_gray' });
             parts.push({
-                text: `${players.length} player${players.length === 1 ? '' : 's'} online`,
-                color: online ? 'green' : 'red',
+                text: `${online ? 'connected' : 'unavailable'}, `
+                    + `${players.length} player${players.length === 1 ? '' : 's'}`,
+                color: online ? 'gray' : 'red',
                 hover: { text: hover }
             });
         }

@@ -57,8 +57,10 @@ function snbt(component) {
 
     const c = component || {};
     const parts = [];
-    // An object component is one atlas sprite drawn in place of a character.
+    // An object component is one atlas sprite, or one player head, drawn in
+    // place of a character.
     if (c.sprite) parts.push("object:'atlas'");
+    else if (c.head) parts.push("object:'player'");
     else if (c.text !== undefined) parts.push(`text:${quote(c.text)}`);
     if (c.sprite) {
         parts.push(`atlas:${quote(namespaced(c.atlas, 'minecraft:blocks'))}`);
@@ -66,6 +68,13 @@ function snbt(component) {
         // Shown by the console, a narrator, or a client that cannot draw it.
         if (c.fallback) parts.push(`fallback:{text:${quote(c.fallback)}}`);
         // No dark drop shadow behind a picture.
+        parts.push('shadow_color:0');
+    }
+    if (c.head) {
+        // A name is enough: the client looks the skin up the way a player head
+        // item does.
+        parts.push(`player:{name:${quote(c.head.name)}}`);
+        if (c.head.hat === false) parts.push('hat:0b');
         parts.push('shadow_color:0');
     }
     if (c.color) parts.push(`color:${quote(c.color)}`);
@@ -103,6 +112,11 @@ function json(component) {
         out.atlas = namespaced(c.atlas, 'minecraft:blocks');
         out.sprite = namespaced(c.sprite);
         if (c.fallback) out.fallback = { text: String(c.fallback) };
+    } else if (c.head) {
+        out.type = 'object';
+        out.object = 'player';
+        out.player = { name: String(c.head.name) };
+        if (c.head.hat === false) out.hat = false;
     } else if (c.text !== undefined) out.text = String(c.text);
     if (c.color) out.color = c.color;
     if (c.bold) out.bold = true;
@@ -192,6 +206,13 @@ function flatten(component, inherited = {}) {
                 ...(current.click ? { click: current.click } : {}),
                 ...(current.hover ? { hover: current.hover } : {})
             });
+        } else if (current.head) {
+            out.push({
+                ...own,
+                head: current.head,
+                ...(current.click ? { click: current.click } : {}),
+                ...(current.hover ? { hover: current.hover } : {})
+            });
         }
         if (Array.isArray(current.extra)) {
             for (const part of current.extra) walk(part, own);
@@ -227,8 +248,8 @@ function commands(target, component, version, limit = COMMAND_LIMIT) {
         }
         if (group.length && render([...group, part]).length > limit) flush();
 
-        // A sprite has no characters to cut, so it always stays whole.
-        if (part.sprite) {
+        // A sprite or a head has no characters to cut, so it always stays whole.
+        if (part.sprite || part.head) {
             group.push(part);
             continue;
         }

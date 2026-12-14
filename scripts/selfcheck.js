@@ -6143,6 +6143,47 @@ async function main() {
             'the ninth address is on page two');
     });
 
+    await check('alts stays inside the server it runs on', async () => {
+        const alts = require('../src/commands/alts');
+
+        // The same player is masked one way on kaboom and another on norat, and
+        // OtherOnly was seen on norat alone.
+        store.recordServerIp('SplitGuy', 'kaboom', '172.16.0.1');
+        store.recordServerIp('SplitGuy', 'norat', '172.16.9.9');
+        store.recordServerIp('SplitAlt', 'kaboom', '172.16.0.1');
+        store.recordServerIp('SplitAlt', 'norat', '172.16.9.9');
+        store.recordServerIp('OtherOnly', 'norat', '172.16.9.9');
+
+        const view = async (args, id) => {
+            let parts = null;
+            await alts.execute({
+                args,
+                prefix: 'v\\',
+                store,
+                resolveName: name => Promise.resolve(name),
+                reply: value => { parts = value; },
+                bot: { id, store, online: new Map(), ipLookup: { usable: false } }
+            });
+            return parts;
+        };
+        const texts = parts => (parts || []).map(part => String(part?.text ?? '')).join('');
+
+        const kaboom = texts(await view(['SplitGuy'], 'kaboom'));
+        assert.match(kaboom, /172\.16\.0\.1/);
+        assert.match(kaboom, /SplitAlt/, 'the account on this address is listed');
+        assert.doesNotMatch(kaboom, /172\.16\.9\.9/, 'another server\'s mask is not shown');
+        assert.doesNotMatch(kaboom, /OtherOnly/);
+
+        const norat = texts(await view(['SplitGuy'], 'norat'));
+        assert.match(norat, /172\.16\.9\.9/);
+        assert.match(norat, /OtherOnly/);
+        assert.doesNotMatch(norat, /172\.16\.0\.1/);
+
+        const kaboomIp = texts(await view(['172.16.9.9'], 'kaboom'));
+        assert.match(kaboomIp, /nobody seen on kaboom/, 'an address from another server matches nobody');
+        assert.doesNotMatch(kaboomIp, /SplitGuy/);
+    });
+
     await check('find answers with the live server, then the last one seen', async () => {
         const find = require('../src/commands/find');
 

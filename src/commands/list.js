@@ -11,6 +11,9 @@
 // Clicks are suggestions here; the registry turns every suggestion into a real
 // button, so clicking a page arrow runs the command instead of pasting it.
 
+const { head } = require('../icons');
+const { marker, pageOf } = require('../style');
+
 const PER_PAGE = 8;
 const NAME_COLOURS = ['aqua', 'green', 'gold', 'light_purple', 'yellow'];
 
@@ -117,6 +120,11 @@ module.exports = {
                 : '';
 
             const isNick = Boolean(real) && real.toLowerCase() !== player.name.toLowerCase();
+            // The face goes before the name. A nick shows the head of the real
+            // account, because that is the skin the client can find.
+            parts.push(marker());
+            const face = head(real || player.name, bot.client?.version);
+            if (face) parts.push(face, { text: ' ', color: 'dark_gray' });
             parts.push({
                 text: player.name,
                 color: vanished
@@ -163,7 +171,7 @@ module.exports = {
                     click: { action: 'suggest_command', value: `${ctx.prefix}list${scopeArg} ${page - 1}` }
                 });
             }
-            parts.push({ text: `page ${page}/${pages}`, color: 'gray' });
+            parts.push(pageOf(page, pages));
             if (page < pages) {
                 parts.push({
                     text: ' ▶',
