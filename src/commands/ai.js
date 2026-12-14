@@ -13,6 +13,7 @@
 
 const { AIClient } = require('../ai');
 const { TOOLS: LOOKUP_TOOLS, run: runLookupTool } = require('../ai-tools');
+const { runInShell } = require('./shell');
 const { withNotice } = require('../notice');
 const { levelName } = require('../permissions');
 const { stripColors } = require('../minecraft/text');
@@ -82,6 +83,32 @@ const RUN_SERVER_TOOL = {
                     description:
                         'Wait for the command block to report what it printed, up to about 3 seconds. Use it when ' +
                         'the player needs the result; leave it out for a command that just acts.'
+                }
+            },
+            required: ['command']
+        }
+    }
+};
+
+// The shell is the same one `shell` uses: the ai opens it when none is open,
+// and works in the bot's own temporary directory. It is a normal tool that any
+// player can reach, the same way the shell command itself is public.
+const SHELL_TOOL = {
+    type: 'function',
+    function: {
+        name: 'run_shell_command',
+        description:
+            'Run a Linux shell command on the bot\'s own machine, in a temporary directory, and get what it ' +
+            'printed. Use it for files, processes, downloads or anything the bot\'s other tools cannot do. The ' +
+            'command runs on the machine the bot runs on, not on the player\'s computer and not inside Minecraft. ' +
+            'Pass one command per call; use a longer timeoutMs for something slow.',
+        parameters: {
+            type: 'object',
+            properties: {
+                command: { type: 'string', description: 'The shell command, e.g. "uname -a" or "ls -la".' },
+                timeoutMs: {
+                    type: 'number',
+                    description: 'How long to wait for output, in milliseconds. Default 10000, at most 30000.'
                 }
             },
             required: ['command']
@@ -329,6 +356,10 @@ function systemPrompt(ctx, commands) {
             'article, web_search finds pages, web_fetch reads one, and run_code runs a short JavaScript snippet in a ' +
             'sandbox. Prefer them over guessing or over your own memory, which may be out of date. Say where something ' +
             'came from when it came from the wiki or the web.',
+        'run_shell_command runs a shell command on the machine the bot runs on, in a temporary directory. The shell ' +
+            'starts by itself; the player does not need to open it. Use it when the player asks for something only a ' +
+            'real shell can do, and give them the short version of what it printed. Never claim a command worked ' +
+            'unless the tool returned ok:true.',
         `Commands ${name} may run:\n${list}`,
         `Final reminder: stay in the dry, unbothered voice, answer the actual question in a line or two, and keep ` +
             `${name}'s rank to ${name}${knownRank ? ` (${rank})` : ''}; nobody else has a rank you know.`,
@@ -404,6 +435,16 @@ async function runBotCommand(ctx, raw, visible = false, allowVisible = false) {
 // A raw server command goes out of the core exactly the way `cb` and `core`
 // send one, so a player who may run those may run this. Anything else would be
 // the model handing out a power the player does not have.
+// The shell tool is public, like the shell command. Only config can turn it
+// off, with shell.enabled: false, which is the same switch the command reads.
+async function runShellCommand(ctx, raw, timeoutMs) {
+    if (ctx.config?.shell?.enabled === false) {
+        return { ok: false, error: 'The shell is off in config (shell.enabled).' };
+    }
+    if (!ctx.bot) return { ok: false, error: 'There is no bot to run a shell on.' };
+    return runInShell(ctx.bot, raw, { timeoutMs });
+}
+
 async function runServerCommand(ctx, raw, wait = false) {
     const body = String(raw ?? '').trim().replace(/^\/+/, '').replace(/[\r\n\t]/g, ' ').slice(0, 256);
     if (!body) return { ok: false, error: 'The command is empty.' };
@@ -518,6 +559,7 @@ module.exports = {
                 tools: [
                     ...(commands.length ? [RUN_COMMAND_TOOL, HELP_TOOL] : []),
                     RUN_SERVER_TOOL,
+                    SHELL_TOOL,
                     WAIT_TOOL,
                     ...LOOKUP_TOOLS
                 ],
@@ -530,6 +572,9 @@ module.exports = {
                     }
                     if (name === 'run_server_command') {
                         return runServerCommand(ctx, args.command, args.wait === true);
+                    }
+                    if (name === 'run_shell_command') {
+                        return runShellCommand(ctx, args.command, args.timeoutMs);
                     }
                     if (name === 'bot_command_help') return commandHelp(ctx, args.command);
                     if (name === 'wait_for_chat') return waitForChat(ctx, args);
@@ -557,5 +602,6 @@ module.exports.FEW_SHOT = FEW_SHOT;
 module.exports.playerAskedForOutput = playerAskedForOutput;
 module.exports.runBotCommand = runBotCommand;
 module.exports.runServerCommand = runServerCommand;
+module.exports.runShellCommand = runShellCommand;
 module.exports.commandHelp = commandHelp;
 module.exports.waitForChat = waitForChat;

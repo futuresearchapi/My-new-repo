@@ -43,6 +43,17 @@ function blackText(output) {
     return output.split('\\n').map(line => `§0${line.replaceAll('§r', '')}`).join('\\n');
 }
 
+// Terminal escape sequences and carriage returns are noise once the text is
+// read as plain lines.
+function stripAnsi(value) {
+    return String(value ?? '')
+        .replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '')
+        .replace(/\u001b[()][A-Za-z0-9]/g, '')
+        .replace(/\u001b[=>]/g, '')
+        .replace(/\u001b\][^\u0007]*\u0007/g, '')
+        .replace(/\r/g, '');
+}
+
 // The reference's font widths: four bytes per character, the character, a
 // space, its width as a digit, and a newline.
 //
@@ -105,6 +116,11 @@ class Shell {
         this.closed = false;
         this.output = [];
         this.waiters = [];
+        // A second reader: the screen takes the bytes away as it draws, but a
+        // command that only wants the text (the ai's shell tool) watches whole
+        // lines instead and leaves the bytes where they are.
+        this.lineBuffer = [];
+        this.lineWatchers = new Set();
 
         const found = findShell();
         if (!found) {
@@ -152,9 +168,31 @@ class Shell {
     }
 
     push(chunk) {
-        for (const byte of chunk) this.output.push(byte);
+        for (const byte of chunk) {
+            this.output.push(byte);
+            if (byte !== 10) {
+                this.lineBuffer.push(byte);
+                // A line with no newline for ever would grow without end.
+                if (this.lineBuffer.length > 8192) this.lineBuffer.shift();
+                continue;
+            }
+            const line = Buffer.from(this.lineBuffer).toString('utf-8').replace(/\r$/, '');
+            this.lineBuffer = [];
+            for (const watcher of this.lineWatchers) {
+                try {
+                    watcher(line);
+                } catch { /* a bad watcher is not the shell's problem */ }
+            }
+        }
         const waiters = this.waiters.splice(0);
         for (const waiter of waiters) waiter();
+    }
+
+    // Every complete line, without taking it from the screen. Returns the
+    // function that stops watching.
+    watchLines(handler) {
+        this.lineWatchers.add(handler);
+        return () => this.lineWatchers.delete(handler);
     }
 
     // The next line of output, without its newline.
@@ -200,6 +238,7 @@ class Shell {
 
     kill() {
         this.closed = true;
+        this.lineWatchers.clear();
         this.removeExitHook?.();
         try {
             this.terminal?.kill();
@@ -436,5 +475,6 @@ module.exports = {
     SCREEN_GAP,
     SCREEN_NBT,
     SCREEN_TEXT_NBT,
-    blackText
+    blackText,
+    stripAnsi
 };

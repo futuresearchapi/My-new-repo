@@ -13,7 +13,7 @@
 const playerdata = require('../playerdata');
 const {
     Shell, Screen, loadCharacterWidths, shellProblem,
-    SCREEN_TAG, SCREEN_TEXT_TAG, SCREEN_GAP, SCREEN_NBT, SCREEN_TEXT_NBT, blackText
+    SCREEN_TAG, SCREEN_TEXT_TAG, SCREEN_GAP, SCREEN_NBT, SCREEN_TEXT_NBT, blackText, stripAnsi
 } = require('../shell');
 
 const state = new WeakMap();
@@ -33,6 +33,82 @@ function shellFor(bot) {
 function setShell(bot, shell) {
     if (shell) state.set(bot, shell);
     else state.delete(bot);
+}
+
+// A shell for a command that did not ask for one: the ai's shell tool runs in
+// the same shell `shell start` uses, and opens one itself when none is open.
+// The bot keeps it until it dies, so a second call reuses the same shell.
+function ensureShell(bot, server = bot?.server || {}) {
+    const existing = shellFor(bot);
+    if (existing && !existing.closed) return existing;
+    if (shellProblem()) return null;
+
+    const created = new Shell({
+        username: server.username || 'bot',
+        host: server.host || 'server',
+        port: server.port || 25565,
+        textDisplay: false
+    });
+    setShell(bot, created);
+    return created;
+}
+
+// Run one command and give back what it printed. Nothing here takes the output
+// from the screen: the lines are watched as they come, so a text display keeps
+// drawing the same bytes.
+const SHELL_IDLE_MS = 700;
+const SHELL_TIMEOUT_MS = 10000;
+
+async function runInShell(bot, command, { timeoutMs = SHELL_TIMEOUT_MS } = {}) {
+    const text = String(command ?? '').replace(/[\r\n]+/g, ' ').trim().slice(0, 500);
+    if (!text) return { ok: false, error: 'The command is empty.' };
+
+    const shell = ensureShell(bot);
+    if (!shell) return { ok: false, error: 'This machine has no shell program to run.' };
+    if (shell.closed) {
+        setShell(bot, null);
+        return { ok: false, error: 'The shell has stopped.' };
+    }
+
+    // A command that never prints is cut off rather than left to hang.
+    const wait = Math.max(500, Math.min(30000, Number(timeoutMs) || SHELL_TIMEOUT_MS));
+    const lines = [];
+    let lastOutput = Date.now();
+    const unwatch = shell.watchLines(line => {
+        lines.push(line);
+        lastOutput = Date.now();
+    });
+
+    try {
+        const started = Date.now();
+        shell.send(`${text}\n`);
+        await new Promise(resolve => {
+            const timer = setInterval(() => {
+                const now = Date.now();
+                const quiet = now - lastOutput;
+                if (now - started >= wait || (lines.length && quiet >= SHELL_IDLE_MS)) {
+                    clearInterval(timer);
+                    resolve();
+                }
+            }, 50);
+        });
+    } finally {
+        unwatch();
+    }
+
+    // The terminal echoes the command back; that line is not output.
+    const body = lines
+        .map(stripAnsi)
+        .filter(line => !line.trim().endsWith(text))
+        .join('\n')
+        .trim();
+
+    return {
+        ok: true,
+        command: text,
+        output: body.slice(0, 4000) || '(the command printed nothing)',
+        ...(lines.length ? {} : { note: 'nothing came back in time' })
+    };
 }
 
 async function draw(ctx, shell) {
@@ -90,7 +166,13 @@ module.exports = {
             if (mode === 'chat') return ctx.reply('Chat shells are currently disabled.');
             if (mode !== 'textdisplay') return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
 
-            if (shell) return ctx.reply('A shell is already open on this bot!');
+            // A shell the ai opened has no screen; `start` takes it over and
+            // gives the player the text display they asked for.
+            if (shell && shell.isTextDisplay) return ctx.reply('A shell is already open on this bot!');
+            if (shell) {
+                shell.kill();
+                setShell(ctx.bot, null);
+            }
             // The shell runs on the bot's own machine. A machine with no shell
             // program at all gets a clear answer instead of an empty screen.
             const problem = shellProblem();
@@ -172,3 +254,7 @@ module.exports = {
         return ctx.reply(`Unknown shell option "${sub}".`);
     }
 };
+
+// The ai's shell tool runs through these, in the same shell as `shell`.
+module.exports.runInShell = runInShell;
+module.exports.ensureShell = ensureShell;
