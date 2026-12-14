@@ -19,6 +19,10 @@ const PER_PAGE_ACCOUNTS = 10;
 // A player's address list names only a few accounts per address; the address
 // itself opens the full list, so a crowded one does not fill the chat.
 const PER_IP_ACCOUNTS = 5;
+// Resolving every account on a crowded address is what made `alts` crawl: one
+// address can hold thousands of rows. Only enough names to fill the line are
+// resolved; the rest are one click away on the address itself.
+const MAX_OTHER_RESOLVES = PER_IP_ACCOUNTS * 4;
 const MAX_SERVERS = 3;
 const ONLINE_COLOUR = 'green';
 const IP_COLOUR = 'aqua';
@@ -152,6 +156,13 @@ async function byPlayer(ctx, player, askedPage = 1) {
     const start = (page - 1) * PER_PAGE_IPS;
     const shown = ips.slice(start, start + PER_PAGE_IPS);
     const online = onlineNames(ctx.bot);
+    // A name is resolved once per command, however many addresses it is on.
+    const resolved = new Map();
+    const resolveOnce = async name => {
+        const key = String(name || '').toLowerCase();
+        if (!resolved.has(key)) resolved.set(key, await ctx.resolveName(name));
+        return resolved.get(key);
+    };
     for (const row of shown) {
         const others = ctx.store
             .playersForIp(row.ip)
@@ -178,16 +189,19 @@ async function byPlayer(ctx, player, askedPage = 1) {
         // two rows that resolve to the same account into one.
         const resolvedOthers = [];
         const seenAccounts = new Set();
+        let scanned = 0;
         for (const other of others) {
+            if (resolvedOthers.length >= PER_IP_ACCOUNTS || scanned >= MAX_OTHER_RESOLVES) break;
+            scanned += 1;
             const original = other.name;
-            const real = await ctx.resolveName(original);
+            const real = await resolveOnce(original);
             const name = real || original;
             const key = String(name).toLowerCase();
             if (seenAccounts.has(key)) continue;
             seenAccounts.add(key);
             resolvedOthers.push({ ...other, name, nick: original });
         }
-        const shownOthers = resolvedOthers.slice(0, PER_IP_ACCOUNTS);
+        const shownOthers = resolvedOthers;
         shownOthers.forEach((other, index) => {
             if (index) parts.push({ text: ', ', color: 'dark_gray' });
             const entryPart = account({ name: other.name, prefix: ctx.prefix, bot: ctx.bot });
@@ -197,7 +211,7 @@ async function byPlayer(ctx, player, askedPage = 1) {
             }
             parts.push(entryPart);
         });
-        const left = resolvedOthers.length - shownOthers.length;
+        const left = others.length - scanned;
         if (left > 0) {
             parts.push({
                 text: ` +${left} more`,
@@ -214,11 +228,17 @@ async function byPlayer(ctx, player, askedPage = 1) {
 
 async function byIp(ctx, ip, askedPage = 1) {
     const rawAccounts = ctx.store.playersForIp(ip);
+    // The page is cut first: an address with thousands of rows only resolves
+    // the ten names it shows, not all of them.
+    const pages = Math.max(1, Math.ceil(rawAccounts.length / PER_PAGE_ACCOUNTS));
+    const page = clampPage(askedPage, pages);
+    const start = (page - 1) * PER_PAGE_ACCOUNTS;
+    const rows = rawAccounts.slice(start, start + PER_PAGE_ACCOUNTS);
     // Nicks are not accounts: resolve each row to the real account name and
     // drop rows that collapse onto one already shown.
     const seenAccounts = new Set();
     const accounts = [];
-    for (const row of rawAccounts) {
+    for (const row of rows) {
         const original = row.name || '';
         const name = await ctx.resolveName(original);
         const resolved = name || original || '(unknown)';
@@ -227,22 +247,19 @@ async function byIp(ctx, ip, askedPage = 1) {
         seenAccounts.add(key);
         accounts.push({ ...row, name: resolved, nick: original });
     }
-    const pages = Math.max(1, Math.ceil(accounts.length / PER_PAGE_ACCOUNTS));
-    const page = clampPage(askedPage, pages);
 
     const parts = [
         { text: 'ip ', color: 'gold' },
         { text: ip, color: IP_COLOUR },
         {
-            text: accounts.length
-                ? ` — ${accounts.length} account(s)${pages > 1 ? `, page ${page}/${pages}` : ''}`
+            text: rawAccounts.length
+                ? ` — ${rawAccounts.length} account(s)${pages > 1 ? `, page ${page}/${pages}` : ''}`
                 : ' — nobody seen',
             color: 'gray'
         }
     ];
 
-    const start = (page - 1) * PER_PAGE_ACCOUNTS;
-    const shown = accounts.slice(start, start + PER_PAGE_ACCOUNTS);
+    const shown = accounts;
     const online = onlineNames(ctx.bot);
     for (const row of shown) {
         const name = row.name || '(unknown)';
@@ -288,13 +305,19 @@ module.exports = {
         }
 
         if (lookup.usable && page <= 1) {
-            // A named lookup is the moment to ask the server, not before, and
-            // paging through the answer is not a reason to ask again.
-            await withNotice(
-                ctx,
-                `Looking up the addresses of ${target}...`,
-                () => lookup.lookup(target, { force: true })
-            );
+            if (lookup.historyFor(target).length) {
+                // Something is already stored, so the answer does not wait on a
+                // command block round trip: the page is shown now and a newer
+                // answer is fetched behind it for the next look.
+                lookup.refresh?.(target);
+            } else {
+                // The first look has nothing to show without asking.
+                await withNotice(
+                    ctx,
+                    `Looking up the addresses of ${target}...`,
+                    () => lookup.lookup(target, { force: true })
+                );
+            }
         }
 
         await byPlayer(ctx, target, page);

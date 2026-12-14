@@ -623,6 +623,27 @@ async function main() {
         assert.throws(() => loadConfig(tmpConfig({ tor: { country: 'america' } })), ConfigError);
     });
 
+    await check('the npm tor bundle is unpacked for a linux host', async () => {
+        if (process.platform !== 'linux') return;
+        const { prepareBundle, torrcFor } = require('../src/tor');
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vbot-torbundle-'));
+        try {
+            const bundle = prepareBundle({ dataDir: dir, platformInfo: {}, log: logger });
+            // The packages are optional dependencies, so a checkout without them
+            // keeps the system-tor path and has nothing to check here.
+            if (!bundle) return;
+            assert.ok(fs.statSync(bundle.binary).size > 1000, 'the tor program was written');
+            assert.ok(fs.existsSync(path.join(bundle.binDir, 'libtor.so')),
+                'the library it loads is next to it');
+            if (!bundle.geoip) return;
+            const rc = torrcFor({ dataDir: dir, country: 'us', geoip: bundle.geoip });
+            assert.match(rc, /^GeoIPFile \//m, 'the country data the exit pin needs');
+            assert.match(rc, /^GeoIPv6File \//m);
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
     // --- uuid ---------------------------------------------------------------
     await check('offline uuids match minecraft-protocol (200 names)', () => {
         let reference;

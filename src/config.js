@@ -283,8 +283,10 @@ function defaults() {
         // dropped, a login that never comes) is the address being blocked, so
         // the same server is tried again through a Tor exit. `country` pins
         // every circuit to one exit country, so the retry leaves from where it
-        // is supposed to. Without the tor binary the fallback records why and
-        // the bot keeps connecting the way it did before.
+        // is supposed to. On Linux a tor build and its geoip data come from two
+        // npm packages, so no tor install is needed; `bundle: false` turns that
+        // off and leaves the system binary. Without either, the fallback records
+        // why and the bot keeps connecting the way it did before.
         tor: {
             enabled: true,
             host: '127.0.0.1',
@@ -292,8 +294,10 @@ function defaults() {
             // ISO country code, or "" to let tor choose.
             country: 'us',
             // The installed binary; a tor already listening on `port` is used
-            // as it is.
+            // as it is. Leave it as "tor" to use the bundled npm build first.
             binary: 'tor',
+            // Unpack the npm tor into dataDir/bin on first use.
+            bundle: true,
             // DataDirectory and the generated torrc live here.
             dataDir: 'data/tor',
             timeoutMs: 180000

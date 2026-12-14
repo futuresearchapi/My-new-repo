@@ -42,6 +42,9 @@ class IpLookup {
         this.cache = new Map();
         this.detailsCache = new Map();
         this.inflight = new Map();
+        // When each name was last asked, so a command that shows stored data
+        // can refresh behind its reply without asking again on every click.
+        this.askedAt = new Map();
         // Named "pending" because queue() is the method that feeds it.
         this.pending = [];
         this.queued = new Set();
@@ -86,6 +89,7 @@ class IpLookup {
         if (!force && cached && Date.now() - cached.at < this.cacheMs) return cached.ips;
         if (this.inflight.has(key)) return this.inflight.get(key);
 
+        this.askedAt.set(key, Date.now());
         const run = this.ask(name)
             .then(ips => {
                 this.cache.set(key, { ips, at: Date.now() });
@@ -187,6 +191,17 @@ class IpLookup {
         return result;
     }
 
+    // A re-check for a reply that already went out. It never waits and never
+    // asks twice inside minAgeMs, so opening the same player again is instant.
+    refresh(name, { minAgeMs = 60000 } = {}) {
+        if (!this.usable) return false;
+        const key = this.keyFor(name);
+        if (!key) return false;
+        const asked = this.askedAt.get(key) || 0;
+        if (Date.now() - asked < minAgeMs) return false;
+        return this.queue(name, { force: true });
+    }
+
     // Background lookup, one at a time: a join should not fire eight commands.
     queue(name, { force = false } = {}) {
         if (!this.usable || this.destroyed) return false;
@@ -264,6 +279,7 @@ class IpLookup {
         this.rescanTimer = null;
         this.cache.clear();
         this.detailsCache.clear();
+        this.askedAt.clear();
     }
 }
 

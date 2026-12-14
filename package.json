@@ -23,5 +23,9 @@
     "prismarine-chunk": "^1.41.0",
     "prismarine-nbt": "^2.8.0",
     "warproxy": "^0.2.0"
+  },
+  "optionalDependencies": {
+    "kmp-tor.resource-exec-tor.linux-libc": "^409.5.1-SNAPSHOT.0",
+    "kmp-tor.resource-geoip": "^409.5.1-SNAPSHOT.0"
   }
 }

@@ -84,9 +84,14 @@ screen going off, and runs a supervisor that restarts it after an error. For a
 bot that comes back after a reboot, install the Termux:Boot app and run the
 setup with `--boot`, which writes `~/.termux/boot/vbot`.
 
-### tor and WARP on Android
+### tor and WARP
 
-Both are optional and both are wired up for Termux:
+On Linux, tor needs no install: two npm packages carry a tor build and its
+geoip data, and vbot unpacks them into `data/tor/bin` on first use. Set
+`tor.bundle` to `false` to use a system `tor` instead. Other platforms use the
+system tor.
+
+Both routes are optional and both are wired up for Termux:
 
 - `pkg install tor` gives the fallback route; its geoip files are found under
   `$PREFIX/share/tor` instead of `/usr/share/tor`, and `tor.binary` can stay
