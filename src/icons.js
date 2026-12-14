@@ -54,7 +54,9 @@ const DEFAULT = { atlas: 'items', sprite: 'item/paper', fallback: '»' };
 // skin up by.
 function head(name, version, { hat = true } = {}) {
     if (!name || !spritesSupported(version)) return null;
-    return { head: { name: String(name), hat } };
+    // White keeps the skin colours crisp: a player head inherits colour from
+    // any enclosing component, so an unset colour can pick up a neighbour's.
+    return { head: { name: String(name), hat }, color: 'white' };
 }
 
 // A part ready for ctx.reply. It is a sprite on a current server and plain
@@ -65,7 +67,10 @@ function icon(name, version) {
         return {
             atlas: `minecraft:${chosen.atlas}`,
             sprite: `minecraft:${chosen.sprite}`,
-            fallback: chosen.fallback
+            fallback: chosen.fallback,
+            // White keeps the sprite's own colours; otherwise it can inherit a
+            // neighbour's colour (a red name next to it, for example).
+            color: 'white'
         };
     }
     // No colour on purpose: the icon keeps the colour of the chat font.
