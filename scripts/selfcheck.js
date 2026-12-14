@@ -3499,7 +3499,7 @@ async function main() {
         // Turned off, the client is never run at all.
         let touched = 0;
         const off = new Warp({
-            config: {},
+            config: { enabled: false },
             logger,
             run: async () => {
                 touched += 1;

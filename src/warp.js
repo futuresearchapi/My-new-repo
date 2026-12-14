@@ -76,7 +76,9 @@ class Warp {
         platformInfo = platform.detect()
     }) {
         this.config = config || {};
-        this.enabled = this.config.enabled === true;
+        // WARP is on unless it is turned off explicitly: a missing flag means on,
+        // so a hosting run without VBOT_WARP still tunnels through Cloudflare.
+        this.enabled = this.config.enabled !== false;
         this.binary = this.config.binary ? String(this.config.binary) : null;
         this.engine = this.config.engine ? String(this.config.engine) : null;
         // Termux has sing-box as a package and warproxy has no engine it can

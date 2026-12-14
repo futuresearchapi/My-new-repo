@@ -48,9 +48,13 @@ if (discordToken) {
 // WARP is warproxy, an npm dependency the bot starts itself: a SOCKS5 proxy on
 // localhost whose tunnel is the address the server sees. The workflow switches it
 // on; without it the bot connects directly.
+const warpRaw = process.env.VBOT_WARP;
+const warpEnabled = warpRaw === undefined || warpRaw === null || String(warpRaw).trim() === ''
+    ? true
+    : ['true', '1', 'yes', 'on'].includes(String(warpRaw).toLowerCase());
 config.warp = {
     ...(config.warp || {}),
-    enabled: ['true', '1'].includes(String(process.env.VBOT_WARP || '').toLowerCase())
+    enabled: warpEnabled
 };
 
 // Tor is the fallback route for a connection that gets no answer at all. The

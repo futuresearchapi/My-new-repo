@@ -24,10 +24,14 @@
     "country": "us",
     "bundle": true
   },
+  "warp": {
+    "enabled": true,
+    "port": 25344
+  },
   "bot": {
     "prefixes": [
       "`",
-      "°",
+      "\u00b0",
       "'",
       "]",
       "="
@@ -83,7 +87,7 @@
       "hotbarSlot": 0,
       "removeMs": 200
     },
-    "name": "{\"text\":\"§lstone.png\",\"color\":\"dark_gray\"}",
+    "name": "{\"text\":\"\u00a7lstone.png\",\"color\":\"dark_gray\"}",
     "area": {
       "size": 16,
       "y": -30
