@@ -46,17 +46,17 @@ module.exports = {
             parts.push({ text: ' ' });
             parts.push({
                 text: bot.id,
-                color: online ? 'aqua' : 'dark_gray',
+                color: online ? COLOR.label : COLOR.hint,
                 // A hidden server has nothing to copy: the click is left off
                 // rather than handing the address back under the name.
                 ...(bot.server?.hidden ? {} : { click: { action: 'copy_to_clipboard', value: address } }),
                 hover: { text: hover }
             });
-            parts.push({ text: ': ', color: 'dark_gray' });
+            parts.push({ text: ': ', color: COLOR.hint });
             parts.push({
                 text: `${online ? 'connected' : 'unavailable'}, `
                     + `${players.length} player${players.length === 1 ? '' : 's'}`,
-                color: online ? 'gray' : 'red',
+                color: online ? COLOR.note : COLOR.bad,
                 hover: { text: hover }
             });
         }

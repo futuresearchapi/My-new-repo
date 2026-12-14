@@ -1,5 +1,7 @@
 'use strict';
 
+const { COLOR } = require('../style');
+
 // Chess, ported from HermitBot's ChessPlugin: `chess challenge <player>`,
 // `chess resign`, `chess enable` and `chess disable`.
 //

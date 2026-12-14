@@ -1,5 +1,7 @@
 'use strict';
 
+const { COLOR } = require('../style');
+
 // Everything known about one player in one block: rank, uuid, whether they are
 // online (and vanished), where they stand right now, when they were last seen,
 // which servers they have been on, and how many addresses the record holds.

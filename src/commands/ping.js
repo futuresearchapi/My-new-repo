@@ -1,5 +1,7 @@
 'use strict';
 
+const { COLOR } = require('../style');
+
 // Without an argument: the bot's own connection latency. With a name: that
 // player's ping, read from `/ms <player>` at the moment the command runs — the
 // same output a player sees when they type it themselves.

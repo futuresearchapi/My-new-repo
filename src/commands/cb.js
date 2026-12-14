@@ -1,5 +1,7 @@
 'use strict';
 
+const { COLOR } = require('../style');
+
 module.exports = {
     name: 'cb',
     aliases: ['c'],

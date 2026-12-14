@@ -1,5 +1,7 @@
 'use strict';
 
+const { COLOR } = require('../style');
+
 // The weather somewhere, ported from NitoriBot's WeatherCommand: the same
 // WeatherAPI request, the same fields and the same order. The API key is the
 // one thing a port cannot carry, so it lives in config.json (`weather.apiKey`).

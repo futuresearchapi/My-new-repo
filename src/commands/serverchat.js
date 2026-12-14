@@ -1,5 +1,7 @@
 'use strict';
 
+const { COLOR } = require('../style');
+
 const { routeComponent, send } = require('../netchat');
 const { serverLabel } = require('../minecraft/address');
 

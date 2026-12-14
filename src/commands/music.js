@@ -1,5 +1,7 @@
 'use strict';
 
+const { COLOR } = require('../style');
+
 // Music, ported from chipmunkbot's MusicCommand: play a file from the songs
 // folder or a URL, stop, skip, pause, list, loop, jump to a time and change the
 // pitch.
@@ -52,14 +54,14 @@ function opted(ctx, name) {
 function toggleMessage(ctx) {
     const on = opted(ctx, ctx.username);
     const button = on
-        ? { text: '[opt out]', color: 'red', bold: true, click: { action: 'suggest_command', value: `${ctx.prefix}music leave` } }
-        : { text: '[opt in]', color: 'green', bold: true, click: { action: 'suggest_command', value: `${ctx.prefix}music join` } };
+        ? { text: '[opt out]', color: COLOR.bad, bold: true, click: { action: 'suggest_command', value: `${ctx.prefix}music leave` } }
+        : { text: '[opt in]', color: COLOR.good, bold: true, click: { action: 'suggest_command', value: `${ctx.prefix}music join` } };
     return {
         text: '',
         extra: [
-            { text: on ? 'Music is on for you. ' : 'Music is off for you. ', color: 'gray' },
+            { text: on ? 'Music is on for you. ' : 'Music is off for you. ', color: COLOR.note },
             button,
-            { text: on ? ' to stop hearing it.' : ' to hear it.', color: 'gray' }
+            { text: on ? ' to stop hearing it.' : ' to hear it.', color: COLOR.note }
         ]
     };
 }
@@ -70,9 +72,9 @@ function optInMessage(ctx) {
     return {
         text: '',
         extra: [
-            { text: 'Music is off for you. ', color: 'gray' },
-            { text: '[opt in]', color: 'green', bold: true, click: { action: 'suggest_command', value: `${ctx.prefix}music join` } },
-            { text: ' to hear it.', color: 'gray' }
+            { text: 'Music is off for you. ', color: COLOR.note },
+            { text: '[opt in]', color: COLOR.good, bold: true, click: { action: 'suggest_command', value: `${ctx.prefix}music join` } },
+            { text: ' to hear it.', color: COLOR.note }
         ]
     };
 }
@@ -81,9 +83,9 @@ function optOutMessage(ctx) {
     return {
         text: '',
         extra: [
-            { text: 'Music is on for you. ', color: 'gray' },
-            { text: '[opt out]', color: 'red', bold: true, click: { action: 'suggest_command', value: `${ctx.prefix}music leave` } },
-            { text: ' to stop hearing it.', color: 'gray' }
+            { text: 'Music is on for you. ', color: COLOR.note },
+            { text: '[opt out]', color: COLOR.bad, bold: true, click: { action: 'suggest_command', value: `${ctx.prefix}music leave` } },
+            { text: ' to stop hearing it.', color: COLOR.note }
         ]
     };
 }
@@ -239,7 +241,7 @@ module.exports = {
                 const relativePath = quote(path.join(relative, entry.name));
                 parts.push({
                     text: entry.directory ? `${entry.name}/\n` : `${entry.name}\n`,
-                    color: (index++ % 2) === 0 ? 'aqua' : 'gold',
+                    color: (index++ % 2) === 0 ? COLOR.label : COLOR.heading,
                     click: {
                         action: 'suggest_command',
                         value: `${ctx.prefix}music ${entry.directory ? 'list' : 'play'} ${relativePath}`
@@ -247,7 +249,7 @@ module.exports = {
                     hover: { action: 'show_text', value: `Click to ${entry.directory ? 'list' : 'play'} ${entry.name}` }
                 });
             }
-            if (!shown.length && !all.length) parts.push({ text: 'no songs here', color: 'gray' });
+            if (!shown.length && !all.length) parts.push({ text: 'no songs here', color: COLOR.note });
 
             // Page arrows at the bottom, so a folder of hundreds of songs can be
             // walked without typing a page number.
@@ -266,17 +268,17 @@ module.exports = {
                     click: { action: 'suggest_command', value: `${ctx.prefix}music list ${dirArg}${page + 1}`.trim() }
                 });
             }
-            footer.push({ text: `page ${page}/${pages}`, color: 'gray' });
+            footer.push({ text: `page ${page}/${pages}`, color: COLOR.note });
 
             const extra = [...parts];
             if (footer.length) {
-                extra.push({ text: '\n', color: 'gray' });
+                extra.push({ text: '\n', color: COLOR.note });
                 for (const part of footer) extra.push(part);
             }
 
             return ctx.reply({
                 text: `Songs${relative ? ` - ${relative}` : ''} (${all.length}) - `,
-                color: 'gold',
+                color: COLOR.heading,
                 extra
             });
         }
@@ -313,27 +315,27 @@ module.exports = {
                 const name = path.basename(relativePath);
                 parts.push({
                     text: `${name}\n`,
-                    color: (index++ % 2) === 0 ? 'aqua' : 'gold',
+                    color: (index++ % 2) === 0 ? COLOR.label : COLOR.heading,
                     click: { action: 'suggest_command', value: `${ctx.prefix}music play ${quote(relativePath)}` },
                     hover: { action: 'show_text', value: `Click to play ${name}` }
                 });
             }
-            if (!shown.length) parts.push({ text: 'no matches', color: 'gray' });
+            if (!shown.length) parts.push({ text: 'no matches', color: COLOR.note });
 
             const footer = [];
             if (page > 1) footer.push({ text: '[prev] ', color: 'yellow', click: { action: 'suggest_command', value: `${ctx.prefix}music search ${quote(term)} ${page - 1}` } });
             if (page < pages) footer.push({ text: '[next] ', color: 'yellow', click: { action: 'suggest_command', value: `${ctx.prefix}music search ${quote(term)} ${page + 1}` } });
-            footer.push({ text: `page ${page}/${pages}`, color: 'gray' });
+            footer.push({ text: `page ${page}/${pages}`, color: COLOR.note });
 
             const extra = [...parts];
             if (footer.length) {
-                extra.push({ text: '\n', color: 'gray' });
+                extra.push({ text: '\n', color: COLOR.note });
                 for (const part of footer) extra.push(part);
             }
 
             return ctx.reply({
                 text: `Search "${term}" (${matches.length}) - `,
-                color: 'gold',
+                color: COLOR.heading,
                 extra
             });
         }

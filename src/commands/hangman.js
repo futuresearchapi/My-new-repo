@@ -1,5 +1,7 @@
 'use strict';
 
+const { COLOR } = require('../style');
+
 // Hangman's command half, ported from plobot: `hangman` shows the allowed number
 // of wrong guesses, `hangman <n>` changes it (for the next game). The guessing
 // half is a chat listener in src/hangman.js, because a guess is one capital

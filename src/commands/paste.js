@@ -1,5 +1,7 @@
 'use strict';
 
+const { COLOR } = require('../style');
+
 // Named text kept in the database and read back in chat, the way plobot's paste
 // works: no arguments lists what is stored, one argument shows a paste, and two
 // or more create or replace one. Nothing is ever deleted by a reader, and

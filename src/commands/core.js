@@ -1,5 +1,7 @@
 'use strict';
 
+const { COLOR } = require('../style');
+
 const { levelName } = require('../permissions');
 const { icon } = require('../icons');
 

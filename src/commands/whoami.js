@@ -1,5 +1,7 @@
 'use strict';
 
+const { COLOR } = require('../style');
+
 const { shortUuid } = require('../minecraft/uuid');
 
 module.exports = {

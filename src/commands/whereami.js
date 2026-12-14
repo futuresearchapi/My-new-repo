@@ -1,5 +1,7 @@
 'use strict';
 
+const { COLOR } = require('../style');
+
 const { serverLabel } = require('../minecraft/address');
 const playerdata = require('../playerdata');
 

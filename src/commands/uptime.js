@@ -1,5 +1,7 @@
 'use strict';
 
+const { COLOR } = require('../style');
+
 function formatDuration(seconds) {
     const days = Math.floor(seconds / 86400);
     const hours = Math.floor((seconds % 86400) / 3600);

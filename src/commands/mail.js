@@ -1,5 +1,7 @@
 'use strict';
 
+const { COLOR } = require('../style');
+
 // Offline messages, kept in the database so they outlive a session. A mailbox
 // follows the name the way ranks do; `/mail` on its own says whether anything
 // is waiting, and `read` marks what it shows as read.

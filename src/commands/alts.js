@@ -107,13 +107,13 @@ function nameHover(bot, name, hint) {
 // reads as before.
 function pushFace(parts, bot, name) {
     const face = head(name, bot?.client?.version);
-    if (face) parts.push(face, { text: ' ', color: 'dark_gray' });
+    if (face) parts.push(face, { text: ' ', color: COLOR.hint });
 }
 
 function account({ name, prefix, bot }) {
     return {
         text: name,
-        color: 'white',
+        color: COLOR.value,
         hover: nameHover(bot, name, `Show the addresses of ${name}`),
         click: { action: 'suggest_command', value: `${prefix}alts ${name}` }
     };
@@ -139,7 +139,7 @@ function addPager(parts, ctx, { command, page, pages }) {
     if (page > 1) {
         parts.push({
             text: '◀ ',
-            color: 'aqua',
+            color: COLOR.label,
             hover: { text: 'Previous page' },
             click: { action: 'suggest_command', value: `${ctx.prefix}${command} ${page - 1}` }
         });
@@ -148,7 +148,7 @@ function addPager(parts, ctx, { command, page, pages }) {
     if (page < pages) {
         parts.push({
             text: ' ▶',
-            color: 'aqua',
+            color: COLOR.label,
             hover: { text: 'Next page' },
             click: { action: 'suggest_command', value: `${ctx.prefix}${command} ${page + 1}` }
         });
@@ -166,12 +166,12 @@ async function byPlayer(ctx, player, askedPage = 1) {
     const parts = [{ text: 'alts ', color: COLOR.note }];
     pushFace(parts, ctx.bot, player);
     parts.push(
-        { text: player, color: 'white', hover: nameHover(ctx.bot, player, `Show the addresses of ${player}`) },
+        { text: player, color: COLOR.value, hover: nameHover(ctx.bot, player, `Show the addresses of ${player}`) },
         {
             text: ips.length
                 ? ` — ${ips.length} address(es)${where}${pages > 1 ? `, page ${page}/${pages}` : ''}`
                 : ` — no addresses stored yet${where}`,
-            color: 'gray'
+            color: COLOR.note
         }
     );
 
@@ -180,7 +180,7 @@ async function byPlayer(ctx, player, askedPage = 1) {
             text: lookup?.usable
                 ? `\nCould not read one back from the lookup command.`
                 : '\nIP lookup is off in config (alts.lookupCommand).',
-            color: 'dark_gray'
+            color: COLOR.hint
         });
         ctx.reply(parts);
         return;
@@ -207,16 +207,16 @@ async function byPlayer(ctx, player, askedPage = 1) {
             hover: { text: `Show every account on ${row.ip}` },
             click: { action: 'suggest_command', value: `${ctx.prefix}alts ${row.ip}` }
         });
-        parts.push({ text: ` (${timeAgo(row.last_seen)})`, color: 'dark_gray' });
+        parts.push({ text: ` (${timeAgo(row.last_seen)})`, color: COLOR.hint });
 
         if (!others.length) {
-            parts.push({ text: ' — no other accounts', color: 'dark_gray' });
+            parts.push({ text: ' — no other accounts', color: COLOR.hint });
             continue;
         }
 
         // A few other accounts are named here: clicking the IP itself opens
         // the full list, which is paged.
-        parts.push({ text: ' — also ', color: 'gray' });
+        parts.push({ text: ' — also ', color: COLOR.note });
         // A nick is not the account: show the real account name, and collapse
         // two rows that resolve to the same account into one.
         const resolvedOthers = [];
@@ -235,7 +235,7 @@ async function byPlayer(ctx, player, askedPage = 1) {
         }
         const shownOthers = resolvedOthers;
         shownOthers.forEach((other, index) => {
-            if (index) parts.push({ text: ', ', color: 'dark_gray' });
+            if (index) parts.push({ text: ', ', color: COLOR.hint });
             pushFace(parts, ctx.bot, other.name);
             const entryPart = account({ name: other.name, prefix: ctx.prefix, bot: ctx.bot });
             if (online.has(String(other.nick || other.name).toLowerCase())) {
@@ -248,7 +248,7 @@ async function byPlayer(ctx, player, askedPage = 1) {
         if (left > 0) {
             parts.push({
                 text: ` +${left} more`,
-                color: 'gray',
+                color: COLOR.note,
                 hover: { text: `Click to open every account on ${row.ip}` },
                 click: { action: 'suggest_command', value: `${ctx.prefix}alts ${row.ip}` }
             });
@@ -283,13 +283,13 @@ async function byIp(ctx, ip, askedPage = 1) {
     }
 
     const parts = [
-        { text: 'ip ', color: 'gold' },
+        { text: 'ip ', color: COLOR.heading },
         { text: ip, color: IP_COLOUR },
         {
             text: rawAccounts.length
                 ? ` — ${rawAccounts.length} account(s)${where}${pages > 1 ? `, page ${page}/${pages}` : ''}`
                 : ` — nobody seen${where}`,
-            color: 'gray'
+            color: COLOR.note
         }
     ];
 
@@ -301,7 +301,7 @@ async function byIp(ctx, ip, askedPage = 1) {
         parts.push({ text: '\n' }, marker());
         pushFace(parts, ctx.bot, name);
         parts.push(account({ name, prefix: ctx.prefix, bot: ctx.bot }));
-        parts.push({ text: ` ${timeAgo(row.last_seen)}`, color: 'dark_gray' });
+        parts.push({ text: ` ${timeAgo(row.last_seen)}`, color: COLOR.hint });
         if (isOnline) parts.push({ text: ' (online)', color: ONLINE_COLOUR });
     }
 

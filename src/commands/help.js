@@ -3,8 +3,8 @@
 const { NAMES, levelName } = require('../permissions');
 const { COLOR } = require('../style');
 
-const RANK_COLOR = { public: 'gray', trusted: 'green', admin: 'red', owner: 'light_purple' };
-const COMMAND_COLOR = 'aqua';
+const RANK_COLOR = { public: COLOR.note, trusted: COLOR.good, admin: COLOR.bad, owner: 'light_purple' };
+const COMMAND_COLOR = COLOR.label;
 
 function usageOf(prefix, command) {
     return `${prefix}${command.usage || command.name}`;
@@ -77,8 +77,8 @@ module.exports = {
                     click: { action: 'suggest_command', value: suggest, noToken: true },
                     hover: { text: 'Click to suggest this command' }
                 },
-                { text: ' — ', color: 'dark_gray' },
-                { text: command.description || 'no description', color: 'gray' },
+                { text: ' — ', color: COLOR.hint },
+                { text: command.description || 'no description', color: COLOR.note },
                 { text: ` [${levelName(command.level)}]`, color: RANK_COLOR[levelName(command.level)] }
             ];
 
@@ -94,7 +94,7 @@ module.exports = {
             }
 
             const details = detailsLines(command);
-            if (details.length) parts.push({ text: `\n${details.join('\n')}`, color: 'dark_gray' });
+            if (details.length) parts.push({ text: `\n${details.join('\n')}`, color: COLOR.hint });
 
             ctx.reply(parts);
             return;
@@ -104,8 +104,8 @@ module.exports = {
         // it. A rank above theirs is not listed at all.
         const all = registry.listFor(ctx.level);
         const parts = [
-            { text: 'Commands', color: 'gold' },
-            { text: ` (${all.length})`, color: 'dark_gray' }
+            { text: 'Commands', color: COLOR.heading },
+            { text: ` (${all.length})`, color: COLOR.hint }
         ];
 
         for (const rank of NAMES) {
@@ -114,7 +114,7 @@ module.exports = {
 
             parts.push({ text: `\n${rank}: `, color: RANK_COLOR[rank] });
             group.forEach((command, index) => {
-                if (index) parts.push({ text: ' ', color: 'dark_gray' });
+                if (index) parts.push({ text: ' ', color: COLOR.hint });
                 parts.push(clickable(ctx.prefix, command));
             });
         }

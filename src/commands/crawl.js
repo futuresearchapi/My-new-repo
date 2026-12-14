@@ -1,5 +1,7 @@
 'use strict';
 
+const { COLOR } = require('../style');
+
 // Force the crawling pose with a barrier one block above the player, the same
 // trick plobot's crawl plugin uses. `keep` means an existing block is never
 // replaced, and `crawl stop` only clears a barrier, so a real block is never

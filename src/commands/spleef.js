@@ -1,5 +1,7 @@
 'use strict';
 
+const { COLOR } = require('../style');
+
 // Spleef, ported from HermitBot's SpleefPlugin: `spleef` creates a game, `spleef
 // join` joins it, `spleef start` (the creator only) builds the arena and runs
 // the countdown, and `spleef modifier ...` stacks effects and attributes on the

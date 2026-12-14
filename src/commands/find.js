@@ -1,5 +1,7 @@
 'use strict';
 
+const { COLOR } = require('../style');
+
 // Which server a player is on right now, or the one they were last seen on,
 // and the address they were there from. `seen` is the same command under the
 // name players already type: online is read live from every bot's player list,
@@ -67,15 +69,15 @@ module.exports = {
         const bots = ctx.bots instanceof Map ? ctx.bots : new Map([[ctx.bot?.id, ctx.bot]]);
         const live = onlineOn(bots, name);
         if (live.length) {
-            const parts = [{ text: `${live[0].name} is on `, color: 'gray' }];
+            const parts = [{ text: `${live[0].name} is on `, color: COLOR.note }];
             live.forEach((entry, index) => {
-                if (index) parts.push({ text: ', ', color: 'dark_gray' });
-                parts.push({ text: entry.id, color: 'aqua' });
+                if (index) parts.push({ text: ', ', color: COLOR.hint });
+                parts.push({ text: entry.id, color: COLOR.label });
                 if (entry.ip) {
-                    parts.push({ text: ' with the ip ', color: 'gray' });
-                    parts.push({ text: entry.ip, color: 'white' });
+                    parts.push({ text: ' with the ip ', color: COLOR.note });
+                    parts.push({ text: entry.ip, color: COLOR.value });
                 }
-                if (entry.vanished) parts.push({ text: ' (vanished)', color: 'dark_gray', italic: true });
+                if (entry.vanished) parts.push({ text: ' (vanished)', color: COLOR.hint, italic: true });
             });
             return ctx.reply(parts);
         }
@@ -92,41 +94,41 @@ module.exports = {
             if (!seenAt) return ctx.reply(`No record of ${name} on any server.`);
             const ip = ctx.store.ipsFor(name)[0]?.ip || null;
             const parts = [
-                { text: player?.name || name, color: 'white' },
-                { text: ' was last seen', color: 'gray' }
+                { text: player?.name || name, color: COLOR.value },
+                { text: ' was last seen', color: COLOR.note }
             ];
             if (ip) {
-                parts.push({ text: ' from ', color: 'gray' });
-                parts.push({ text: ip, color: 'white' });
+                parts.push({ text: ' from ', color: COLOR.note });
+                parts.push({ text: ip, color: COLOR.value });
             }
-            parts.push({ text: ` ${timeAgo(seenAt)} (${dateOf(seenAt)} UTC).`, color: 'dark_gray' });
+            parts.push({ text: ` ${timeAgo(seenAt)} (${dateOf(seenAt)} UTC).`, color: COLOR.hint });
             return ctx.reply(parts);
         }
 
         const [latest, ...others] = stored;
         const parts = [
-            { text: name, color: 'white' },
-            { text: ' was last seen on ', color: 'gray' },
-            { text: latest.server_id, color: 'aqua' }
+            { text: name, color: COLOR.value },
+            { text: ' was last seen on ', color: COLOR.note },
+            { text: latest.server_id, color: COLOR.label }
         ];
         const latestIp = ips.get(latest.server_id) || null;
         if (latestIp) {
-            parts.push({ text: ' from ', color: 'gray' });
-            parts.push({ text: latestIp, color: 'white' });
+            parts.push({ text: ' from ', color: COLOR.note });
+            parts.push({ text: latestIp, color: COLOR.value });
         }
-        parts.push({ text: ` ${timeAgo(latest.last_seen)} (${dateOf(latest.last_seen)} UTC)`, color: 'dark_gray' });
+        parts.push({ text: ` ${timeAgo(latest.last_seen)} (${dateOf(latest.last_seen)} UTC)`, color: COLOR.hint });
 
         // Every other server they were seen on, newest first, each with the
         // address recorded there.
         for (const row of others) {
             const ip = ips.get(row.server_id) || null;
-            parts.push({ text: '\nalso seen on ', color: 'gray' });
-            parts.push({ text: row.server_id, color: 'aqua' });
+            parts.push({ text: '\nalso seen on ', color: COLOR.note });
+            parts.push({ text: row.server_id, color: COLOR.label });
             if (ip) {
-                parts.push({ text: ' from ', color: 'gray' });
-                parts.push({ text: ip, color: 'white' });
+                parts.push({ text: ' from ', color: COLOR.note });
+                parts.push({ text: ip, color: COLOR.value });
             }
-            parts.push({ text: ` ${timeAgo(row.last_seen)}`, color: 'dark_gray' });
+            parts.push({ text: ` ${timeAgo(row.last_seen)}`, color: COLOR.hint });
         }
 
         ctx.reply(parts);

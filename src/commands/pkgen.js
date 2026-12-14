@@ -1,5 +1,7 @@
 'use strict';
 
+const { COLOR } = require('../style');
+
 // A simple parkour course, ported from HermitBot's ParkourGenPlugin: the player's
 // block and the way they face decide the first direction, then jumps step
 // forward 2-4 blocks, sideways -2..2, and up or down one, marking every landing

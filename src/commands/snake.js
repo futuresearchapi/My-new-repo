@@ -1,5 +1,7 @@
 'use strict';
 
+const { COLOR } = require('../style');
+
 // Snake in the world, ported from HermitBot's SnakePlugin.
 //
 // A 16x16 board of black concrete is built under the player, centred on their

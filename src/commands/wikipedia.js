@@ -1,5 +1,7 @@
 'use strict';
 
+const { COLOR } = require('../style');
+
 // A Wikipedia summary for a search, the way noratbot's wikipedia command works.
 // One API call: search, then the intro extract of the top result, plain text with
 // a clickable "read more" link.
@@ -70,22 +72,22 @@ module.exports = {
         if (!page) return ctx.reply(`No article found for ${query}.`);
 
         const parts = [
-            { text: 'wiki ', color: 'gold' },
+            { text: 'wiki ', color: COLOR.heading },
             {
                 text: page.title,
-                color: 'aqua',
+                color: COLOR.label,
                 click: { action: 'open_url', value: page.url },
                 hover: { text: page.url }
             },
             {
                 text: `\n${page.extract ? page.extract.slice(0, MAX_EXTRACT) : 'No summary available.'}`,
-                color: 'gray'
+                color: COLOR.note
             }
         ];
         if (page.url) {
             parts.push({
                 text: '\nread more',
-                color: 'aqua',
+                color: COLOR.label,
                 underlined: true,
                 click: { action: 'open_url', value: page.url }
             });

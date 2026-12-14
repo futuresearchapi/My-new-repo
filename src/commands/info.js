@@ -61,19 +61,19 @@ function serverInfo(ctx) {
     const since = bot.connectedAt;
 
     const { parts, add } = lines(ctx);
-    add('server', { text: 'server: ', color: 'gray' }, { text: `${bot.id} on ${address}`, color: 'white' });
-    add('core', { text: 'core: ', color: 'gray' },
-        ready ? { text: 'ready', color: 'green' } : { text: 'not ready', color: 'red' });
-    add('connected', { text: 'connected: ', color: 'gray' },
+    add('server', { text: 'server: ', color: COLOR.note }, { text: `${bot.id} on ${address}`, color: COLOR.value });
+    add('core', { text: 'core: ', color: COLOR.note },
+        ready ? { text: 'ready', color: COLOR.good } : { text: 'not ready', color: COLOR.bad });
+    add('connected', { text: 'connected: ', color: COLOR.note },
         since
-            ? { text: formatDuration((Date.now() - since) / 1000), color: 'white' }
-            : { text: 'not connected', color: 'red' });
-    add('bots', { text: 'bots: ', color: 'gray' }, { text: String(allBots(ctx)), color: 'white' });
-    add('ram', { text: 'ram: ', color: 'gray' },
-        { text: `${megabytes(memory.rss)} `, color: 'white' },
-        { text: `(heap ${megabytes(memory.heapUsed)}/${megabytes(memory.heapTotal)})`, color: 'dark_gray' });
-    add('cpu', { text: 'cpu cores: ', color: 'gray' }, { text: String(os.cpus().length), color: 'white' });
-    add('load', { text: 'load: ', color: 'gray' }, { text: load, color: 'white' });
+            ? { text: formatDuration((Date.now() - since) / 1000), color: COLOR.value }
+            : { text: 'not connected', color: COLOR.bad });
+    add('bots', { text: 'bots: ', color: COLOR.note }, { text: String(allBots(ctx)), color: COLOR.value });
+    add('ram', { text: 'ram: ', color: COLOR.note },
+        { text: `${megabytes(memory.rss)} `, color: COLOR.value },
+        { text: `(heap ${megabytes(memory.heapUsed)}/${megabytes(memory.heapTotal)})`, color: COLOR.hint });
+    add('cpu', { text: 'cpu cores: ', color: COLOR.note }, { text: String(os.cpus().length), color: COLOR.value });
+    add('load', { text: 'load: ', color: COLOR.note }, { text: load, color: COLOR.value });
 
     ctx.reply(parts);
 }
@@ -83,21 +83,21 @@ function botInfo(ctx) {
     const restarted = restartState();
 
     const { parts, add } = lines(ctx);
-    add('version', { text: 'version: ', color: 'gray' },
-        { text: `vbot v${version()}`, color: 'white' },
-        ...(build.commit ? [{ text: ` (${build.commit})`, color: 'dark_gray' }] : []));
-    add('restart', { text: 'needs restart: ', color: 'gray' },
-        restarted.changed ? { text: 'true', color: 'red' } : { text: 'false', color: 'green' },
+    add('version', { text: 'version: ', color: COLOR.note },
+        { text: `vbot v${version()}`, color: COLOR.value },
+        ...(build.commit ? [{ text: ` (${build.commit})`, color: COLOR.hint }] : []));
+    add('restart', { text: 'needs restart: ', color: COLOR.note },
+        restarted.changed ? { text: 'true', color: COLOR.bad } : { text: 'false', color: COLOR.good },
         {
             text: restarted.changed ? ' (the code on disk is newer)' : ' (the code matches)',
-            color: 'dark_gray'
+            color: COLOR.hint
         });
-    add('bots', { text: 'bots: ', color: 'gray' },
-        { text: `${connectedBots(ctx)} `, color: 'white' },
-        { text: 'connected', color: 'dark_gray' });
-    add('node', { text: 'node: ', color: 'gray' }, { text: process.version, color: 'white' });
-    add('uptime', { text: 'uptime: ', color: 'gray' },
-        { text: formatDuration(process.uptime()), color: 'white' });
+    add('bots', { text: 'bots: ', color: COLOR.note },
+        { text: `${connectedBots(ctx)} `, color: COLOR.value },
+        { text: 'connected', color: COLOR.hint });
+    add('node', { text: 'node: ', color: COLOR.note }, { text: process.version, color: COLOR.value });
+    add('uptime', { text: 'uptime: ', color: COLOR.note },
+        { text: formatDuration(process.uptime()), color: COLOR.value });
 
     ctx.reply(parts);
 }

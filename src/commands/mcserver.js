@@ -1,5 +1,7 @@
 'use strict';
 
+const { COLOR } = require('../style');
+
 // Server status, the same thing NitoriBot's mcserver shows: the MOTD, version,
 // protocol and player count a server answers before anyone logs in. It is a
 // status ping, not a session - no name is used and nothing joins.

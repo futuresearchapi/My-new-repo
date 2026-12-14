@@ -1,5 +1,7 @@
 'use strict';
 
+const { COLOR } = require('../style');
+
 // Sit on an invisible armor stand, the way plobot's sit plugin does it: summon
 // the stand where the player stands, then make them ride it. `sit stop` gets
 // the player up and removes the stand again.

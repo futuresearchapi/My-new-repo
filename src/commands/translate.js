@@ -1,5 +1,7 @@
 'use strict';
 
+const { COLOR } = require('../style');
+
 // Translate text, the way noratbot's translate command does. The source language
 // is detected; the caller gives the target. No key and no dependency: the same
 // public endpoint the browser translation widget uses.

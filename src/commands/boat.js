@@ -1,5 +1,7 @@
 'use strict';
 
+const { COLOR } = require('../style');
+
 // A boat course, ported from HermitBot's BoatCoursePlugin: a rounded square is
 // drawn with a closed cubic bezier curve through sixteen points, each inner
 // point pushed around by the randomness, and every step fills a strip of ice

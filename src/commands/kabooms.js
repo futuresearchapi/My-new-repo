@@ -1,5 +1,7 @@
 'use strict';
 
+const { COLOR } = require('../style');
+
 // The server list the bot joins from, shown to a player: every server the API
 // carries, with its name, the address to type, premium or offline mode, the auth
 // plugin in front of it, whether it is down, and the players/version of its last
@@ -36,7 +38,7 @@ function nameOf(entry) {
 
 function modeOf(entry) {
     const premium = entry?.metadata?.premium === true;
-    return { text: premium ? 'premium' : 'offline', color: premium ? 'red' : 'green' };
+    return { text: premium ? 'premium' : 'offline', color: premium ? COLOR.bad : COLOR.good };
 }
 
 function apiPing(entry) {
@@ -115,16 +117,16 @@ async function pingLine(entry) {
         const detail = [hover, motd ? `motd: ${motd}` : ''].filter(Boolean).join('\n');
 
         return [
-            { text: `\n${nameOf(entry)}`, color: 'aqua', hover: { text: detail } },
-            { text: ' - ', color: 'dark_gray' },
-            { text: `${players.online ?? 0}/${players.max ?? 0} online`, color: 'green', hover: { text: detail } },
-            { text: ` - ${version} - ${latency}`, color: 'gray' }
+            { text: `\n${nameOf(entry)}`, color: COLOR.label, hover: { text: detail } },
+            { text: ' - ', color: COLOR.hint },
+            { text: `${players.online ?? 0}/${players.max ?? 0} online`, color: COLOR.good, hover: { text: detail } },
+            { text: ` - ${version} - ${latency}`, color: COLOR.note }
         ];
     } catch (error) {
         return [
-            { text: `\n${nameOf(entry)}`, color: 'dark_gray', hover: { text: hover } },
-            { text: ' - ', color: 'dark_gray' },
-            { text: 'no answer', color: 'red', hover: { text: `${hover}\n${error?.message || error}` } }
+            { text: `\n${nameOf(entry)}`, color: COLOR.hint, hover: { text: hover } },
+            { text: ' - ', color: COLOR.hint },
+            { text: 'no answer', color: COLOR.bad, hover: { text: `${hover}\n${error?.message || error}` } }
         ];
     }
 }
@@ -169,7 +171,7 @@ module.exports = {
                 `Pinging ${targets.length} server(s)...`,
                 () => Promise.all(targets.map(pingLine))
             );
-            const parts = [{ text: `Kabooms ping (${targets.length})`, color: 'gold' }];
+            const parts = [{ text: `Kabooms ping (${targets.length})`, color: COLOR.heading }];
             for (const line of lines) parts.push(...line);
             return ctx.reply(parts);
         }
@@ -189,15 +191,15 @@ module.exports = {
             }
 
             const metadata = entry.metadata || {};
-            const parts = [{ text: nameOf(entry), color: 'gold' }, { text: ' ' }, modeOf(entry)];
+            const parts = [{ text: nameOf(entry), color: COLOR.heading }, { text: ' ' }, modeOf(entry)];
             if (metadata.auth_plugin) parts.push({ text: ` auth ${metadata.auth_plugin}`, color: 'yellow' });
             parts.push({ text: '\n' }, ...summaryParts(address, info, Date.now() - started));
             return ctx.reply(parts);
         }
 
         const parts = [
-            { text: `Kabooms (${entries.length})`, color: 'gold' },
-            { text: ` - ${ctx.prefix}kabooms <server>, or ${ctx.prefix}kabooms ping`, color: 'dark_gray' }
+            { text: `Kabooms (${entries.length})`, color: COLOR.heading },
+            { text: ` - ${ctx.prefix}kabooms <server>, or ${ctx.prefix}kabooms ping`, color: COLOR.hint }
         ];
 
         for (const entry of entries) {
@@ -213,25 +215,25 @@ module.exports = {
 
             parts.push({
                 text: `\n${nameOf(entry)}`,
-                color: up ? 'aqua' : 'dark_gray',
+                color: up ? COLOR.label : COLOR.hint,
                 click: copy,
                 hover: { text: hover }
             });
-            parts.push({ text: ' - ', color: 'dark_gray' });
-            parts.push({ text: address, color: 'gray', click: copy, hover: { text: hover } });
-            parts.push({ text: ' - ', color: 'dark_gray' });
+            parts.push({ text: ' - ', color: COLOR.hint });
+            parts.push({ text: address, color: COLOR.note, click: copy, hover: { text: hover } });
+            parts.push({ text: ' - ', color: COLOR.hint });
             parts.push(modeOf(entry));
 
             if (metadata.auth_plugin) {
                 parts.push({ text: ` - auth ${metadata.auth_plugin}`, color: 'yellow' });
             }
             if (!up) {
-                parts.push({ text: ' - down', color: 'red' });
+                parts.push({ text: ' - down', color: COLOR.bad });
             } else {
                 const count = Number(players.online) || 0;
-                parts.push({ text: ` - ${count} online`, color: count > 0 ? 'green' : 'gray' });
+                parts.push({ text: ` - ${count} online`, color: count > 0 ? COLOR.good : COLOR.note });
             }
-            if (ping.version?.name) parts.push({ text: ` - ${ping.version.name}`, color: 'dark_gray' });
+            if (ping.version?.name) parts.push({ text: ` - ${ping.version.name}`, color: COLOR.hint });
         }
 
         ctx.reply(parts);

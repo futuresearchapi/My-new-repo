@@ -1,5 +1,7 @@
 'use strict';
 
+const { COLOR } = require('../style');
+
 // Chat with the model configured in config.ai (NVIDIA NIM by default; the key
 // comes from .env, never from config.json). The model can run this bot's own
 // commands for the player who asked, through a tool, and the reply from the

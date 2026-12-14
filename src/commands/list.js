@@ -12,10 +12,10 @@
 // button, so clicking a page arrow runs the command instead of pasting it.
 
 const { head } = require('../icons');
-const { marker, pageOf } = require('../style');
+const { COLOR, marker, pageOf } = require('../style');
 
 const PER_PAGE = 8;
-const NAME_COLOURS = ['aqua', 'green', 'gold', 'light_purple', 'yellow'];
+const NAME_COLOURS = [COLOR.label, COLOR.good, COLOR.heading, 'light_purple', 'yellow'];
 
 function playersOf(bot) {
     if (!(bot?.online instanceof Map) || !bot.online.size) return [];
@@ -95,10 +95,10 @@ module.exports = {
             : scope ? ` on ${scope}` : '';
 
         const parts = [
-            { text: `Online${where} `, color: 'gold' },
-            { text: `(${online.length}`, color: 'gray' },
-            { text: vanishedCount ? `, ${vanishedCount} vanished` : '', color: 'dark_gray' },
-            { text: pages > 1 ? `, page ${page}/${pages})` : ')', color: 'gray' },
+            { text: `Online${where} `, color: COLOR.heading },
+            { text: `(${online.length}`, color: COLOR.note },
+            { text: vanishedCount ? `, ${vanishedCount} vanished` : '', color: COLOR.hint },
+            { text: pages > 1 ? `, page ${page}/${pages})` : ')', color: COLOR.note },
             { text: '\n' }
         ];
 
@@ -124,13 +124,13 @@ module.exports = {
             // account, because that is the skin the client can find.
             parts.push(marker());
             const face = head(real || player.name, bot.client?.version);
-            if (face) parts.push(face, { text: ' ', color: 'dark_gray' });
+            if (face) parts.push(face, { text: ' ', color: COLOR.hint });
             parts.push({
                 text: player.name,
                 color: vanished
-                    ? 'dark_gray'
+                    ? COLOR.hint
                     : isNick
-                        ? 'red'
+                        ? COLOR.bad
                         : NAME_COLOURS[(start + index) % NAME_COLOURS.length],
                 // The name is the way into its addresses: the click runs the
                 // alts command as the player who clicked it, with their rank.
@@ -144,9 +144,9 @@ module.exports = {
             });
             // Only when the list spans servers: on one server the id is already
             // in the header, and on a mixed page it is the whole point.
-            if (scope === 'all') parts.push({ text: ` [${server}]`, color: 'dark_gray' });
-            if (vanished) parts.push({ text: ' (vanish)', color: 'dark_gray', italic: true });
-            parts.push({ text: ' - ', color: 'dark_gray' });
+            if (scope === 'all') parts.push({ text: ` [${server}]`, color: COLOR.hint });
+            if (vanished) parts.push({ text: ' (vanish)', color: COLOR.hint, italic: true });
+            parts.push({ text: ' - ', color: COLOR.hint });
             parts.push(uuid
                 ? {
                     text: uuid,
@@ -157,7 +157,7 @@ module.exports = {
                     hover: { text: 'Click to copy the UUID\nShift-click to put it in the chat box' },
                     click: { action: 'copy_to_clipboard', value: uuid }
                 }
-                : { text: 'uuid unknown', color: 'dark_gray' });
+                : { text: 'uuid unknown', color: COLOR.hint });
         });
 
         if (pages > 1) {
@@ -166,7 +166,7 @@ module.exports = {
             if (page > 1) {
                 parts.push({
                     text: '◀ ',
-                    color: 'aqua',
+                    color: COLOR.label,
                     hover: { text: 'Previous page' },
                     click: { action: 'suggest_command', value: `${ctx.prefix}list${scopeArg} ${page - 1}` }
                 });
@@ -175,7 +175,7 @@ module.exports = {
             if (page < pages) {
                 parts.push({
                     text: ' ▶',
-                    color: 'aqua',
+                    color: COLOR.label,
                     hover: { text: 'Next page' },
                     click: { action: 'suggest_command', value: `${ctx.prefix}list${scopeArg} ${page + 1}` }
                 });

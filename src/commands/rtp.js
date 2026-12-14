@@ -1,5 +1,7 @@
 'use strict';
 
+const { COLOR } = require('../style');
+
 // Random teleport, ported from the reference bot: the caller is dropped at a
 // random spot in the world through the core, so it works without op.
 const RANGE = 10000000;
