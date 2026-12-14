@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { LEVEL, levelName, parseLevel } = require('../permissions');
 const tellraw = require('../minecraft/tellraw');
+const minimessage = require('../minecraft/minimessage');
 const { cleanName } = require('../realname');
 
 class CommandRegistry {
@@ -199,6 +200,34 @@ class CommandRegistry {
                 try { sink(text); } catch { /* a bad sink is not the command's problem */ }
             }
             if (quiet) return null;
+            // Public commands go to everyone, so they go through Extras'
+            // /bcmm (MiniMessage) instead of /tellraw. Private replies keep
+            // /tellraw, which can target one player.
+            if (broadcast) {
+                let component = toComponent(text);
+                if (bot.clickTokens?.transform) {
+                    component = bot.clickTokens.transform(component, command?.name || label, { player: parsed.username });
+                }
+                const parts = tellraw.flatten(component);
+                const segments = parts.map(part => minimessage.fromComponent(part));
+                const groups = [];
+                let current = '';
+                for (const segment of segments) {
+                    if (current && (`/bcmm ${current}${segment}`).length > 240) {
+                        groups.push(current);
+                        current = segment;
+                    } else {
+                        current += segment;
+                    }
+                }
+                if (current) groups.push(current);
+                for (const group of groups) {
+                    try { bot.chat(`/bcmm ${group}`); } catch (error) {
+                        this.logger?.debug?.(`bcmm failed: ${error?.message || error}`);
+                    }
+                }
+                return true;
+            }
             return this.reply(bot, parsed.username, text, command?.name || label, parsed.seenName, replyTarget, replyUuid);
         };
 
