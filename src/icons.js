@@ -68,7 +68,8 @@ function icon(name, version) {
             fallback: chosen.fallback
         };
     }
-    return { text: chosen.fallback, color: 'dark_gray' };
+    // No colour on purpose: the icon keeps the colour of the chat font.
+    return { text: chosen.fallback };
 }
 
 module.exports = { ICONS, head, icon };
