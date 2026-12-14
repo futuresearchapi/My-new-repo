@@ -6,25 +6,55 @@
 // Pos` answers with the entity data as one line, and the numbers are read from
 // it. Everything here goes through the core like any other command, so it works
 // on a server that blocks chat commands.
+//
+// A command block can miss the first answer right after a refill, or while the
+// server is busy, so a read is tried a few times before it gives up. That is
+// what used to stop a chess game with "Failed to get your position".
 
 const TRIPLE = /\[\s*(-?[\d.]+)[dDfF]?\s*,\s*(-?[\d.]+)[dDfF]?\s*,\s*(-?[\d.]+)[dDfF]?\s*\]/;
 const PAIR = /\[\s*(-?[\d.]+)[dDfF]?\s*,\s*(-?[\d.]+)[dDfF]?\s*\]/;
 const QUOTED = /entity data:\s*"([^"]*)"/;
 
+const ATTEMPTS = 3;
+const RETRY_MS = 250;
+
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
 async function dataOf(ctx, command) {
     const core = ctx.bot?.core;
     if (!core || core.ready !== true || typeof core.runTracked !== 'function') return '';
     try {
-        return String((await core.runTracked(command)) ?? '');
+        return String((await core.runTracked(command, { delay: 250 })) ?? '');
     } catch {
         return '';
     }
 }
 
-// Block coordinates, the way `getPosition` gives them to the reference plugins:
-// the block the player's feet are in.
-async function position(ctx, name) {
-    const output = await dataOf(ctx, `data get entity ${name} Pos`);
+// An answer that says the player is not there will not change on a retry.
+const MISSING = /no (?:entity|player) (?:was |could be )?found|that player does not exist/i;
+
+async function read(ctx, command, parse) {
+    const core = ctx.bot?.core;
+    if (!core || core.ready !== true || typeof core.runTracked !== 'function') return null;
+
+    for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
+        const output = await dataOf(ctx, command);
+        const value = parse(output);
+        if (value) return value;
+        if (MISSING.test(output)) return null;
+        if (attempt === ATTEMPTS - 1) return null;
+
+        // A silent answer is often a block that has just been placed, so the
+        // core is filled again before the next try.
+        try {
+            if (typeof core.refill === 'function') core.refill('playerdata');
+        } catch { /* a refill is never fatal */ }
+        await sleep(RETRY_MS);
+    }
+    return null;
+}
+
+function parsePosition(output) {
     const match = TRIPLE.exec(output);
     if (!match) return null;
     return {
@@ -34,17 +64,31 @@ async function position(ctx, name) {
     };
 }
 
+// Block coordinates, the way `getPosition` gives them to the reference plugins:
+// the block the player's feet are in. A server can refuse the uuid selector it
+// was given, so the name of the player who asked is tried as well.
+async function position(ctx, name) {
+    const found = await read(ctx, `data get entity ${name} Pos`, parsePosition);
+    if (found) return found;
+
+    const asked = String(ctx.username || '');
+    if (!asked || asked === String(name)) return null;
+    return read(ctx, `data get entity ${asked} Pos`, parsePosition);
+}
+
 // [yaw, pitch] in degrees, exactly as the entity stores them.
 async function rotation(ctx, name) {
-    const output = await dataOf(ctx, `data get entity ${name} Rotation`);
-    const match = PAIR.exec(output);
-    if (!match) return null;
-    return { yaw: Number(match[1]), pitch: Number(match[2]) };
+    return read(ctx, `data get entity ${name} Rotation`, output => {
+        const match = PAIR.exec(output);
+        if (!match) return null;
+        return { yaw: Number(match[1]), pitch: Number(match[2]) };
+    });
 }
 
 // The `minecraft:item_name` component of the item a player holds, or null.
 // The whole held stack is read, because a server may print a plain string or a
-// text component, and the name sits inside both.
+// text component, and the name sits inside both. This runs every tick of a
+// snake game, so it is read once without a retry.
 async function selectedItemName(ctx, name) {
     const output = await dataOf(ctx, `data get entity ${name} SelectedItem`);
     const named = /minecraft:item_name[^:]*:\s*(?:"([^"]*)"|\{[^{}]*"?text"?\s*:\s*"([^"]*)")/.exec(output);

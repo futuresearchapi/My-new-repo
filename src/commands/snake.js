@@ -2,12 +2,15 @@
 
 // Snake in the world, ported from HermitBot's SnakePlugin.
 //
-// A 16x16 board of black concrete is built on the ground four blocks in front
-// of the player, in the direction they look. The board is one block thick, so
-// the pieces sit on top of it and are easy to see. Four diamond swords named
-// West, South, North and East go into hotbar slots 6-9. The game reads the held
-// item's name every tick (300 ms) to know which way the snake goes, and redraws
-// only the cells that changed: head, tail, apple, air.
+// A 16x16 board of black concrete is built under the player, centred on their
+// feet, so the game is right below them instead of far in front. The board is
+// one block thick at their feet level, so the pieces sit on top of it at their
+// feet and are easy to see. Four
+// diamond swords named Left, Right, Up and Down go into hotbar slots 6-9. Up is
+// away from the player on their screen, Down is towards them, and Left and Right
+// match the screen. The game reads the held item's name every tick (300 ms) to
+// know which way the snake goes, and redraws only the cells that changed: head,
+// tail, apple, air.
 //
 // The player stays where they are: nothing is dug out, so a game cannot drop the
 // player into a hole or bury the board under the ground.
@@ -21,7 +24,6 @@ const SNAKE_HEAD = 'lime_terracotta';
 const SNAKE_TAIL = 'green_terracotta';
 const AIR = 'air';
 const TICK_MS = 300;
-const GAP = 4;
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const randomCell = () => Math.floor(Math.random() * BOARD_SIZE);
@@ -44,18 +46,27 @@ class Game {
         const { forward, right } = axesFor(yaw);
         this.forward = forward;
         this.right = right;
-        // Near left corner of the board, one block above the player's feet.
+        // Near left corner of the board: the board is centred under the
+        // player's feet. Its floor is at the player's feet level, so the ground
+        // under them is not touched and removing the board later leaves no
+        // hole: the player only steps up one block onto the board.
         this.corner = {
-            x: spot.x + forward[0] * GAP - right[0] * (BOARD_SIZE / 2),
+            x: spot.x - right[0] * (BOARD_SIZE / 2) - forward[0] * (BOARD_SIZE / 2),
             y: spot.y,
-            z: spot.z + forward[1] * GAP - right[1] * (BOARD_SIZE / 2)
+            z: spot.z - right[1] * (BOARD_SIZE / 2) - forward[1] * (BOARD_SIZE / 2)
         };
         this.over = false;
         this.length = 3;
-        this.appleX = randomCell();
-        this.appleY = randomCell();
-        this.headX = BOARD_SIZE / 2 - 1;
-        this.headY = BOARD_SIZE / 2 - 1;
+        // The snake starts on the near row, in the middle, and goes away from
+        // the player, so the player is not inside a piece when the game begins.
+        this.headX = Math.floor(BOARD_SIZE / 2);
+        this.headY = 0;
+        this.appleX = this.headX;
+        this.appleY = this.headY;
+        while (this.appleX === this.headX && this.appleY === this.headY) {
+            this.appleX = randomCell();
+            this.appleY = randomCell();
+        }
         this.previousPositions = [];
         this.firstTickHappened = false;
     }
@@ -77,7 +88,7 @@ class Game {
             + `${Math.max(a.x, b.x)} ${a.y} ${Math.max(a.z, b.z)} ${BOARD}`);
 
         let slot = 5;
-        for (const direction of ['West', 'South', 'North', 'East']) {
+        for (const direction of ['Left', 'Right', 'Up', 'Down']) {
             this.ctx.run(`minecraft:item replace entity ${this.player} container.${slot++} `
                 + `with minecraft:diamond_sword[minecraft:item_name="${direction}"] 1`);
         }
@@ -103,11 +114,11 @@ class Game {
         this.previousPositions.push([this.headX, this.headY]);
         blocks.push([this.headX, this.headY, SNAKE_TAIL]);
 
-        // North is away from the player on their screen, east is to the right.
-        if (direction === 'NORTH') this.headY++;
-        else if (direction === 'EAST') this.headX++;
-        else if (direction === 'SOUTH') this.headY--;
-        else if (direction === 'WEST') this.headX--;
+        // Up is away from the player on their screen, right is to their right.
+        if (direction === 'UP') this.headY++;
+        else if (direction === 'RIGHT') this.headX++;
+        else if (direction === 'DOWN') this.headY--;
+        else if (direction === 'LEFT') this.headX--;
 
         blocks.push([this.headX, this.headY, SNAKE_HEAD]);
 
@@ -163,16 +174,16 @@ module.exports = {
 
             game = new Game(ctx, ctx.self, spot, look?.yaw ?? 0);
             game.buildBoard();
-            ctx.reply('The board is on the ground in front of you, 4 blocks away. '
-                + 'Hold the sword in hotbar slot 6, 7, 8 or 9 to steer West, South, North or East.');
+            ctx.reply('The board is under your feet. Hold a sword in hotbar slot 6, 7, 8 or 9 '
+                + 'to steer Left, Right, Up (away from you) or Down (towards you).');
 
-            let direction = 'EAST';
+            let direction = 'UP';
             while (!game.over) {
                 const held = await playerdata.selectedItemName(ctx, ctx.self);
-                if (held === 'North') direction = 'NORTH';
-                else if (held === 'East') direction = 'EAST';
-                else if (held === 'South') direction = 'SOUTH';
-                else if (held === 'West') direction = 'WEST';
+                if (held === 'Up') direction = 'UP';
+                else if (held === 'Right') direction = 'RIGHT';
+                else if (held === 'Down') direction = 'DOWN';
+                else if (held === 'Left') direction = 'LEFT';
 
                 for (const [x, y, block] of game.tick(direction)) {
                     const at = game.world(x, y, 1);
