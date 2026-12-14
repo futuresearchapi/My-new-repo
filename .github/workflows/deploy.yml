@@ -39,6 +39,16 @@ jobs:
           # The delta needs the commit that was deployed before this push.
           fetch-depth: 0
 
+      # The host has no .git of its own, so the commit it is running is written
+      # next to package.json and uploaded with the rest. `info` reads it.
+      - name: Write the build stamp
+        run: |
+          commit_date="$(git log -1 --format=%cI)"
+          built="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          printf '{"commit":"%s","commitDate":"%s","built":"%s"}\n' \
+            "$GITHUB_SHA" "$commit_date" "$built" > build.json
+          cat build.json
+
       - name: Install lftp
         run: sudo apt-get update -qq && sudo apt-get install -y -qq lftp
 
@@ -159,6 +169,11 @@ jobs:
                 esac
               done < "$RUNNER_TEMP/changes.txt"
             fi
+
+            # build.json is generated on every run and its commit id is the
+            # same length every time, so the size comparison below would skip
+            # it. It is sent outright instead.
+            echo 'put -O "." "build.json"'
 
             # Compare the host with the repo on every run, not just on a push:
             # a file deleted on the host is restored, a file gone from the repo

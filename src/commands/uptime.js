@@ -26,3 +26,6 @@ module.exports = {
         ctx.reply(`${ctx.bot.id} has been connected for ${formatDuration((Date.now() - since) / 1000)}.`);
     }
 };
+
+// `info` prints the process age in the same words.
+module.exports.formatDuration = formatDuration;

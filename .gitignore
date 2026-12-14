@@ -15,3 +15,6 @@ config.json
 
 # Tor's DataDirectory and the torrc generated for it: machine state, not data.
 data/tor/
+
+# Written by the deploy workflow on the host, not part of the repo.
+build.json
