@@ -12,8 +12,6 @@ It is a, regrettably, a meme. The potential was always there.
 
 - Node.js 22.5 or newer: the store is `node:sqlite`, which arrived in 22.5.
 - `npm ci` once for dependencies.
-- Optional: `tor` (the fallback route for a server that never answers) and
-  `sing-box` (the engine Cloudflare WARP needs on Android).
 - No Docker is needed. `npm ci` also installs a prebuilt terminal package for
   the in-game `shell` command; without it the shell still runs.
 - Linux, macOS, Windows, and Android through Termux.
@@ -49,7 +47,7 @@ vbot runs in Termux on Android, from either build of the app:
 
 | Termux build | Status |
 | --- | --- |
-| F-Droid or the project's GitHub releases | supported; install packages, Node.js and the optional engines here |
+| F-Droid or the project's GitHub releases | supported; install packages and Node.js here |
 | Google Play (`googleplay.*`) | experimental fork, supported as far as its packages install; it shares `$PREFIX` with the other builds, so nothing else changes |
 
 The Play build is a separate, experimental fork of Termux and its package
@@ -66,9 +64,9 @@ git clone <this repo> && cd my-new-repo
 bash scripts/termux-setup.sh          # add --boot for a Termux:Boot hook
 ```
 
-The setup script detects the build, installs `nodejs`, `tor` and `sing-box`
-when the repository has them, runs `npm ci`, and creates `config.json` from the
-example. It stops with a clear message if Node.js is older than 22.5.
+The setup script detects the build, installs `nodejs`, runs `npm ci`, and
+creates `config.json` from the example. It stops with a clear message if
+Node.js is older than 22.5.
 
 ### Keep it running
 
@@ -85,23 +83,6 @@ scripts/termux-service.sh stop
 screen going off, and runs a supervisor that restarts it after an error. For a
 bot that comes back after a reboot, install the Termux:Boot app and run the
 setup with `--boot`, which writes `~/.termux/boot/vbot`.
-
-### tor and WARP
-
-On Linux, tor needs no install: two npm packages carry a tor build and its
-geoip data, and vbot unpacks them into `data/tor/bin` on first use. Set
-`tor.bundle` to `false` to use a system `tor` instead. Other platforms use the
-system tor.
-
-Both routes are optional and both are wired up for Termux:
-
-- `pkg install tor` gives the fallback route; its geoip files are found under
-  `$PREFIX/share/tor` instead of `/usr/share/tor`, and `tor.binary` can stay
-  `"tor"`.
-- `pkg install sing-box` gives WARP its engine: warproxy has no prebuilt one
-  for Android, so the installed `sing-box` is used automatically. Its endpoint
-  is looked up by vbot and passed to the engine as an address, because the
-  engine has no local resolver on Android (there is no `/etc/resolv.conf`).
 
 Minecraft servers are reached through their `_minecraft._tcp` SRV record. A
 Termux build without a resolver configuration cannot look those up, so vbot

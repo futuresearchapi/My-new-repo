@@ -6,7 +6,7 @@ const mc = require('minecraft-protocol');
 const { chatTextFromPacket, chatEventFromPacket, languageFor, parseChatLine } = require('../minecraft/chat');
 const { normalizeUuid, offlineUuid } = require('../minecraft/uuid');
 const { playerInfoEntries } = require('../minecraft/players');
-const { dialTargets, isOnion, resolveRoute, serverLabel } = require('../minecraft/address');
+const { dialTargets, resolveRoute, serverLabel } = require('../minecraft/address');
 const { listedRoute } = require('../discovery');
 const { pickVersion } = require('../minecraft/version');
 const { Core } = require('../core');
@@ -14,9 +14,6 @@ const { OneShot } = require('../commandblock');
 const { ClickTokens } = require('../clicktokens');
 const { SelfCare } = require('../selfcare');
 const { BotCSpy } = require('../botcspy');
-const { Warp, clientGone } = require('../warp');
-const { Tor } = require('../tor');
-const { FilterGuard } = require('../filterguard');
 const { IpLookup } = require('../iplookup');
 const { Entities } = require('../entities');
 const { RealName, cleanName } = require('../realname');
@@ -40,6 +37,16 @@ const CHAT_PACKETS = ['chat', 'player_chat', 'profileless_chat', 'system_chat', 
 // A vanished player is dropped from the tab list but not from a selector, so the
 // bot asks @a who is really online and reads the answer back out of chat.
 const PLAYER_LIST_MARKER = '[PLAYER_LIST]';
+
+// minecraft-protocol starts a new client with ended = true and only clears it in
+// setSocket, so a client that is still waiting for its connection looks ended.
+// It is gone when it has been destroyed, when the socket it was given has ended,
+// or, before any socket, when client.end() ended its packet stream.
+function clientGone(client) {
+    if (client.destroyed) return true;
+    if (client.socket) return Boolean(client.ended || client.socket.destroyed);
+    return client.serializer?.writableEnded === true;
+}
 
 // Servers word the command echo differently; the player and the new name are
 // what must match.
@@ -80,21 +87,6 @@ class Bot extends EventEmitter {
         // Reads the commands other bots run, out of the command blocks that hold
         // them: `botcspy` drives it.
         this.cspy = new BotCSpy({ bot: this, logger: this.log });
-        // A server that deops the bot over and over is filtering it; a different
-        // address is the way out, and Cloudflare WARP is what changes it.
-        this.warp = new Warp({ config: config.warp || {}, logger: this.log });
-        // The other way out: used only when a connection goes nowhere, so the
-        // default route stays WARP (or direct when WARP is off).
-        this.tor = new Tor({ config: config.tor || {}, logger: this.log });
-        // null means the configured route; 'tor' is set after an attempt that
-        // never got an answer, and cleared again when Tor does not get in either.
-        this.proxyMode = null;
-        this.filterGuard = new FilterGuard({
-            bot: this,
-            config: config.filterGuard || {},
-            warp: this.warp,
-            logger: this.log
-        });
         this.ipLookup = new IpLookup({
             bot: this,
             store,
@@ -222,27 +214,6 @@ class Bot extends EventEmitter {
         return this.config.minecraft.connection;
     }
 
-    // An .onion name only means anything inside Tor: nothing can look it up and
-    // no direct socket can reach it. There the tunnel is not a fallback to try
-    // after a failure, it is the only way in, and every attempt uses it.
-    get needsTor() {
-        return isOnion(this.server?.host);
-    }
-
-    // A new WARP address is a new address, but the login name is still the one
-    // the server filtered, so a bot that was handed a random name rolls a fresh
-    // one for the next session. A name picked in config is the bot's identity
-    // (op, records, permissions) and never changes on its own.
-    rollUsername() {
-        const server = this.server;
-        if (!server?.randomName) return null;
-
-        const previous = server.username;
-        server.username = randomName();
-        this.log?.info?.(`address changed, so the username did too: ${previous} -> ${server.username}`);
-        return server.username;
-    }
-
     start() {
         if (this.destroyed || this.client || this.connecting || this.reconnectTimer) return false;
         this.connect();
@@ -310,57 +281,28 @@ class Bot extends EventEmitter {
         // that cannot be built does not leave it behind.
         let socket = null;
 
-        // An onion address has no route other than the tunnel, so it is taken
-        // from the start instead of after an attempt that could not even be
-        // dialled - and a config with tor off says so plainly rather than
-        // looping on a name that will never resolve.
-        if (this.needsTor) {
-            if (!this.tor?.enabled) {
-                throw new Error(`${label} is an .onion address, which only Tor can reach; enable tor in the config`);
-            }
-            this.proxyMode = 'tor';
+        // Dial an address that can actually be reached, not just the name the
+        // route resolved to. hcesaropz.dev's SRV record points at
+        // kaboom.hcesaropz.dev, which has only an AAAA record, while the name
+        // players type still has an A record: dialling the record's name hangs
+        // on a machine with no IPv6 route, which is a connection that never
+        // gets in on some servers and not others.
+        const dials = await dialTargets({ route: target, host: server.host, port: server.port });
+        if (this.destroyed) return;
+        if (!dials.length) throw new Error(`no address resolves for ${label}`);
+        if (dials[0].host !== target.host) {
+            this.log.info(`${label} is dialled at ${dials[0].host}:${dials[0].port}`);
         }
-
-        // A server that has filtered the bot once sees a different address from
-        // then on: every connection goes through the WARP proxy, which is what
-        // the filter guard turns over. Tor is only the way in after an attempt
-        // that got nothing back at all.
-        if (this.proxyMode === 'tor' && this.tor?.enabled) {
-            options.connect = client => this.tor.attach(client, target);
-            this.log.info(
-                `connecting to ${label} as ${server.username} through Tor` +
-                (this.tor.country ? ` (exit ${this.tor.country.toUpperCase()})` : '')
-            );
-        } else if (this.warp?.enabled) {
-            options.connect = client => this.warp.attach(client, target);
-            this.log.info(
-                `connecting to ${label} as ${server.username} ` +
-                `through the WARP proxy at ${this.warp.proxyUrl}`
-            );
-        } else {
-            // Dial an address that can actually be reached, not just the name the
-            // route resolved to. hcesaropz.dev's SRV record points at
-            // kaboom.hcesaropz.dev, which has only an AAAA record, while the name
-            // players type still has an A record: dialling the record's name hangs
-            // on a machine with no IPv6 route, which is a connection that never
-            // gets in on some servers and not others.
-            const dials = await dialTargets({ route: target, host: server.host, port: server.port });
-            if (this.destroyed) return;
-            if (!dials.length) throw new Error(`no address resolves for ${label}`);
-            if (dials[0].host !== target.host) {
-                this.log.info(`${label} is dialled at ${dials[0].host}:${dials[0].port}`);
-            }
-            socket = await this.connectFirst(dials);
-            if (this.destroyed) {
-                socket?.destroy();
-                return;
-            }
-            if (!socket) throw new Error(`no address of ${label} answered`);
-            // The socket is already connected, so the client has to be handed one
-            // whose connect event still comes (see attachSocket).
-            options.connect = client => this.attachSocket(client, socket);
-            this.log.info(`connecting to ${label} as ${server.username}`);
+        socket = await this.connectFirst(dials);
+        if (this.destroyed) {
+            socket?.destroy();
+            return;
         }
+        if (!socket) throw new Error(`no address of ${label} answered`);
+        // The socket is already connected, so the client has to be handed one
+        // whose connect event still comes (see attachSocket).
+        options.connect = client => this.attachSocket(client, socket);
+        this.log.info(`connecting to ${label} as ${server.username}`);
 
         let client;
         try {
@@ -429,8 +371,7 @@ class Bot extends EventEmitter {
 
     // The socket was connected before the client existed, so the connect event it
     // waits for has come and gone - the protocol handlers are attached only after
-    // options.connect returns. Emitting it on the next tick lands on them, which
-    // is the same hand-off the WARP proxy makes.
+    // options.connect returns. Emitting it on the next tick lands on them.
     attachSocket(client, socket) {
         if (!socket || socket.destroyed || clientGone(client)) {
             socket?.destroy();
@@ -441,44 +382,6 @@ class Bot extends EventEmitter {
             if (!clientGone(client)) client.emit('connect');
         });
         socket.resume?.();
-        return true;
-    }
-
-    // A connection that never answered is not a login problem: the address is
-    // blocked or the route to it is dead, and the same server has to be reached
-    // from somewhere else. Tor is that somewhere. When Tor is already the way
-    // being tried, the next attempt goes back to WARP (or a direct connection)
-    // instead of looping on a route that does not work either.
-    tryTor(reason) {
-        if (this.destroyed) return false;
-
-        // There is no second route for an onion name: a failure through the
-        // tunnel is just a failure, and the next attempt goes through it again
-        // instead of trying an address that does not exist.
-        if (this.needsTor) {
-            this.proxyMode = 'tor';
-            if (!this.tor?.enabled) {
-                this.log.warn(`${reason}; ${this.server.host} is an .onion address, which needs tor, and tor is off`);
-            }
-            return false;
-        }
-
-        if (!this.tor?.enabled) return false;
-
-        if (this.proxyMode === 'tor') {
-            this.proxyMode = null;
-            this.log.warn(
-                `${reason}; Tor did not get in either, going back to ` +
-                `${this.warp?.enabled ? 'WARP' : 'a direct connection'}`
-            );
-            return false;
-        }
-
-        this.proxyMode = 'tor';
-        this.log.warn(
-            `${reason}; trying the same server through Tor` +
-            (this.tor.country ? ` (exit ${this.tor.country.toUpperCase()})` : '')
-        );
         return true;
     }
 
@@ -493,7 +396,6 @@ class Bot extends EventEmitter {
             if (this.client !== client || this.state === 'ready' || this.destroyed) return;
             this.disconnectReason = `login timed out after ${timeoutMs}ms`;
             this.log.error(`${this.disconnectReason}; dropping the connection`);
-            this.tryTor(this.disconnectReason);
             try { client.end('login timeout'); } catch { /* already gone */ }
         }, timeoutMs);
         this.loginTimer.unref?.();
@@ -524,11 +426,9 @@ class Bot extends EventEmitter {
             this.disconnectReason = null;
             this.log.info(
                 `connected as ${this.server.username} ` +
-                `(protocol ${client.version ?? 'unknown'}, gamemode ${packet.gameMode ?? '?'})` +
-                (this.proxyMode === 'tor' ? ', through Tor' : '')
+                `(protocol ${client.version ?? 'unknown'}, gamemode ${packet.gameMode ?? '?'})`
             );
             this.selfCare?.onLoginPacket(packet);
-            this.filterGuard?.onReady();
             this.loadedSent = false;
             this.supportsPlayerLoaded = this.supportsPacket('player_loaded');
             this.startTicking();
@@ -584,7 +484,6 @@ class Bot extends EventEmitter {
             this.core?.fillItem?.oneShot?.noteBlockChange?.(packet);
         });
         client.on('entity_status', packet => this.selfCare?.onEntityStatus(packet));
-        client.on('entity_status', packet => this.filterGuard?.onEntityStatus(packet));
         client.on('game_state_change', packet => this.selfCare?.onGameStateChange(packet));
         client.on('respawn', packet => {
             // A respawn can hand the bot a new entity id; the rest of the
@@ -608,9 +507,6 @@ class Bot extends EventEmitter {
             this.disconnectReason = error.message || 'error';
             if (!isCurrent()) return this.log.debug(`late socket error: ${this.disconnectReason}`);
             this.log.error(`socket error: ${this.disconnectReason}`);
-            // A socket that never came up is the address not answering, which is
-            // what the Tor route is for.
-            if (this.state !== 'ready') this.tryTor(this.disconnectReason);
         });
 
         client.on('end', () => {
@@ -1461,7 +1357,6 @@ class Bot extends EventEmitter {
         this.clickTokens?.destroy();
         this.selfCare?.destroy();
         this.cspy?.destroy();
-        this.filterGuard?.destroy();
         this.ipLookup?.destroy();
         this.realNames?.destroy();
         this.versions?.destroy();

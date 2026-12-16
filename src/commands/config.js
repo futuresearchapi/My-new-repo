@@ -28,7 +28,6 @@ const EDITABLE = [
     ['list.scanMs', 'number', 'how often @a is asked who is online'],
     ['ai.enabled', 'boolean', 'the ai command'],
     ['cloops.enabled', 'boolean', 'persistent command loops'],
-    ['filterGuard.enabled', 'boolean', 'leave and change address when deopped in a loop'],
     ['core.enabled', 'boolean', 'run commands through core command blocks'],
     ['core.refill.enabled', 'boolean', 'rebuild the core when it is damaged'],
     ['core.minicore.method', 'text', 'how the bot gets its own block down', ['fill', 'place', 'oneshot']],

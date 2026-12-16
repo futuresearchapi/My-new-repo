@@ -9,9 +9,9 @@
 // recognised from the version name the app exports ("googleplay.2026.10.09")
 // instead of guessed from a path.
 //
-// Everything platform-specific the bot needs is answered here: where Termux
-// keeps sing-box and tor's geoip files, when the resolver has to be replaced,
-// and what to tell a runtime that is too old to hold the database.
+// Everything platform-specific the bot needs is answered here: when the
+// resolver has to be replaced, where Termux keeps its binaries, and what to
+// tell a runtime that is too old to hold the database.
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -22,9 +22,6 @@ const SQLITE_NODE = [22, 5];
 // c-ares has no nameserver to read on Android. These are asked instead, and
 // only for the lookups the system resolver does not carry (SRV records).
 const PUBLIC_DNS_SERVERS = ['1.1.1.1', '8.8.8.8'];
-// The WARP endpoint warproxy ships. Its engine resolves this name with the
-// local resolver, which Android does not have, so it is looked up here.
-const WARP_ENDPOINT_HOST = 'engage.cloudflareclient.com';
 
 function safeRead(file) {
     try {
@@ -98,28 +95,6 @@ function detect({
         version: termux ? appVersion(env) : '',
         node: process.versions.node
     };
-}
-
-// Where a Termux package puts a binary, if it is installed there.
-function prefixBin(info, name, exists = fs.existsSync) {
-    if (!info?.prefix || !name) return null;
-    const candidate = path.join(info.prefix, 'bin', name);
-    return exists(candidate) ? candidate : null;
-}
-
-// warproxy has no prebuilt sing-box for bionic, and downloading the glibc one
-// would leave a binary Android cannot run. The Termux package is the engine.
-function singBoxPath(info, exists = fs.existsSync) {
-    return prefixBin(info, 'sing-box', exists);
-}
-
-// tor's country data, wherever this machine keeps it.
-function torGeoipPaths(info, exists = fs.existsSync) {
-    if (!info?.prefix) return [];
-    return [
-        path.join(info.prefix, 'share', 'tor', 'geoip'),
-        path.join(info.prefix, 'etc', 'tor', 'geoip')
-    ].filter(candidate => exists(candidate));
 }
 
 function nodeParts(version = process.versions.node) {
@@ -205,20 +180,16 @@ module.exports = {
     PUBLIC_DNS_SERVERS,
     SQLITE_NODE,
     TERMUX_PREFIX,
-    WARP_ENDPOINT_HOST,
     appVersion,
     detect,
     isAndroid,
     isTermux,
     legacySources,
     nodeParts,
-    prefixBin,
     prefixOf,
     runtimeCheck,
-    singBoxPath,
     sqliteAvailable,
     sqliteMessage,
     summary,
-    torGeoipPaths,
     variantOf
 };

@@ -252,59 +252,6 @@ function defaults() {
             // by setting broadcastMethod to "bcmm".
             broadcastPublic: true
         },
-        // A server that filters bots deops them in a loop instead of kicking
-        // them. That many deops in a minute is the filter: the bot leaves, the
-        // WARP address is changed, and it comes back. After the last change it
-        // stays in game - a whitelist is what keeps it online by then.
-        filterGuard: {
-            enabled: true,
-            deopsPerMinute: 40,
-            rotations: 3,
-            // A new address belongs to the whole runner, so every other bot is
-            // reconnected on it too. Off by default: it interrupts all of them.
-            allServers: false
-        },
-        // Cloudflare WARP, for the address changes above: warproxy keeps a SOCKS5
-        // proxy on localhost whose tunnel is the address the server sees, and the
-        // bot's connections go through it. Without warproxy every call fails
-        // softly and the bot connects directly.
-        warp: {
-            enabled: false,
-            host: '127.0.0.1',
-            port: 25344,
-            timeoutMs: 180000,
-            // warproxy downloads a sing-box engine on desktop platforms but has
-            // no prebuilt one for android-arm64; the Termux sing-box package is
-            // used there instead, found on its own.
-            engine: '',
-            // A hostname needs the local resolver. Android has no
-            // /etc/resolv.conf for the engine to read, so on android the
-            // endpoint is looked up here and passed to the engine as an IP.
-            endpoint: ''
-        },
-        // The second way out: a connection that never answers (a SYN that is
-        // dropped, a login that never comes) is the address being blocked, so
-        // the same server is tried again through a Tor exit. `country` pins
-        // every circuit to one exit country, so the retry leaves from where it
-        // is supposed to. On Linux a tor build and its geoip data come from two
-        // npm packages, so no tor install is needed; `bundle: false` turns that
-        // off and leaves the system binary. Without either, the fallback records
-        // why and the bot keeps connecting the way it did before.
-        tor: {
-            enabled: true,
-            host: '127.0.0.1',
-            port: 9050,
-            // ISO country code, or "" to let tor choose.
-            country: 'us',
-            // The installed binary; a tor already listening on `port` is used
-            // as it is. Leave it as "tor" to use the bundled npm build first.
-            binary: 'tor',
-            // Unpack the npm tor into dataDir/bin on first use.
-            bundle: true,
-            // DataDirectory and the generated torrc live here.
-            dataDir: 'data/tor',
-            timeoutMs: 180000
-        },
         core: {
             enabled: true,
             // How the bot gets its own command block down. `place` puts one block
@@ -496,19 +443,6 @@ function loadConfig(configPath = process.env.VBOT_CONFIG || path.join(ROOT, 'con
     ai.timeoutMs = Math.max(1000, Math.floor(Number(ai.timeoutMs) || 45000));
     ai.maxToolRounds = Math.min(12, Math.max(0, Math.floor(Number(ai.maxToolRounds) || 4)));
     ai.historyMessages = Math.max(0, Math.floor(Number(ai.historyMessages) || 12));
-
-    if (!isObject(config.tor)) config.tor = {};
-    const tor = config.tor;
-    tor.enabled = tor.enabled !== false;
-    tor.host = String(tor.host || '127.0.0.1');
-    tor.port = Number(tor.port) > 0 ? Math.floor(Number(tor.port)) : 9050;
-    tor.country = String(tor.country ?? 'us').trim().toLowerCase();
-    if (tor.country && !/^[a-z]{2}$/.test(tor.country)) {
-        throw new ConfigError('tor.country must be a two-letter country code (or "")');
-    }
-    tor.binary = String(tor.binary || 'tor');
-    tor.dataDir = String(tor.dataDir || 'data/tor');
-    tor.timeoutMs = Math.max(5000, Number(tor.timeoutMs) || 180000);
 
     if (!isObject(config.chat)) config.chat = {};
     const chat = config.chat;

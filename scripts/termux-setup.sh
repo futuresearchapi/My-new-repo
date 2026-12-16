@@ -5,9 +5,8 @@
 #   bash scripts/termux-setup.sh [--boot]
 #
 # It installs Node.js (the store is node:sqlite, so the runtime has to be 22.5
-# or newer), the optional tor fallback route and the optional sing-box engine
-# WARP needs on Android, installs the npm dependencies, and creates config.json
-# from the example when there is none.
+# or newer), installs the npm dependencies, and creates config.json from the
+# example when there is none.
 
 set -euo pipefail
 
@@ -55,16 +54,6 @@ if ! node -e 'const [a, b] = process.versions.node.split(".").map(Number); proce
 fi
 say "Node.js $(node -v), npm $(npm -v)"
 
-# Both are optional: the bot runs without a fallback route and without WARP.
-for package in tor sing-box; do
-    if command -v "$package" >/dev/null 2>&1; then
-        say "$package: already installed"
-        continue
-    fi
-    say "Installing $package (optional)..."
-    "$PKG" install -y "$package" || say "warning: $package could not be installed; vbot runs without it"
-done
-
 if [ -f package-lock.json ]; then
     say "Installing npm dependencies..."
     npm ci --omit=dev --no-audit --no-fund
@@ -76,13 +65,6 @@ fi
 if [ ! -f config.json ]; then
     cp config.example.json config.json
     say "config.json created from config.example.json (edit the servers before starting)"
-fi
-
-if command -v sing-box >/dev/null 2>&1; then
-    say "WARP engine: $(command -v sing-box) (used automatically on Android)"
-fi
-if command -v tor >/dev/null 2>&1; then
-    say "tor: $(command -v tor) (used when tor.enabled is on)"
 fi
 
 if [ "${1:-}" = "--boot" ]; then

@@ -1,15 +1,6 @@
 {
   "minecraft": {
-    "servers": [
-      {
-        "id": "onionboom",
-        "enabled": true,
-        "host": "onionboomvvlc44qd3rfqyyeqj6wktvdl5xdvalmqph2rz3b3sopjsid.onion",
-        "port": 25565,
-        "randomName": true,
-        "auth": "offline"
-      }
-    ],
+    "servers": [],
     "discovery": {
       "enabled": true,
       "url": "https://api.optmstc.dev/server-list/v1/servers",
@@ -18,15 +9,6 @@
     "connection": {
       "autoReconnect": true
     }
-  },
-  "tor": {
-    "enabled": true,
-    "country": "us",
-    "bundle": true
-  },
-  "warp": {
-    "enabled": true,
-    "port": 25344
   },
   "bot": {
     "prefixes": [
