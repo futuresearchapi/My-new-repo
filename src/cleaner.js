@@ -2,11 +2,16 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const tellraw = require('./minecraft/tellraw');
 
-// The cleaner runs every 30 minutes by default. The on/off state is saved per
-// server in data/cleaner.json, so a restart keeps the same choice.
-const DEFAULT_INTERVAL_MS = 30 * 60 * 1000;
+// The cleaner runs every 60 minutes by default, or sooner when the server is
+// lagging. The on/off state and interval are saved per server in
+// data/cleaner.json, so a restart keeps the same settings.
+const DEFAULT_INTERVAL_MS = 60 * 60 * 1000;
+const LAG_CHECK_MS = 60 * 1000;
+const LAG_COOLDOWN_MS = 5 * 60 * 1000;
+const TPS_LAG_THRESHOLD = 18;
+const MSPT_LAG_THRESHOLD = 50;
+const BCMM_PREFIX = '<gradient:#FFD700:#FF8C00><bold>[Cleaner]</bold></gradient> <dark_gray>»</dark_gray> ';
 const ENTITY_COMMANDS = ['de', 'kill @e[type=!player]'];
 const VALID_OBJECTIVE = /^[A-Za-z0-9_.+-]+$/;
 const VALID_STORAGE = /^[A-Za-z0-9_.-]+(?::[A-Za-z0-9_./-]+)?$/;
@@ -127,6 +132,40 @@ function nbtPathKey(key) {
     return /^[A-Za-z0-9_+-]+$/.test(key) ? key : JSON.stringify(key);
 }
 
+function average(numbers) {
+    if (!numbers.length) return null;
+    return numbers.reduce((sum, value) => sum + value, 0) / numbers.length;
+}
+
+// Paper's `/tps` prints: TPS from last 1m, 5m, 15m: 20.0, 20.0, 20.0.
+// The value used is the average of all listed windows.
+function parseTps(output) {
+    const text = String(output ?? '').replace(/\u00a7[0-9a-fk-or]/gi, '');
+    const match = /TPS[^:]*:\s*(.+)/i.exec(text);
+    const source = match ? match[1] : text;
+    const numbers = [...source.matchAll(/\*?\s*(-?\d+(?:\.\d+)?)/g)]
+        .map(item => Number(item[1]))
+        .filter(Number.isFinite);
+    return average(numbers);
+}
+
+// Paper's `/mspt` prints: Server tick times (avg/min/max) from last 5s, 10s,
+// 1m: 0.5/0.2/2.7, 0.5/0.2/2.7, 1.1/0.2/67.0. The value used is the average
+// of the average tick times from all listed windows.
+function parseMspt(output) {
+    const text = String(output ?? '').replace(/\u00a7[0-9a-fk-or]/gi, '');
+    const averages = [...text.matchAll(/(-?\d+(?:\.\d+)?)\s*\/\s*(-?\d+(?:\.\d+)?)\s*\/\s*(-?\d+(?:\.\d+)?)/g)]
+        .map(match => Number(match[1]))
+        .filter(Number.isFinite);
+    if (averages.length) return average(averages);
+    const named = /avg(?:erage)?[^0-9-]*(-?\d+(?:\.\d+)?)/i.exec(text);
+    if (named) {
+        const value = Number(named[1]);
+        return Number.isFinite(value) ? value : null;
+    }
+    return null;
+}
+
 // Parses the plain text output of `/scoreboard objectives list`. Older servers
 // list one objective per line; newer ones put display names in brackets.
 function parseScoreboardList(output) {
@@ -165,7 +204,10 @@ class ServerCleaner {
         this.storePath = storePath;
         this.log = logger;
         this.timer = null;
+        this.lagTimer = null;
+        this.lastRunAt = 0;
         this.running = false;
+        this.checkingLag = false;
     }
 
     loadAll() {
@@ -186,27 +228,48 @@ class ServerCleaner {
         fs.writeFileSync(this.storePath, `${JSON.stringify(all, null, 4)}\n`, 'utf8');
     }
 
-    normalize(raw) {
-        const data = raw && typeof raw === 'object' ? raw : {};
-        const interval = Number(data.intervalMs);
-        return {
-            enabled: data.enabled !== false,
-            intervalMs: Number.isFinite(interval) && interval > 0 ? Math.floor(interval) : DEFAULT_INTERVAL_MS
-        };
+    normalizeInterval(value) {
+        const interval = Number(value);
+        return Number.isFinite(interval) && interval > 0 ? Math.floor(interval) : DEFAULT_INTERVAL_MS;
+    }
+
+    // The interval is global. Server entries are kept under `servers`; older
+    // files stored them at the top level, so those are read as well.
+    loadState() {
+        const raw = this.loadAll();
+        const intervalMs = this.normalizeInterval(raw.intervalMs);
+        let servers = raw.servers;
+        if (!servers || typeof servers !== 'object' || Array.isArray(servers)) {
+            servers = {};
+            for (const [key, value] of Object.entries(raw)) {
+                if (key === 'intervalMs' || key === 'servers') continue;
+                if (value && typeof value === 'object' && !Array.isArray(value)) servers[key] = value;
+            }
+        }
+        return { intervalMs, servers };
+    }
+
+    saveState(state) {
+        this.saveAll({ intervalMs: state.intervalMs, servers: state.servers });
     }
 
     getServerData() {
-        const all = this.loadAll();
-        return this.normalize(all[this.bot.id]);
+        const state = this.loadState();
+        const raw = state.servers[this.bot.id];
+        return {
+            enabled: !raw || raw.enabled !== false,
+            intervalMs: state.intervalMs
+        };
     }
 
     updateServerData(updateFn) {
-        const all = this.loadAll();
-        const data = this.normalize(all[this.bot.id]);
+        const state = this.loadState();
+        const current = state.servers[this.bot.id] || {};
+        const data = { enabled: current.enabled !== false, intervalMs: state.intervalMs };
         updateFn(data);
-        all[this.bot.id] = this.normalize(data);
-        this.saveAll(all);
-        return all[this.bot.id];
+        state.servers[this.bot.id] = { ...current, enabled: data.enabled !== false };
+        this.saveState(state);
+        return { enabled: state.servers[this.bot.id].enabled !== false, intervalMs: state.intervalMs };
     }
 
     isEnabled() {
@@ -232,6 +295,18 @@ class ServerCleaner {
         return next;
     }
 
+    setIntervalMinutes(minutes) {
+        const value = Math.floor(Number(minutes));
+        if (!Number.isFinite(value) || value < 1) return null;
+        const intervalMs = value * 60 * 1000;
+        const state = this.loadState();
+        state.intervalMs = intervalMs;
+        this.saveState(state);
+        const data = this.getServerData();
+        if (data.enabled) this.start();
+        return data;
+    }
+
     start() {
         this.stop();
         if (!this.bot || this.bot.destroyed) return false;
@@ -240,17 +315,58 @@ class ServerCleaner {
 
         this.timer = setInterval(() => {
             if (!this.bot || this.bot.destroyed || this.bot.state !== 'ready') return;
+            if (this.running) return;
             this.runNow().catch(error => {
                 this.log?.warn?.(`server cleaner failed: ${error?.message || error}`);
             });
         }, data.intervalMs);
         this.timer.unref?.();
+
+        this.lagTimer = setInterval(() => {
+            this.checkLag().catch(error => {
+                this.log?.debug?.(`lag check failed: ${error?.message || error}`);
+            });
+        }, LAG_CHECK_MS);
+        this.lagTimer.unref?.();
         return true;
     }
 
     stop() {
         if (this.timer) clearInterval(this.timer);
+        if (this.lagTimer) clearInterval(this.lagTimer);
         this.timer = null;
+        this.lagTimer = null;
+    }
+
+    async checkLag() {
+        if (!this.isEnabled() || !this.bot || this.bot.destroyed || this.bot.state !== 'ready') return false;
+        const core = this.bot.core;
+        if (!core || core.ready !== true || typeof core.runTracked !== 'function') return false;
+        if (this.running || this.checkingLag) return false;
+        if (Date.now() - this.lastRunAt < LAG_COOLDOWN_MS) return false;
+
+        this.checkingLag = true;
+        try {
+            const tps = parseTps(await core.runTracked('tps'));
+            let lagging = tps !== null && tps < TPS_LAG_THRESHOLD;
+            let reason = lagging ? `TPS ${tps}` : null;
+            if (!lagging) {
+                const mspt = parseMspt(await core.runTracked('mspt'));
+                if (mspt !== null && mspt >= MSPT_LAG_THRESHOLD) {
+                    lagging = true;
+                    reason = `MSPT ${mspt}`;
+                }
+            }
+            if (!lagging) return false;
+            this.log?.info?.(`server lag detected (${reason}); running cleaner`);
+            const result = await this.runNow();
+            return result.ok === true;
+        } catch (error) {
+            this.log?.debug?.(`lag check failed: ${error?.message || error}`);
+            return false;
+        } finally {
+            this.checkingLag = false;
+        }
     }
 
     destroy() {
@@ -268,11 +384,8 @@ class ServerCleaner {
     }
 
     announce(text) {
-        const component = tellraw.colorize(text) || { text: String(text) };
-        const version = this.bot?.client?.version || null;
-        const command = tellraw.command('@a', component, version);
         try {
-            return Boolean(this.bot?.chat(command));
+            return Boolean(this.bot?.chat(`/bcmm ${text}`));
         } catch {
             return false;
         }
@@ -303,13 +416,13 @@ class ServerCleaner {
 
         this.running = true;
         try {
-            this.announce('&6[Cleaner] &eServer cleaner: clearing all entities');
+            this.announce(`${BCMM_PREFIX}<yellow>Server cleaner: clearing all entities</yellow>`);
             let entities = 0;
             for (const command of ENTITY_COMMANDS) {
                 if (this.run(command)) entities += 1;
             }
 
-            this.announce('&6[Cleaner] &eServer cleaner: clearing all data storage');
+            this.announce(`${BCMM_PREFIX}<yellow>Server cleaner: clearing all data storage</yellow>`);
             const storages = await this.tabNames('/data get storage ', VALID_STORAGE);
             let clearedStorages = 0;
             for (const storage of storages) {
@@ -327,7 +440,7 @@ class ServerCleaner {
                 }
             }
 
-            this.announce('&6[Cleaner] &eServer cleaner: clearing all scoreboards');
+            this.announce(`${BCMM_PREFIX}<yellow>Server cleaner: clearing all scoreboards</yellow>`);
             let listed = [];
             if (typeof core.runTracked === 'function') {
                 try {
@@ -355,9 +468,22 @@ class ServerCleaner {
         } catch (error) {
             return { ok: false, error: String(error?.message || error) };
         } finally {
+            this.lastRunAt = Date.now();
             this.running = false;
         }
     }
 }
 
-module.exports = { ServerCleaner, DEFAULT_INTERVAL_MS, parseScoreboardList, parseStorageKeys, nbtPathKey };
+module.exports = {
+    ServerCleaner,
+    DEFAULT_INTERVAL_MS,
+    LAG_CHECK_MS,
+    LAG_COOLDOWN_MS,
+    TPS_LAG_THRESHOLD,
+    MSPT_LAG_THRESHOLD,
+    parseTps,
+    parseMspt,
+    parseScoreboardList,
+    parseStorageKeys,
+    nbtPathKey
+};

@@ -1263,6 +1263,8 @@ class DiscordBridge {
             if (line) lines.push(line);
         };
 
+        const username = member?.displayName || member?.user?.username || 'discord';
+        const prefix = this.config.commandPrefix || '!';
         const ctx = {
             bot,
             bots: registry.manager?.bots ?? this.manager?.bots ?? new Map([[bot.id, bot]]),
@@ -1272,17 +1274,36 @@ class DiscordBridge {
             permissions: registry.permissions,
             tokens: null,
             logger: bot.log ?? this.log,
-            username: member?.displayName || member?.user?.username || 'discord',
+            username,
+            account: username,
+            // Display name -> the name its uuid joined under. No server command.
+            resolveName: async name => {
+                const real = typeof bot.accountFor === 'function' ? bot.accountFor(name) : name;
+                return real || name;
+            },
             uuid: null,
+            self: username,
             verified: false,
             trustedName: true,
             level: rank,
             levelName: levelName(rank),
             args,
             argString: args.join(' '),
-            prefix: this.config.commandPrefix || '!',
+            prefix,
             reply,
             replyPrivate: reply,
+            help: name => {
+                const target = registry.find(name || command.name);
+                if (!target) {
+                    reply(`No command "${name}".`);
+                    return;
+                }
+                if (target.level > rank) {
+                    reply(`${target.name} needs ${levelName(target.level)}; you are ${levelName(rank)}.`);
+                    return;
+                }
+                reply(`${prefix}${target.usage || target.name} — ${target.description || 'no description'}`);
+            },
             clickToken: () => null,
             run: commandText => registry.runCommand(bot, commandText),
             source: 'discord'

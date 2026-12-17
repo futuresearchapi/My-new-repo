@@ -33,6 +33,7 @@ const { Filter } = require('../filter');
 const { Whitelist } = require('../whitelist');
 const { Cloops } = require('../cloops');
 const { ServerCleaner } = require('../cleaner');
+const { JoinAnnouncer } = require('../joins');
 const { attachTabComplete } = require('../tabcomplete');
 const { randomName } = require('../config');
 
@@ -152,6 +153,11 @@ class Bot extends EventEmitter {
         this.cleaner = new ServerCleaner({
             bot: this,
             storePath: path.join(dataDir, 'cleaner.json'),
+            logger: this.log
+        });
+        this.joinAnnouncer = new JoinAnnouncer({
+            bot: this,
+            storePath: path.join(dataDir, 'joins.json'),
             logger: this.log
         });
         attachTabComplete(this);
@@ -795,6 +801,10 @@ class Bot extends EventEmitter {
         }
         for (const key of gone) this.listed.delete(key);
 
+        if (this.onlinePrimed) {
+            for (const name of leaving.keys()) this.joinAnnouncer?.announceLeave(name);
+        }
+
         // A rank redeemed with a token belongs to the session it was redeemed
         // in, so it goes with the player instead of waiting for them to come
         // back and take it again. A profile rename is session state too.
@@ -951,6 +961,7 @@ class Bot extends EventEmitter {
             // session. A later nick never replaces it.
             if (uuid && !this.sessionNames.has(uuid)) this.sessionNames.set(uuid, name);
             if (isNew) {
+                if (!previousName && this.onlinePrimed) this.joinAnnouncer?.announceJoin(name);
                 this.resolveStore(name, real => {
                     this.store.recordServer(real, this.id);
                     // Queue the lookups under the real name too, so they do not
@@ -1246,6 +1257,7 @@ class Bot extends EventEmitter {
                 // A vanished player only shows up here, so this is their join.
                 // The lookups are queued under the real name so neither creates
                 // a player row for the nick.
+                if (this.onlinePrimed) this.joinAnnouncer?.announceJoin(name);
                 this.resolveStore(name, real => {
                     this.ipLookup?.queue(real);
                     this.versions?.queue(real);

@@ -82,6 +82,8 @@ module.exports = {
                 : `No ${all ? '' : 'read '}messages to clear.`);
         }
 
-        return ctx.reply(usage);
+        return (typeof ctx.help === 'function'
+            ? ctx.help(this.name)
+            : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
     }
 };

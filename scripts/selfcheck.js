@@ -4406,6 +4406,9 @@ async function main() {
 
         await mail.execute(ctxFor('Alex', []));
         assert.match(replies.at(-1), /No unread messages/);
+
+        await mail.execute(ctxFor('Alex', ['bogus']));
+        assert.match(replies.at(-1), /Usage: v\\mail/, 'an unknown subcommand prints usage instead of throwing');
         scratch.close();
     });
 
@@ -6971,16 +6974,30 @@ async function main() {
         again.destroy();
     });
 
-    await check('server cleaner toggles per server and clears entities, data and scoreboards', async () => {
+    await check('server cleaner toggles per server, is configurable, and clears on lag', async () => {
         const {
             ServerCleaner,
             DEFAULT_INTERVAL_MS,
             parseScoreboardList,
             parseStorageKeys,
+            parseTps,
+            parseMspt,
             nbtPathKey
         } = require('../src/cleaner');
         const cleanerCommand = require('../src/commands/cleaner');
         assert.strictEqual(cleanerCommand.level, 'admin', 'the cleaner command is admin only');
+        assert.strictEqual(DEFAULT_INTERVAL_MS, 60 * 60 * 1000, 'default is 60 minutes');
+        assert.strictEqual(parseTps('TPS from last 1m, 5m, 15m: 20.0, 20.0, 20.0'), 20);
+        assert.strictEqual(parseTps('TPS from last 1m, 5m, 15m: *18.0, 19.0, 20.0'), 19);
+        assert.strictEqual(parseTps('TPS from last 1m, 5m, 15m: 12.0, 15.0, 18.0'), 15);
+        assert.strictEqual(
+            parseMspt('Server tick times (avg/min/max) from last 5s, 10s, 1m: 10.0/5.0/20.0, 20.0/10.0/30.0, 30.0/15.0/40.0'),
+            20
+        );
+        assert.strictEqual(
+            parseMspt('Server tick times (avg/min/max) from last 5s, 10s, 1m: 60.0/40.0/80.0, 55.0/30.0/70.0, 50.0/20.0/60.0'),
+            55
+        );
         assert.deepStrictEqual(parseScoreboardList('There are 0 objectives: ...'), []);
         assert.deepStrictEqual(parseScoreboardList('There are 2 objective(s): [foo], [bar]'), ['foo', 'bar']);
         assert.deepStrictEqual(
@@ -6997,6 +7014,8 @@ async function main() {
         const storePath = path.join(dir, 'cleaner.json');
         const sent = [];
         const asks = [];
+        let tpsOutput = 'TPS from last 1m, 5m, 15m: 20.0, 20.0, 20.0';
+        let msptOutput = 'Server tick times (avg/min/max) from last 5s, 10s, 1m: 0.5/0.2/2.7, 0.5/0.2/2.7, 1.1/0.2/67.0';
         const bot = {
             id: 'clean',
             state: 'ready',
@@ -7006,6 +7025,8 @@ async function main() {
                 ready: true,
                 runTracked: async command => {
                     asks.push(command);
+                    if (command === 'tps') return tpsOutput;
+                    if (command === 'mspt') return msptOutput;
                     if (command === 'scoreboard objectives list') return 'There are 2 objective(s): [foo], [bar]';
                     if (command === 'data get storage minecraft:one') {
                         return 'Storage minecraft:one has the following contents: {alpha:1,beta:{x:2},comma:"a,b"}';
@@ -7024,7 +7045,7 @@ async function main() {
         };
         const cleaner = new ServerCleaner({ bot, storePath, logger });
         assert.deepStrictEqual(cleaner.getServerData(), { enabled: true, intervalMs: DEFAULT_INTERVAL_MS },
-            'enabled by default every 30 minutes');
+            'enabled by default every 60 minutes');
 
         const other = new ServerCleaner({ bot: { ...bot, id: 'other' }, storePath, logger });
         cleaner.off();
@@ -7033,17 +7054,25 @@ async function main() {
             'the choice is saved on disk');
         assert.strictEqual(other.isEnabled(), true, 'another server keeps its own setting');
 
+        cleaner.setIntervalMinutes(15);
+        assert.strictEqual(new ServerCleaner({ bot, storePath, logger }).getServerData().intervalMs, 15 * 60 * 1000,
+            'the interval is saved on disk');
+        assert.strictEqual(other.getServerData().intervalMs, 15 * 60 * 1000,
+            'the interval is global and shared by every server');
+        assert.strictEqual(other.isEnabled(), true, 'the on/off state stays per server');
+
         cleaner.on();
         const result = await cleaner.runNow();
         assert.deepStrictEqual(result, { ok: true, entities: 2, storages: 4, scoreboards: 2 });
         assert.ok(asks.includes('scoreboard objectives list'), 'objectives are listed first');
         assert.ok(asks.includes('data get storage minecraft:one'), 'storage keys are read first');
         assert.ok(asks.includes('data get storage pack:two'), 'storage keys are read first');
-        const announced = sent.filter(command => command.startsWith('/tellraw @a '));
-        assert.strictEqual(announced.length, 3, 'one line for each phase');
-        assert.match(announced[0], /clearing all entities/);
-        assert.match(announced[1], /clearing all data storage/);
-        assert.match(announced[2], /clearing all scoreboards/);
+        const announced = sent.filter(command => command.startsWith('/bcmm '));
+        assert.strictEqual(announced.length, 3, 'one bcmm line for each phase');
+        assert.match(announced[0], /<gradient:#FFD700:#FF8C00><bold>\[Cleaner\]<\/bold><\/gradient>/);
+        assert.match(announced[0], /Server cleaner: clearing all entities/);
+        assert.match(announced[1], /Server cleaner: clearing all data storage/);
+        assert.match(announced[2], /Server cleaner: clearing all scoreboards/);
         assert.ok(sent.indexOf(announced[0]) < sent.indexOf('/de'), 'entities line comes before clearing');
         assert.ok(sent.indexOf(announced[1]) < sent.indexOf('/data remove storage minecraft:one alpha'),
             'data line comes before clearing');
@@ -7060,10 +7089,141 @@ async function main() {
         assert.ok(sent.includes('/scoreboard objectives remove bar'));
         assert.ok(!sent.some(command => command.includes('not valid')), 'bad storage names are skipped');
 
+        cleaner.lastRunAt = 0;
+        sent.length = 0;
+        asks.length = 0;
+        assert.strictEqual(await cleaner.checkLag(), false, 'a healthy server is not cleaned by lag check');
+        assert.ok(asks.includes('tps'));
+        assert.ok(asks.includes('mspt'));
+        assert.strictEqual(sent.filter(command => command.startsWith('/bcmm ')).length, 0);
+
+        tpsOutput = 'TPS from last 1m, 5m, 15m: 12.0, 15.0, 18.0';
+        cleaner.lastRunAt = 0;
+        sent.length = 0;
+        asks.length = 0;
+        assert.strictEqual(await cleaner.checkLag(), true, 'low TPS runs the cleaner');
+        assert.ok(sent.some(command => command.startsWith('/bcmm ')));
+        assert.ok(sent.includes('/de'));
+
+        tpsOutput = 'TPS from last 1m, 5m, 15m: 20.0, 20.0, 20.0';
+        msptOutput = 'Server tick times (avg/min/max) from last 5s, 10s, 1m: 60.0/40.0/80.0, 55.0/30.0/70.0, 50.0/20.0/60.0';
+        cleaner.lastRunAt = 0;
+        sent.length = 0;
+        asks.length = 0;
+        assert.strictEqual(await cleaner.checkLag(), true, 'high MSPT runs the cleaner');
+        assert.ok(sent.includes('/de'));
+
+        sent.length = 0;
+        assert.strictEqual(await cleaner.checkLag(), false, 'a lag run waits for the cooldown');
+        assert.strictEqual(sent.length, 0);
+
         assert.strictEqual(cleaner.toggle(), false);
         assert.strictEqual(cleaner.toggle(), true);
         cleaner.destroy();
         other.destroy();
+    });
+
+    await check('announcejoins toggles per server and announces joins and leaves', async () => {
+        const { JoinAnnouncer } = require('../src/joins');
+        const command = require('../src/commands/announcejoins');
+        const { loadConfig } = require('../src/config');
+        const { Store } = require('../src/db');
+        const { Permissions } = require('../src/permissions');
+
+        assert.strictEqual(command.name, 'announcejoins');
+        assert.strictEqual(command.level, 'admin');
+        assert.ok(command.aliases.includes('aj'), 'the command has aliases');
+        assert.ok(command.aliases.length >= 2);
+
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vbot-joins-'));
+        const storePath = path.join(dir, 'joins.json');
+        const sent = [];
+        const replies = [];
+        const bot = {
+            id: 'kbpw',
+            state: 'ready',
+            destroyed: false,
+            server: { username: 'VBot', host: 'kaboom.pw', port: 25565 },
+            chat: text => (sent.push(text), true)
+        };
+        const announcer = new JoinAnnouncer({ bot, storePath, logger });
+        bot.joinAnnouncer = announcer;
+        const other = new JoinAnnouncer({ bot: { ...bot, id: 'other' }, storePath, logger });
+        const ctx = { bot, args: [], prefix: 'v:', reply: value => (replies.push(value), value) };
+
+        assert.strictEqual(announcer.isEnabled(), false, 'off by default');
+        assert.strictEqual(announcer.announceJoin('Alex'), false);
+        assert.strictEqual(sent.length, 0, 'nothing is sent while off');
+
+        await command.execute(ctx);
+        assert.strictEqual(announcer.isEnabled(), true);
+        assert.match(replies.at(-1), /enabled for kbpw/);
+        assert.strictEqual(new JoinAnnouncer({ bot, storePath, logger }).isEnabled(), true,
+            'the toggle is saved on disk');
+        assert.strictEqual(other.isEnabled(), false, 'another server keeps its own toggle');
+
+        assert.strictEqual(announcer.announceJoin('Alex'), true);
+        assert.strictEqual(sent.length, 2, 'a join sends two lines');
+        assert.ok(sent[0].startsWith('/bcmm '));
+        assert.match(sent[0], /<gradient:#55FFFF:#00AAAA><bold>\[\+\]<\/bold><\/gradient>/);
+        assert.match(sent[0], /Alex/);
+        assert.match(sent[0], /→/);
+        assert.match(sent[0], /kbpw/);
+        assert.match(sent[1], /joined the game/);
+
+        sent.length = 0;
+        assert.strictEqual(announcer.announceLeave('Alex'), true);
+        assert.strictEqual(sent.length, 2, 'a leave sends two lines');
+        assert.ok(sent[0].startsWith('/bcmm '));
+        assert.match(sent[0], /<gradient:#FF55FF:#AA00AA><bold>\[-\]<\/bold><\/gradient>/);
+        assert.match(sent[0], /←/);
+        assert.match(sent[1], /left the game/);
+
+        assert.strictEqual(announcer.announceJoin('VBot'), false, 'the bot own join is not announced');
+        assert.strictEqual(sent.length, 2);
+
+        await command.execute(ctx);
+        assert.strictEqual(announcer.isEnabled(), false);
+        assert.match(replies.at(-1), /disabled for kbpw/);
+        sent.length = 0;
+        assert.strictEqual(announcer.announceLeave('Alex'), false);
+        assert.strictEqual(sent.length, 0);
+
+        // Real bot hooks: the first tab list is not a set of joins, then a new
+        // player joins and leaves.
+        const config = loadConfig(examplePath);
+        const scratch = new Store(path.join(dir, 'vbot.sqlite')).open();
+        const permissions = new Permissions({ config, store: scratch, logger });
+        const realBot = new Bot({
+            server: { id: 'kbpw', host: '127.0.0.1', port: 1, username: 'VBot', auth: 'offline' },
+            config,
+            store: scratch,
+            permissions,
+            registry: { dispatch: async () => {} },
+            logger
+        });
+        realBot.state = 'ready';
+        const hooked = [];
+        realBot.chat = text => (hooked.push(text), true);
+        realBot.joinAnnouncer = new JoinAnnouncer({ bot: realBot, storePath, logger });
+        realBot.joinAnnouncer.on();
+        realBot.handlePlayerInfo({ entries: [{ uuid: offlineUuid('Alex'), name: 'Alex' }] });
+        assert.strictEqual(hooked.length, 0, 'players in the first list did not just join');
+        realBot.handlePlayerInfo({
+            entries: [
+                { uuid: offlineUuid('Alex'), name: 'Alex' },
+                { uuid: offlineUuid('Steve'), name: 'Steve' }
+            ]
+        });
+        assert.strictEqual(hooked.length, 2, 'a new player announces a join');
+        assert.match(hooked[0], /Steve/);
+        assert.match(hooked[1], /joined the game/);
+        hooked.length = 0;
+        realBot.handlePlayerRemove({ players: [{ uuid: offlineUuid('Steve') }] });
+        assert.strictEqual(hooked.length, 2, 'a removed player announces a leave');
+        assert.match(hooked[1], /left the game/);
+        realBot.destroy();
+        scratch.close();
     });
 
     await check('discord bridge formats both directions', () => {
@@ -7175,6 +7335,67 @@ async function main() {
 
         const unknown = await runner.executeCommand(bot, member(['A']), 'nope');
         assert.strictEqual(unknown.ok, false);
+    });
+
+    await check('discord commands get resolveName, self, account and help', async () => {
+        const { DiscordBridge } = require('../src/discord');
+        const identity = require('../src/commands/identity');
+
+        const uuid = '11111111-2222-3333-4444-555555555555';
+        const probe = {
+            name: 'probe',
+            level: LEVEL.PUBLIC,
+            usage: 'probe [name]',
+            description: 'Check the discord context',
+            execute: async function (ctx) {
+                if (!ctx.args.length) return ctx.help(this.name);
+                ctx.reply(`resolved ${await ctx.resolveName(ctx.args[0])}; self ${ctx.self}; account ${ctx.account}`);
+            }
+        };
+        const registry = {
+            manager: { bots: new Map() },
+            store: {
+                getPlayer: name => (String(name).toLowerCase() === 'real'
+                    ? { name: 'Real', uuid, last_seen: 0 }
+                    : null)
+            },
+            permissions: { levelFor: () => LEVEL.PUBLIC },
+            find: label => ({
+                probe,
+                identity: { name: 'identity', level: LEVEL.PUBLIC, execute: identity.execute }
+            })[label] || null,
+            runCommand: () => true
+        };
+        const runner = new DiscordBridge({
+            config: { bot: { prefixes: ['v:'] }, discord: { trustedId: 'T', adminId: 'A', ownerId: 'O' } },
+            manager: null,
+            logger,
+            registry
+        });
+        const member = { displayName: 'DiscordUser', roles: { cache: new Map() } };
+        const bot = {
+            id: 'kbpw',
+            state: 'ready',
+            client: { version: '1.21.4' },
+            store: registry.store,
+            accountFor: name => (String(name).toLowerCase() === 'nick' ? 'Real' : name),
+            chat: () => true
+        };
+
+        const help = await runner.executeCommand(bot, member, 'probe');
+        assert.strictEqual(help.ok, true, help.text);
+        assert.match(help.text, /!probe \[name\]/, 'ctx.help works from discord');
+
+        const probeResult = await runner.executeCommand(bot, member, 'probe Nick');
+        assert.strictEqual(probeResult.ok, true, probeResult.text);
+        assert.match(probeResult.text, /resolved Real/);
+        assert.match(probeResult.text, /self DiscordUser/);
+        assert.match(probeResult.text, /account DiscordUser/);
+
+        const id = await runner.executeCommand(bot, member, 'identity Nick');
+        assert.strictEqual(id.ok, true, id.text);
+        assert.match(id.text, /Real/);
+        assert.match(id.text, /11111111-2222-3333-4444-555555555555/);
     });
 
     await check('discord sudo runs the command as that player', async () => {
