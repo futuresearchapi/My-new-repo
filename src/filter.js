@@ -369,7 +369,7 @@ class Filter {
         // The whole kick payload, aimed at this player's uuid, for as long as
         // they stay on the list: nether teleport, end teleport, kill, a blank
         // barrier in the hand and reach 0. The hand commands ride every fifth
-        // turn so the teleports and the kill keep every tick to themselves. A
+        // turn so the teleports and the kill keep every turn to themselves. A
         // client that reconnects before the server's timeout runs out is still
         // the same name in `online`, so the next turn is already on its way.
         const target = kickTargetFor(this.bot, player) || name;

@@ -7793,7 +7793,7 @@ async function main() {
             targetedTeleport,
             punishPayload
         } = require('../src/crash');
-        assert.strictEqual(TELEPORT_INTERVAL_MS, 50, 'once per server tick, twenty a second');
+        assert.strictEqual(TELEPORT_INTERVAL_MS, 100, 'ten a second');
         assert.strictEqual(TELEPORT_X, 30000000, 'the border corner on x');
         assert.strictEqual(TELEPORT_Y, -20000000, 'the y the teleport exploit lands on');
         assert.strictEqual(TELEPORT_Z, 30000000, 'the border corner on z');
@@ -7825,7 +7825,7 @@ async function main() {
         assert.strictEqual(sent.some(command => command.startsWith('jumpscare ')), false,
             'and no jumpscare goes with it');
         assert.strictEqual(sent.length, payload.length + 1, 'and the reply follows it');
-        assert.match(sent[payload.length], /twenty times a second/);
+        assert.match(sent[payload.length], /ten times a second/);
         assert.ok(bot.kickLoops instanceof Map, 'the repeat is tracked on the bot');
         assert.strictEqual(bot.kickLoops.size, 1);
 
@@ -7838,10 +7838,10 @@ async function main() {
         const sentBefore = count();
         await new Promise(resolve => setTimeout(resolve, 500));
         const sentDuring = count();
-        assert.ok(sentDuring - sentBefore >= 7,
-            `twenty a second: ${sentDuring - sentBefore} in half a second`);
-        assert.ok(sentDuring - sentBefore <= 11,
-            `and never faster than one per tick: ${sentDuring - sentBefore}`);
+        assert.ok(sentDuring - sentBefore >= 3,
+            `ten a second: ${sentDuring - sentBefore} in half a second`);
+        assert.ok(sentDuring - sentBefore <= 6,
+            `and never faster than ten a second: ${sentDuring - sentBefore}`);
 
         bot.online.delete('steve');
         await new Promise(resolve => setTimeout(resolve, 160));
