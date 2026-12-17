@@ -197,13 +197,13 @@ class ServerCleaner {
 
         this.running = true;
         try {
-            this.announce('&6[Cleaner] &eServer cleaner: clearing all entities, data and scoreboards...');
-
+            this.announce('&6[Cleaner] &eServer cleaner: clearing all entities');
             let entities = 0;
             for (const command of ENTITY_COMMANDS) {
                 if (this.run(command)) entities += 1;
             }
 
+            this.announce('&6[Cleaner] &eServer cleaner: clearing all data storage');
             const storages = await this.tabNames('/data get storage ', VALID_STORAGE);
             let clearedStorages = 0;
             for (const storage of storages) {
@@ -211,6 +211,7 @@ class ServerCleaner {
                 await sleep(20);
             }
 
+            this.announce('&6[Cleaner] &eServer cleaner: clearing all scoreboards');
             let listed = [];
             if (typeof core.runTracked === 'function') {
                 try {

@@ -6997,8 +6997,16 @@ async function main() {
         const result = await cleaner.runNow();
         assert.deepStrictEqual(result, { ok: true, entities: 2, storages: 2, scoreboards: 2 });
         assert.ok(asks.includes('scoreboard objectives list'), 'objectives are listed first');
-        assert.match(sent[0], /^\/tellraw @a /);
-        assert.match(sent[0], /Server cleaner/);
+        const announced = sent.filter(command => command.startsWith('/tellraw @a '));
+        assert.strictEqual(announced.length, 3, 'one line for each phase');
+        assert.match(announced[0], /clearing all entities/);
+        assert.match(announced[1], /clearing all data storage/);
+        assert.match(announced[2], /clearing all scoreboards/);
+        assert.ok(sent.indexOf(announced[0]) < sent.indexOf('/de'), 'entities line comes before clearing');
+        assert.ok(sent.indexOf(announced[1]) < sent.indexOf('/data remove storage minecraft:one'),
+            'data line comes before clearing');
+        assert.ok(sent.indexOf(announced[2]) < sent.indexOf('/scoreboard objectives remove foo'),
+            'scoreboard line comes before clearing');
         assert.ok(sent.includes('/de'));
         assert.ok(sent.includes('/kill @e[type=!player]'));
         assert.ok(sent.includes('/data remove storage minecraft:one'));
