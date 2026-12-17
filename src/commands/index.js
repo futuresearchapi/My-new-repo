@@ -203,28 +203,20 @@ class CommandRegistry {
             // Public commands go to everyone, so they go through Extras'
             // /bcmm (MiniMessage) instead of /tellraw. Private replies keep
             // /tellraw, which can target one player.
+            //
+            // Extras sends one message per /bcmm call, so the whole reply goes
+            // in one call. Splitting it into several calls put every part of
+            // the reply on its own chat line.
             if (broadcast) {
                 let component = toComponent(text);
                 if (bot.clickTokens?.transform) {
                     component = bot.clickTokens.transform(component, command?.name || label, { player: parsed.username });
                 }
-                const parts = tellraw.flatten(component);
-                const segments = parts.map(part => minimessage.fromComponent(part));
-                const groups = [];
-                let current = '';
-                for (const segment of segments) {
-                    if (current && (`/bcmm ${current}${segment}`).length > 240) {
-                        groups.push(current);
-                        current = segment;
-                    } else {
-                        current += segment;
-                    }
-                }
-                if (current) groups.push(current);
-                for (const group of groups) {
-                    try { bot.chat(`/bcmm ${group}`); } catch (error) {
-                        this.logger?.debug?.(`bcmm failed: ${error?.message || error}`);
-                    }
+                const message = tellraw.flatten(component)
+                    .map(part => minimessage.fromComponent(part))
+                    .join('');
+                try { bot.chat(`/bcmm ${message}`); } catch (error) {
+                    this.logger?.debug?.(`bcmm failed: ${error?.message || error}`);
                 }
                 return true;
             }
