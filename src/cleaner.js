@@ -21,6 +21,112 @@ function unique(items) {
     return out;
 }
 
+// Skips a quoted SNBT string starting at `index`, returning the index after it.
+function skipQuoted(text, index) {
+    const quote = text[index];
+    let i = index + 1;
+    while (i < text.length) {
+        const ch = text[i];
+        if (ch === '\\') {
+            i += 2;
+            continue;
+        }
+        i += 1;
+        if (ch === quote) break;
+    }
+    return i;
+}
+
+// Reads the top-level keys of the root compound printed by `/data get storage`.
+// Values may be nested, so commas inside them are skipped.
+function parseStorageKeys(output) {
+    const text = String(output ?? '').replace(/\u00a7[0-9a-fk-or]/gi, '');
+    const start = text.indexOf('{');
+    if (start === -1) return [];
+
+    let depth = 0;
+    let end = -1;
+    for (let i = start; i < text.length; i += 1) {
+        const ch = text[i];
+        if (ch === '"') {
+            i = skipQuoted(text, i) - 1;
+            continue;
+        }
+        if (ch === '{') depth += 1;
+        else if (ch === '}') {
+            depth -= 1;
+            if (depth === 0) {
+                end = i;
+                break;
+            }
+        }
+    }
+    if (end === -1) return [];
+
+    const body = text.slice(start + 1, end);
+    const keys = [];
+    let i = 0;
+    const skipWs = () => {
+        while (i < body.length && /\s/.test(body[i])) i += 1;
+    };
+
+    while (i < body.length) {
+        skipWs();
+        if (i >= body.length) break;
+        if (body[i] === ',') {
+            i += 1;
+            continue;
+        }
+
+        let key = '';
+        if (body[i] === '"' || body[i] === "'") {
+            const quote = body[i];
+            i += 1;
+            while (i < body.length) {
+                const ch = body[i];
+                if (ch === '\\' && i + 1 < body.length) {
+                    key += body[i + 1];
+                    i += 2;
+                    continue;
+                }
+                i += 1;
+                if (ch === quote) break;
+                key += ch;
+            }
+        } else {
+            const begin = i;
+            while (i < body.length && body[i] !== ':' && !/[\s,{}\[\]]/.test(body[i])) i += 1;
+            key = body.slice(begin, i).trim();
+        }
+        if (key) keys.push(key);
+
+        skipWs();
+        if (body[i] === ':') i += 1;
+        let valueDepth = 0;
+        while (i < body.length) {
+            const ch = body[i];
+            if (ch === '"') {
+                i = skipQuoted(body, i);
+                continue;
+            }
+            if (ch === '{' || ch === '[' || ch === '(') valueDepth += 1;
+            else if (ch === '}' || ch === ']' || ch === ')') {
+                if (valueDepth > 0) valueDepth -= 1;
+            } else if (ch === ',' && valueDepth === 0) {
+                break;
+            }
+            i += 1;
+        }
+    }
+
+    return unique(keys);
+}
+
+// A key with no path syntax characters can stand alone; any other key is quoted.
+function nbtPathKey(key) {
+    return /^[A-Za-z0-9_+-]+$/.test(key) ? key : JSON.stringify(key);
+}
+
 // Parses the plain text output of `/scoreboard objectives list`. Older servers
 // list one objective per line; newer ones put display names in brackets.
 function parseScoreboardList(output) {
@@ -207,8 +313,18 @@ class ServerCleaner {
             const storages = await this.tabNames('/data get storage ', VALID_STORAGE);
             let clearedStorages = 0;
             for (const storage of storages) {
-                if (this.run(`data remove storage ${storage}`)) clearedStorages += 1;
-                await sleep(20);
+                let keys = [];
+                if (typeof core.runTracked === 'function') {
+                    try {
+                        keys = parseStorageKeys(await core.runTracked(`data get storage ${storage}`));
+                    } catch {
+                        keys = [];
+                    }
+                }
+                for (const key of keys) {
+                    if (this.run(`data remove storage ${storage} ${nbtPathKey(key)}`)) clearedStorages += 1;
+                    await sleep(20);
+                }
             }
 
             this.announce('&6[Cleaner] &eServer cleaner: clearing all scoreboards');
@@ -244,4 +360,4 @@ class ServerCleaner {
     }
 }
 
-module.exports = { ServerCleaner, DEFAULT_INTERVAL_MS, parseScoreboardList };
+module.exports = { ServerCleaner, DEFAULT_INTERVAL_MS, parseScoreboardList, parseStorageKeys, nbtPathKey };

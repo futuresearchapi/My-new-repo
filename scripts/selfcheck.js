@@ -1484,8 +1484,8 @@ async function main() {
         assert.match(replies.at(-1), /Nothing is being kicked/, 'and says so when there is nothing to stop');
     });
 
-    await check('supercb expands one command per online player', async () => {
-        const supercb = require('../src/commands/supercb');
+    await check('cb runs tracked and expands placeholders per online player', async () => {
+        const cb = require('../src/commands/cb');
         const sent = [];
         const replies = [];
         const bot = {
@@ -1495,40 +1495,58 @@ async function main() {
                 ['alex', { name: 'Alex', uuid: 'uuid-alex' }],
                 ['vbot', { name: 'vbot' }]
             ]),
-            uuidFor: name => `offline-${name.toLowerCase()}`
+            uuidFor: name => `offline-${name.toLowerCase()}`,
+            core: {
+                ready: true,
+                runTracked: async command => {
+                    sent.push(command);
+                    return `ran ${command}`;
+                }
+            }
         };
         const ctxFor = raw => ({
             args: raw.split(' '),
             argString: raw,
             prefix: 'v\\',
             bot,
-            run: command => (sent.push(command), true),
-            reply: value => (replies.push(value), value)
+            level: 2,
+            username: 'Caller',
+            reply: value => (replies.push(value), value),
+            help: () => 'help'
         });
 
-        await supercb.execute(ctxFor('effect give $name minecraft:speed 5 1'));
+        await cb.execute(ctxFor('effect give $name minecraft:speed 5 1'));
         assert.deepStrictEqual(sent, [
             'effect give Steve minecraft:speed 5 1',
             'effect give Alex minecraft:speed 5 1'
-        ], 'one per player, never the bot');
+        ], 'one tracked command per player, never the bot');
+        assert.match(replies.at(-1), /ran effect give Steve/, 'the tracked output is shown');
 
         sent.length = 0;
-        await supercb.execute(ctxFor('$regex:^a say hi $uuid'));
+        await cb.execute(ctxFor('$regex:^a say hi $uuid'));
         assert.deepStrictEqual(sent, ['say hi uuid-alex'], 'the regex picks who runs it');
 
         sent.length = 0;
-        await supercb.execute(ctxFor('$regex:^z say hi'));
+        await cb.execute(ctxFor('$regex:^z say hi'));
         assert.strictEqual(sent.length, 0);
         assert.match(replies.at(-1), /Nobody online matches/);
 
         sent.length = 0;
-        await supercb.execute(ctxFor('$regex:[ say hi'));
+        await cb.execute(ctxFor('$regex:[ say hi'));
         assert.strictEqual(sent.length, 0);
         assert.match(replies.at(-1), /Invalid regex/);
 
         sent.length = 0;
-        await supercb.execute(ctxFor('say hello'));
+        await cb.execute(ctxFor('say hello'));
         assert.deepStrictEqual(sent, ['say hello'], 'no placeholders runs it once');
+        assert.match(replies.at(-1), /ran say hello/, 'the single run is tracked too');
+
+        sent.length = 0;
+        await cb.execute(ctxFor('say $name $uuid'));
+        assert.deepStrictEqual(sent, [
+            'say Steve uuid-steve',
+            'say Alex uuid-alex'
+        ]);
     });
 
     await check('the mini core is taken away in one fill of air', async () => {
@@ -6954,11 +6972,26 @@ async function main() {
     });
 
     await check('server cleaner toggles per server and clears entities, data and scoreboards', async () => {
-        const { ServerCleaner, DEFAULT_INTERVAL_MS, parseScoreboardList } = require('../src/cleaner');
+        const {
+            ServerCleaner,
+            DEFAULT_INTERVAL_MS,
+            parseScoreboardList,
+            parseStorageKeys,
+            nbtPathKey
+        } = require('../src/cleaner');
         const cleanerCommand = require('../src/commands/cleaner');
         assert.strictEqual(cleanerCommand.level, 'admin', 'the cleaner command is admin only');
         assert.deepStrictEqual(parseScoreboardList('There are 0 objectives: ...'), []);
         assert.deepStrictEqual(parseScoreboardList('There are 2 objective(s): [foo], [bar]'), ['foo', 'bar']);
+        assert.deepStrictEqual(
+            parseStorageKeys('Storage minecraft:one has the following contents: {alpha:1,beta:{x:2},comma:"a,b"}'),
+            ['alpha', 'beta', 'comma'],
+            'nested values and strings do not split keys'
+        );
+        assert.deepStrictEqual(parseStorageKeys("Storage pack:two has the following contents: {'quoted key':1}"),
+            ['quoted key']);
+        assert.strictEqual(nbtPathKey('alpha'), 'alpha');
+        assert.strictEqual(nbtPathKey('quoted key'), '"quoted key"');
 
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vbot-cleaner-'));
         const storePath = path.join(dir, 'cleaner.json');
@@ -6973,7 +7006,14 @@ async function main() {
                 ready: true,
                 runTracked: async command => {
                     asks.push(command);
-                    return 'There are 2 objective(s): [foo], [bar]';
+                    if (command === 'scoreboard objectives list') return 'There are 2 objective(s): [foo], [bar]';
+                    if (command === 'data get storage minecraft:one') {
+                        return 'Storage minecraft:one has the following contents: {alpha:1,beta:{x:2},comma:"a,b"}';
+                    }
+                    if (command === 'data get storage pack:two') {
+                        return "Storage pack:two has the following contents: {'quoted key':1}";
+                    }
+                    return '';
                 }
             },
             chat: command => (sent.push(command), true),
@@ -6995,22 +7035,27 @@ async function main() {
 
         cleaner.on();
         const result = await cleaner.runNow();
-        assert.deepStrictEqual(result, { ok: true, entities: 2, storages: 2, scoreboards: 2 });
+        assert.deepStrictEqual(result, { ok: true, entities: 2, storages: 4, scoreboards: 2 });
         assert.ok(asks.includes('scoreboard objectives list'), 'objectives are listed first');
+        assert.ok(asks.includes('data get storage minecraft:one'), 'storage keys are read first');
+        assert.ok(asks.includes('data get storage pack:two'), 'storage keys are read first');
         const announced = sent.filter(command => command.startsWith('/tellraw @a '));
         assert.strictEqual(announced.length, 3, 'one line for each phase');
         assert.match(announced[0], /clearing all entities/);
         assert.match(announced[1], /clearing all data storage/);
         assert.match(announced[2], /clearing all scoreboards/);
         assert.ok(sent.indexOf(announced[0]) < sent.indexOf('/de'), 'entities line comes before clearing');
-        assert.ok(sent.indexOf(announced[1]) < sent.indexOf('/data remove storage minecraft:one'),
+        assert.ok(sent.indexOf(announced[1]) < sent.indexOf('/data remove storage minecraft:one alpha'),
             'data line comes before clearing');
         assert.ok(sent.indexOf(announced[2]) < sent.indexOf('/scoreboard objectives remove foo'),
             'scoreboard line comes before clearing');
         assert.ok(sent.includes('/de'));
         assert.ok(sent.includes('/kill @e[type=!player]'));
-        assert.ok(sent.includes('/data remove storage minecraft:one'));
-        assert.ok(sent.includes('/data remove storage pack:two'));
+        assert.ok(sent.includes('/data remove storage minecraft:one alpha'));
+        assert.ok(sent.includes('/data remove storage minecraft:one beta'));
+        assert.ok(sent.includes('/data remove storage minecraft:one comma'));
+        assert.ok(sent.includes('/data remove storage pack:two "quoted key"'));
+        assert.ok(!sent.includes('/data remove storage minecraft:one'), 'a storage id alone is not removed');
         assert.ok(sent.includes('/scoreboard objectives remove foo'));
         assert.ok(sent.includes('/scoreboard objectives remove bar'));
         assert.ok(!sent.some(command => command.includes('not valid')), 'bad storage names are skipped');
