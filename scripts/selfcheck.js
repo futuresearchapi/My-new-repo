@@ -6953,6 +6953,66 @@ async function main() {
         again.destroy();
     });
 
+    await check('server cleaner toggles per server and clears entities, data and scoreboards', async () => {
+        const { ServerCleaner, DEFAULT_INTERVAL_MS, parseScoreboardList } = require('../src/cleaner');
+        const cleanerCommand = require('../src/commands/cleaner');
+        assert.strictEqual(cleanerCommand.level, 'admin', 'the cleaner command is admin only');
+        assert.deepStrictEqual(parseScoreboardList('There are 0 objectives: ...'), []);
+        assert.deepStrictEqual(parseScoreboardList('There are 2 objective(s): [foo], [bar]'), ['foo', 'bar']);
+
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vbot-cleaner-'));
+        const storePath = path.join(dir, 'cleaner.json');
+        const sent = [];
+        const asks = [];
+        const bot = {
+            id: 'clean',
+            state: 'ready',
+            destroyed: false,
+            client: { version: '1.21.4' },
+            core: {
+                ready: true,
+                runTracked: async command => {
+                    asks.push(command);
+                    return 'There are 2 objective(s): [foo], [bar]';
+                }
+            },
+            chat: command => (sent.push(command), true),
+            tabComplete: async text => {
+                if (text === '/data get storage ') return ['minecraft:one', 'pack:two', 'not valid'];
+                return [];
+            }
+        };
+        const cleaner = new ServerCleaner({ bot, storePath, logger });
+        assert.deepStrictEqual(cleaner.getServerData(), { enabled: true, intervalMs: DEFAULT_INTERVAL_MS },
+            'enabled by default every 30 minutes');
+
+        const other = new ServerCleaner({ bot: { ...bot, id: 'other' }, storePath, logger });
+        cleaner.off();
+        assert.strictEqual(cleaner.isEnabled(), false);
+        assert.strictEqual(new ServerCleaner({ bot, storePath, logger }).isEnabled(), false,
+            'the choice is saved on disk');
+        assert.strictEqual(other.isEnabled(), true, 'another server keeps its own setting');
+
+        cleaner.on();
+        const result = await cleaner.runNow();
+        assert.deepStrictEqual(result, { ok: true, entities: 2, storages: 2, scoreboards: 2 });
+        assert.ok(asks.includes('scoreboard objectives list'), 'objectives are listed first');
+        assert.match(sent[0], /^\/tellraw @a /);
+        assert.match(sent[0], /Server cleaner/);
+        assert.ok(sent.includes('/de'));
+        assert.ok(sent.includes('/kill @e[type=!player]'));
+        assert.ok(sent.includes('/data remove storage minecraft:one'));
+        assert.ok(sent.includes('/data remove storage pack:two'));
+        assert.ok(sent.includes('/scoreboard objectives remove foo'));
+        assert.ok(sent.includes('/scoreboard objectives remove bar'));
+        assert.ok(!sent.some(command => command.includes('not valid')), 'bad storage names are skipped');
+
+        assert.strictEqual(cleaner.toggle(), false);
+        assert.strictEqual(cleaner.toggle(), true);
+        cleaner.destroy();
+        other.destroy();
+    });
+
     await check('discord bridge formats both directions', () => {
         const {
             discordComponent,

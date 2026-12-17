@@ -32,6 +32,7 @@ const path = require('node:path');
 const { Filter } = require('../filter');
 const { Whitelist } = require('../whitelist');
 const { Cloops } = require('../cloops');
+const { ServerCleaner } = require('../cleaner');
 const { attachTabComplete } = require('../tabcomplete');
 const { randomName } = require('../config');
 
@@ -146,6 +147,11 @@ class Bot extends EventEmitter {
             bot: this,
             storePath: path.join(dataDir, 'cloops.json'),
             config: config.cloops || {},
+            logger: this.log
+        });
+        this.cleaner = new ServerCleaner({
+            bot: this,
+            storePath: path.join(dataDir, 'cleaner.json'),
             logger: this.log
         });
         attachTabComplete(this);
@@ -541,6 +547,7 @@ class Bot extends EventEmitter {
             this.filter?.start();
             this.whitelist?.start();
             this.cloops?.start();
+            this.cleaner?.start();
         });
 
         for (const event of ['player_info', 'player_info_update']) {
@@ -640,6 +647,7 @@ class Bot extends EventEmitter {
             this.filter?.destroy();
             this.whitelist?.destroy();
             this.cloops?.destroy();
+            this.cleaner?.destroy();
             this.core?.destroy();
             this.oneShot?.destroy();
             this.clickTokens?.clear();
