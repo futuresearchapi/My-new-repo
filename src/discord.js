@@ -1074,7 +1074,7 @@ class DiscordBridge {
     }
 
     bots() {
-        return typeof this.manager.list === 'function' ? this.manager.list() : [];
+        return typeof this.manager?.list === 'function' ? this.manager.list() : [];
     }
 
     botFor(interaction, wanted) {
@@ -1127,6 +1127,7 @@ class DiscordBridge {
         }
 
         permissions.grant(name, wanted, `discord:${member?.user?.id ?? member?.id ?? 'unknown'}`);
+        this.notifyAuth(name, wanted);
 
         return {
             ok: true,
@@ -1134,6 +1135,33 @@ class DiscordBridge {
                 ? `Removed ${name}'s rank.`
                 : `Gave ${name} ${levelName(wanted)}.`
         };
+    }
+
+    // Tell the player privately in game, on every server they are online on.
+    notifyAuth(player, wanted) {
+        const text = wanted === LEVEL.PUBLIC
+            ? '&a[Auth] &fYour rank has been removed.'
+            : `&a[Auth] &fYou have been authenticated as &e${levelName(wanted)}&f.`;
+        const component = tellraw.colorize(text) || { text };
+
+        for (const bot of this.bots()) {
+            if (!bot || bot.state !== 'ready') continue;
+            const online = typeof bot.onlinePlayer === 'function'
+                ? bot.onlinePlayer(player)
+                : (bot.online instanceof Map ? bot.online.get(String(player).toLowerCase()) : null);
+            if (!online) continue;
+            const name = online.name || player;
+            const uuid = online.uuid || (typeof bot.uuidFor === 'function' ? bot.uuidFor(name) : null);
+            const version = bot.client?.version || null;
+            const target = uuid && tellraw.uuidSupported(version) ? tellraw.uuidSelector(uuid) : name;
+            try {
+                if (typeof bot.chat === 'function') {
+                    bot.chat(tellraw.command(target, component, version));
+                }
+            } catch (error) {
+                this.log?.debug?.(`discord: auth notice to ${name} failed: ${error.message}`);
+            }
+        }
     }
 
     // Every reply is an embed, so command output reads as a card instead of a

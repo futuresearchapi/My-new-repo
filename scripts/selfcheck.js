@@ -808,6 +808,23 @@ async function main() {
         assert.strictEqual(new Tokens({ keys: {} }).issue(LEVEL.ADMIN), null, 'no key means no token');
     });
 
+    await check('auth tells the player privately which rank they got', async () => {
+        const auth = require('../src/commands/auth');
+        const replies = [];
+        const grants = [];
+        await auth.execute({
+            args: ['secret'],
+            tokens: { verify: token => (token === 'secret' ? LEVEL.ADMIN : null) },
+            permissions: { grant: (...args) => grants.push(args) },
+            username: 'Alex',
+            account: 'Alex',
+            uuid: 'uuid-1',
+            reply: value => replies.push(value)
+        });
+        assert.deepStrictEqual(grants, [['Alex', LEVEL.ADMIN, 'token', 'uuid-1']]);
+        assert.match(replies[0], /authenticated as &eadmin/i);
+    });
+
     const bot = new Bot({
         server: { id: 'selfcheck', host: '127.0.0.1', port: 1, username: 'vbot', auth: 'offline' },
         config,
@@ -8031,7 +8048,7 @@ async function main() {
         assert.ok(event.ansi.endsWith('\x1b[0m: normal chat test\x1b[0m'), event.ansi);
     });
 
-    await check('discord /auth never escalates', () => {
+    await check('discord /auth never escalates and tells the player privately', () => {
         const { DiscordBridge } = require('../src/discord');
 
         const grants = [];
@@ -8044,9 +8061,18 @@ async function main() {
                 levelFor: ({ name }) => (String(name).toLowerCase() === 'adminperson' ? LEVEL.ADMIN : LEVEL.PUBLIC)
             }
         };
+        const sent = [];
+        const targetUuid = offlineUuid('Alex');
+        const targetBot = {
+            id: 'kbpw',
+            state: 'ready',
+            client: { version: '1.21.4' },
+            online: new Map([['alex', { name: 'Alex', uuid: targetUuid }]]),
+            chat: text => (sent.push(text), true)
+        };
         const bridge = new DiscordBridge({
             config: { discord: { trustedId: 'T', adminId: 'A', ownerId: 'O' } },
-            manager: null,
+            manager: { list: () => [targetBot] },
             logger,
             registry
         });
@@ -8061,6 +8087,10 @@ async function main() {
         // A Trusted member cannot grant admin, but can grant trusted.
         assert.strictEqual(bridge.grantRank(member(['T']), 'Alex', 'admin').ok, false);
         assert.strictEqual(bridge.grantRank(member(['T']), 'Alex', 'trusted').ok, true);
+        assert.strictEqual(sent.length, 1, 'the authed player gets a private notice');
+        assert.match(sent[0], /^\/tellraw @p\[nbt=\{UUID:uuid\("/);
+        assert.match(sent[0], /authenticated as/);
+        assert.match(sent[0], /trusted/);
 
         // Nor can they strip someone who outranks them.
         assert.strictEqual(bridge.grantRank(member(['T']), 'AdminPerson', 'public').ok, false);
@@ -8068,13 +8098,29 @@ async function main() {
         // Admin cannot create an owner; owner can.
         assert.strictEqual(bridge.grantRank(member(['A']), 'Alex', 'owner').ok, false);
         assert.strictEqual(bridge.grantRank(member(['O']), 'Alex', 'owner').ok, true);
+        assert.strictEqual(sent.length, 2);
+        assert.match(sent[1], /authenticated as/);
+        assert.match(sent[1], /owner/);
+
+        // An offline player cannot get an in-game notice.
+        targetBot.online.clear();
+        assert.strictEqual(bridge.grantRank(member(['O']), 'Offline', 'trusted').ok, true);
+        assert.strictEqual(sent.length, 2);
+
+        // Removing the rank also tells the player privately.
+        targetBot.online.set('alex', { name: 'Alex', uuid: targetUuid });
+        assert.strictEqual(bridge.grantRank(member(['O']), 'Alex', 'public').ok, true);
+        assert.strictEqual(sent.length, 3);
+        assert.match(sent[2], /rank has been removed/);
 
         // Names are validated before anything is stored.
         assert.strictEqual(bridge.grantRank(member(['O']), 'not a name!', 'trusted').ok, false);
 
         assert.deepStrictEqual(grants.map(grant => [grant.name, grant.level, grant.by]), [
             ['Alex', LEVEL.TRUSTED, 'discord:U'],
-            ['Alex', LEVEL.OWNER, 'discord:U']
+            ['Alex', LEVEL.OWNER, 'discord:U'],
+            ['Offline', LEVEL.TRUSTED, 'discord:U'],
+            ['Alex', LEVEL.PUBLIC, 'discord:U']
         ]);
     });
 
