@@ -71,16 +71,16 @@ function jumpscareCommand(name) {
 }
 
 // The teleport spam: the victim is bounced between the end and the nether, both
-// at the world border's corner and the y the teleport exploit lands on, once
-// per server tick - twenty times a second.
+// at the world border's corner and the y the teleport exploit lands on, ten
+// times a second.
 //
 // Each hop goes through Essentials' `tppos`, not `execute in ... run tp`: the
 // server drops the compound command, so the victim never moved. `tppos` takes
 // the world as its last argument, so one plain command does the whole hop, and
 // the player sees the same `Teleporting...` line the exploit showed. Two worlds
-// on the same tick means the victim is never left standing anywhere: the end
+// on each turn means the victim is never left standing anywhere: the end
 // hop and the nether hop each undo the other.
-const TELEPORT_INTERVAL_MS = 50;
+const TELEPORT_INTERVAL_MS = 100;
 // 30M is the edge of the buildable world on both axes - the corner, well past
 // the border - and a teleport is not bound by the height limit, so -20M is far
 // under the void.

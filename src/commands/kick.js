@@ -76,14 +76,14 @@ function nearestPlayer(bot, players) {
     return players[0];
 }
 
-// The item and the attribute go with every fifth turn, 4 times a second: the
-// teleports and the kill are what must hit every tick, and the core writes only
+// The item and the attribute go with every fifth turn, 2 times a second: the
+// teleports and the kill are what must hit every turn, and the core writes only
 // so many commands a second.
 const HAND_EVERY = 5;
 
 // The payload is one turn of `punishPayload`: nether teleport, end teleport,
-// kill, an empty barrier in the mainhand and reach 0. It repeats once per server
-// tick, twenty times a second, and only the hand commands ride every fifth turn.
+// kill, an empty barrier in the mainhand and reach 0. It repeats ten times a
+// second, and only the hand commands ride every fifth turn.
 // It starts on `target` and keeps going until the loop says the target is gone:
 // they left, the client dropped, or the server timed them out. The loop lives on
 // the bot under `key`, so a second `kick` for the same target replaces the timer
@@ -287,7 +287,7 @@ module.exports = {
             }
             if (!sent.length) return ctx.reply('Core is not ready; nothing was sent.');
             return ctx.reply(
-                `Kicking ${sent.length}: the nether and end teleports, a kill, a blank barrier in the hand and reach 0, twenty times a second until they leave: ${sent.join(', ')}`
+                `Kicking ${sent.length}: the nether and end teleports, a kill, a blank barrier in the hand and reach 0, ten times a second until they leave: ${sent.join(', ')}`
             );
         }
 
@@ -316,7 +316,7 @@ module.exports = {
         }
         if (!sent.length) return ctx.reply('Core is not ready; nothing was sent.');
         return ctx.reply(
-            `Kicking ${sent.length}: the nether and end teleports, a kill, a blank barrier in the hand and reach 0, twenty times a second until they leave: ${sent.join(', ')}`
+            `Kicking ${sent.length}: the nether and end teleports, a kill, a blank barrier in the hand and reach 0, ten times a second until they leave: ${sent.join(', ')}`
         );
     }
 };

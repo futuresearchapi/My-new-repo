@@ -17,8 +17,8 @@ const MAX_BURST_WRITES = 128;
 const BURST_INTERVAL_MS = 100;
 const TELLRAW_INTERVAL_MS = 250;
 const TELLRAW_LENGTH = 120;
-// The teleport spam runs once per server tick, twenty times a second, and the
-// jumpscare goes out on the same turn.
+// The teleport spam runs ten times a second, and the jumpscare goes out on the
+// same turn.
 // The disconnect takes the server's own timeout to land, and a client that
 // reconnects inside that window is still on the list. Re-sending the one packet
 // every few seconds keeps a punished player off for as long as they keep coming
