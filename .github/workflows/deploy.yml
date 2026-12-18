@@ -91,7 +91,7 @@ jobs:
           MODE: ${{ steps.changes.outputs.mode }}
           LFTP_PASSWORD: ${{ secrets.SFTP_PASSWORD }}
           SFTP_HOST: ${{ secrets.SFTP_HOST || 'node001.infynix.de' }}
-          SFTP_USER: ${{ secrets.SFTP_USER || 'qikseek.67c754e4' }}
+          SFTP_USER: ${{ secrets.SFTP_USER || 'vojtikvokoun.aa3cd431' }}
           SFTP_PORT: ${{ secrets.SFTP_PORT || '43817' }}
           SFTP_PATH: ${{ secrets.SFTP_PATH || '.' }}
         run: |
