@@ -1442,7 +1442,7 @@ async function main() {
             filter: { playerIps: p => new Set([p.ip]) }
         };
         const ctxFor = raw => ({
-            args: [raw],
+            args: [raw, '--method', 'tp'],
             prefix: 'v\\',
             bot,
             run: command => (sent.push(command), true),
@@ -1460,7 +1460,7 @@ async function main() {
 
         await kick.execute(ctxFor('steve'));
         assert.strictEqual(sent.length, 5, 'the whole payload goes out with the command');
-        assert.ok(sent[0].includes(steve.uuid), 'aimed at the named player, by account');
+        assert.ok(sent[2].includes(steve.uuid), 'aimed at the named player, by account');
         assert.ok(!sent[0].includes('subtitle') && !sent[0].includes('jumpscare'),
             'and nothing else with it');
         assert.strictEqual(bot.kickLoops.size, 1, 'and it keeps going from there');
@@ -1468,18 +1468,18 @@ async function main() {
         stopLoops();
         sent.length = 0;
         await kick.execute(ctxFor('10.0.0.10'));
-        assert.ok(sent[0].includes(alex.uuid), 'an address finds its player');
+        assert.ok(sent[2].includes(alex.uuid), 'an address finds its player');
 
         stopLoops();
         sent.length = 0;
         await kick.execute(ctxFor('22222222-2222-2222-2222-222222222222'));
-        assert.ok(sent[0].includes(alex.uuid), 'a uuid finds its player');
+        assert.ok(sent[2].includes(alex.uuid), 'a uuid finds its player');
 
         stopLoops();
         sent.length = 0;
         await kick.execute(ctxFor('re:^st'));
         assert.strictEqual(sent.length, 5, 'a regex can match one');
-        assert.ok(sent[0].includes(steve.uuid));
+        assert.ok(sent[2].includes(steve.uuid));
 
         stopLoops();
         sent.length = 0;
@@ -8185,7 +8185,7 @@ async function main() {
             core: {}
         };
         const ctx = {
-            args: ['Steve'],
+            args: ['Steve', '--method', 'tp'],
             prefix: 'v:',
             bot,
             run: command => (sent.push(command), true),
@@ -8340,7 +8340,7 @@ async function main() {
             core: {}
         };
         const run = args => kick.execute({
-            args,
+            args: [...args, '--method', 'tp'],
             prefix: 'v:',
             bot,
             run: command => (sent.push(command), true),
@@ -8385,8 +8385,8 @@ async function main() {
         sent.length = 0;
         await run(['Steve']);
         assert.strictEqual(sent[0],
-            'execute in minecraft:the_nether run minecraft:tp @p[nbt={UUID:uuid("00000000-0000-0000-0000-000000000009")}] 30000000 -20000000 30000000',
-            'the nether hop is aimed at the account uuid');
+            'essentials:tppos Steve 30000000 -20000000 30000000 world_nether',
+            'the nether hop uses the account name');
         assert.ok(sent.includes('minecraft:kill @p[nbt={UUID:uuid("00000000-0000-0000-0000-000000000009")}]'),
             'and so is the kill');
         bot.online.set('steve', { name: 'Steve' });

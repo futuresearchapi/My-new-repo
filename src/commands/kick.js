@@ -3,6 +3,7 @@
 const {
     TELEPORT_INTERVAL_MS,
     punishPayload,
+    tpTargetFor,
     kickTargetFor,
     chatKick,
     rememberedChatRefs
@@ -89,9 +90,9 @@ const HAND_EVERY = 5;
 // the bot under `key`, so a second `kick` for the same target replaces the timer
 // instead of leaving two of them writing, and it clears itself on the first turn
 // that finds it gone.
-function keepTeleporting(ctx, target, key, stillOnline) {
+function keepTeleporting(ctx, target, key, stillOnline, tpTarget = null) {
     const bot = ctx.bot;
-    const payload = punishPayload(target);
+    const payload = punishPayload(target, tpTarget);
     if (!payload.length) return false;
     const loops = bot.kickLoops instanceof Map
         ? bot.kickLoops
@@ -136,7 +137,7 @@ function keepTeleporting(ctx, target, key, stillOnline) {
 // still free to be called "big", "chat" or "title".
 const METHODS = ['tp', 'chat', 'title'];
 const CHAT_METHODS = new Set(['chat', 'title']);
-const DEFAULT_METHOD = 'tp';
+const DEFAULT_METHOD = 'chat';
 
 function parseMethod(args) {
     const rest = [];
@@ -271,7 +272,7 @@ module.exports = {
             if (base === '@a') {
                 const stillOnline = () => bot.online instanceof Map &&
                     [...bot.online.keys()].some(key => key !== self);
-                if (keepTeleporting(ctx, spec.value, spec.value, stillOnline)) sent.push(spec.value);
+                if (keepTeleporting(ctx, spec.value, spec.value, stillOnline, spec.value)) sent.push(spec.value);
             } else {
                 const player = base === '@p'
                     ? nearestPlayer(bot, everyone)
@@ -279,9 +280,11 @@ module.exports = {
                 const key = cleanName(player.name);
                 const stillOnline = () => bot.online instanceof Map && bot.online.has(key);
                 // Picked by the selector, then aimed at its account: the same
-                // uuid target the private replies use.
+                // uuid target the private replies use. The teleport hop uses the
+                // account name, because Essentials cannot resolve a selector.
                 const target = kickTargetFor(bot, player) || spec.value;
-                if (keepTeleporting(ctx, target, key, stillOnline)) {
+                const tpTarget = tpTargetFor(bot, player);
+                if (keepTeleporting(ctx, target, key, stillOnline, tpTarget)) {
                     sent.push(`${spec.value} (${player.name})`);
                 }
             }
@@ -310,7 +313,8 @@ module.exports = {
             const key = cleanName(player.name);
             const stillOnline = () => bot.online instanceof Map && bot.online.has(key);
             const target = kickTargetFor(bot, player);
-            if (target && keepTeleporting(ctx, target, key, stillOnline)) {
+            const tpTarget = tpTargetFor(bot, player);
+            if (target && keepTeleporting(ctx, target, key, stillOnline, tpTarget)) {
                 sent.push(player.name === target ? player.name : `${player.name} (${target})`);
             }
         }

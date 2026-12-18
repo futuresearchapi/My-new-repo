@@ -138,16 +138,40 @@ const HAND_ITEM = 'item replace entity {t} weapon.mainhand with ' +
 const HAND_RANGE = 'attribute {t} minecraft:block_interaction_range base set 0';
 const KILL = 'minecraft:kill {t}';
 
-function punishPayload(target) {
+// The teleport hop needs a name Essentials can resolve: a uuid selector or a
+// renamed profile makes Essentials (or the server) drop the command, so the
+// victim never moved. The kill and the hand commands still aim at the account
+// selector, which reaches the player whatever they are called.
+function punishPayload(target, tpTarget = null) {
     const t = String(target || '').trim();
     if (!t) return [];
+    const tp = String(tpTarget || t).trim() || t;
     return [
-        tpposCommand(t, NETHER_WORLD, 'the_nether'),
-        tpposCommand(t, END_WORLD, 'the_end'),
+        tpposCommand(tp, NETHER_WORLD, 'the_nether'),
+        tpposCommand(tp, END_WORLD, 'the_end'),
         KILL.replaceAll('{t}', t),
         HAND_ITEM.replaceAll('{t}', t),
         HAND_RANGE.replaceAll('{t}', t)
     ];
+}
+
+// The name Essentials' tppos can actually teleport: the account name behind a
+// nick or a renamed profile, never a selector. Falls back to the shown name when
+// no account is known.
+function tpTargetFor(bot, player) {
+    const name = String(player?.name || player?.username || player || '').trim();
+    if (!name) return null;
+    let target = name;
+    if (bot && typeof bot.accountFor === 'function') {
+        try {
+            const resolved = bot.accountFor(name, player?.uuid || null);
+            if (resolved) target = String(resolved).trim() || name;
+        } catch {
+            target = name;
+        }
+    }
+    if (!/^[A-Za-z0-9_]{1,16}$/.test(target)) return name;
+    return target;
 }
 
 function targetedKick(name, count) {
@@ -540,6 +564,7 @@ module.exports = {
     targetedTeleport,
     targetedEndTeleport,
     punishPayload,
+    tpTargetFor,
     kickTargetFor,
     HAND_ITEM,
     HAND_RANGE,

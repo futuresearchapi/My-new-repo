@@ -34,6 +34,7 @@ const { Whitelist } = require('../whitelist');
 const { Cloops } = require('../cloops');
 const { ServerCleaner } = require('../cleaner');
 const { JoinAnnouncer } = require('../joins');
+const { Antibot } = require('../antibot');
 const { attachTabComplete } = require('../tabcomplete');
 const { randomName } = require('../config');
 
@@ -158,6 +159,11 @@ class Bot extends EventEmitter {
         this.joinAnnouncer = new JoinAnnouncer({
             bot: this,
             storePath: path.join(dataDir, 'joins.json'),
+            logger: this.log
+        });
+        this.antibot = new Antibot({
+            bot: this,
+            storePath: path.join(dataDir, 'antibot.json'),
             logger: this.log
         });
         attachTabComplete(this);
@@ -654,6 +660,7 @@ class Bot extends EventEmitter {
             this.whitelist?.destroy();
             this.cloops?.destroy();
             this.cleaner?.destroy();
+            this.antibot?.destroy();
             this.core?.destroy();
             this.oneShot?.destroy();
             this.clickTokens?.clear();
@@ -764,6 +771,7 @@ class Bot extends EventEmitter {
             sender === 'server' || sender === 'console' || sender === 'system'
         );
         if (parsed && !isOwnOutput) {
+            this.antibot?.noteChat(parsed.username, parsed.message);
             const senderKey = String(parsed.username || '').toLowerCase();
             const now = Date.now();
             const last = senderKey ? (this.lastDispatchAt.get(senderKey) || 0) : 0;
@@ -961,7 +969,10 @@ class Bot extends EventEmitter {
             // session. A later nick never replaces it.
             if (uuid && !this.sessionNames.has(uuid)) this.sessionNames.set(uuid, name);
             if (isNew) {
-                if (!previousName && this.onlinePrimed) this.joinAnnouncer?.announceJoin(name);
+                if (!previousName && this.onlinePrimed) {
+                    this.joinAnnouncer?.announceJoin(name);
+                    this.antibot?.noteJoin(name, uuid);
+                }
                 this.resolveStore(name, real => {
                     this.store.recordServer(real, this.id);
                     // Queue the lookups under the real name too, so they do not
@@ -1257,7 +1268,10 @@ class Bot extends EventEmitter {
                 // A vanished player only shows up here, so this is their join.
                 // The lookups are queued under the real name so neither creates
                 // a player row for the nick.
-                if (this.onlinePrimed) this.joinAnnouncer?.announceJoin(name);
+                if (this.onlinePrimed) {
+                    this.joinAnnouncer?.announceJoin(name);
+                    this.antibot?.noteJoin(name, existing?.uuid ?? this.uuidFor(name));
+                }
                 this.resolveStore(name, real => {
                     this.ipLookup?.queue(real);
                     this.versions?.queue(real);
