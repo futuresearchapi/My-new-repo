@@ -82,8 +82,35 @@ function packageJson() {
     }
 }
 
+// The commit count is the revision: it goes up with every commit, so the
+// version on the info page grows without anyone editing package.json. A
+// deployed host has no .git, so the deploy writes the same count into
+// build.json as "revision".
+let cachedVersion = null;
+
+function revision() {
+    try {
+        const stamp = JSON.parse(fs.readFileSync(path.join(ROOT, 'build.json'), 'utf8'));
+        const value = String(stamp?.revision ?? '').trim();
+        if (/^\d+$/.test(value) && Number(value) > 0) return value;
+    } catch { /* no build stamp */ }
+    try {
+        const count = execFileSync('git', ['rev-list', '--count', 'HEAD'], {
+            cwd: ROOT,
+            timeout: 1000,
+            stdio: ['ignore', 'pipe', 'ignore']
+        }).toString().trim();
+        if (/^\d+$/.test(count) && Number(count) > 0) return count;
+    } catch { /* no git, or no checkout */ }
+    return null;
+}
+
 function version() {
-    return String(packageJson().version || 'unknown');
+    if (cachedVersion) return cachedVersion;
+    const base = String(packageJson().version || 'unknown');
+    const count = revision();
+    cachedVersion = count ? `${base}+${count}` : base;
+    return cachedVersion;
 }
 
 // The deploy writes build.json next to package.json. A checkout run by hand

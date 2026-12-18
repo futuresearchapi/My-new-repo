@@ -45,8 +45,9 @@ jobs:
         run: |
           commit_date="$(git log -1 --format=%cI)"
           built="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          printf '{"commit":"%s","commitDate":"%s","built":"%s"}\n' \
-            "$GITHUB_SHA" "$commit_date" "$built" > build.json
+          revision="$(git rev-list --count HEAD)"
+          printf '{"commit":"%s","commitDate":"%s","built":"%s","revision":%s}\n' \
+            "$GITHUB_SHA" "$commit_date" "$built" "$revision" > build.json
           cat build.json
 
       - name: Install lftp

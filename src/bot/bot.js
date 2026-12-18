@@ -32,9 +32,9 @@ const path = require('node:path');
 const { Filter } = require('../filter');
 const { Whitelist } = require('../whitelist');
 const { Cloops } = require('../cloops');
-const { ServerCleaner } = require('../cleaner');
 const { JoinAnnouncer } = require('../joins');
 const { Antibot } = require('../antibot');
+const { PrivateMode } = require('../private');
 const { attachTabComplete } = require('../tabcomplete');
 const { randomName } = require('../config');
 
@@ -151,11 +151,6 @@ class Bot extends EventEmitter {
             config: config.cloops || {},
             logger: this.log
         });
-        this.cleaner = new ServerCleaner({
-            bot: this,
-            storePath: path.join(dataDir, 'cleaner.json'),
-            logger: this.log
-        });
         this.joinAnnouncer = new JoinAnnouncer({
             bot: this,
             storePath: path.join(dataDir, 'joins.json'),
@@ -164,6 +159,11 @@ class Bot extends EventEmitter {
         this.antibot = new Antibot({
             bot: this,
             storePath: path.join(dataDir, 'antibot.json'),
+            logger: this.log
+        });
+        this.privateMode = new PrivateMode({
+            bot: this,
+            storePath: path.join(dataDir, 'private.json'),
             logger: this.log
         });
         attachTabComplete(this);
@@ -559,7 +559,6 @@ class Bot extends EventEmitter {
             this.filter?.start();
             this.whitelist?.start();
             this.cloops?.start();
-            this.cleaner?.start();
         });
 
         for (const event of ['player_info', 'player_info_update']) {
@@ -659,8 +658,8 @@ class Bot extends EventEmitter {
             this.filter?.destroy();
             this.whitelist?.destroy();
             this.cloops?.destroy();
-            this.cleaner?.destroy();
             this.antibot?.destroy();
+            this.privateMode?.destroy();
             this.core?.destroy();
             this.oneShot?.destroy();
             this.clickTokens?.clear();
@@ -707,6 +706,7 @@ class Bot extends EventEmitter {
         // chat counts: a player can type that sentence themselves, and a fake
         // rename would redirect replies and could borrow another account's rank.
         if (!chat.verified && this.noteUsernameChange(chat.line)) return;
+        if (!chat.verified && this.privateMode?.noteLine(chat.line)) return;
 
         // A button was clicked: the matching /random line names the clicker and
         // the action, and never needs to be dispatched as a command.
@@ -742,6 +742,7 @@ class Bot extends EventEmitter {
         // server announces it in the tab list only later (and the old entry is
         // already gone by then), so record the rename from the command itself.
         if (parsed && parsed.username && parsed.message) {
+            this.privateMode?.notePlayerCommand(parsed.username, parsed.message);
             const match = String(parsed.message).trim().match(/^\/username\s+(\S+)/i);
             if (match) {
                 const target = cleanName(match[1]);
@@ -1490,6 +1491,7 @@ class Bot extends EventEmitter {
         this.filter?.destroy();
         this.whitelist?.destroy();
         this.cloops?.destroy();
+        this.privateMode?.destroy();
         this.core?.destroy();
         this.oneShot?.destroy();
         this.clickTokens?.destroy();
