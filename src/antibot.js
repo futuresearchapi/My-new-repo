@@ -10,6 +10,10 @@ const DEFAULT_SPAM_WINDOW_MS = 60000;
 const KICK_COOLDOWN_MS = 30000;
 const MUTE_COOLDOWN_MS = 60000;
 
+// Settings are global, so every bot shares one copy in memory: the file is read
+// once and written only when a setting changes.
+const SETTINGS_CACHE = new Map();
+
 class Antibot {
     constructor({ bot, storePath, logger }) {
         this.bot = bot;
@@ -23,21 +27,29 @@ class Antibot {
     }
 
     loadAll() {
+        const key = path.resolve(this.storePath);
+        if (SETTINGS_CACHE.has(key)) return SETTINGS_CACHE.get(key);
+        let value = {};
         try {
-            if (!fs.existsSync(this.storePath)) return {};
-            const raw = fs.readFileSync(this.storePath, 'utf8');
-            if (!raw.trim()) return {};
-            const parsed = JSON.parse(raw);
-            return parsed && typeof parsed === 'object' ? parsed : {};
+            if (fs.existsSync(this.storePath)) {
+                const raw = fs.readFileSync(this.storePath, 'utf8');
+                if (raw.trim()) {
+                    const parsed = JSON.parse(raw);
+                    if (parsed && typeof parsed === 'object') value = parsed;
+                }
+            }
         } catch (error) {
             this.log?.warn?.(`antibot: could not read ${this.storePath} (${error.message})`);
-            return {};
         }
+        SETTINGS_CACHE.set(key, value);
+        return value;
     }
 
     saveAll(all) {
+        const value = all && typeof all === 'object' ? all : {};
         fs.mkdirSync(path.dirname(this.storePath), { recursive: true });
-        fs.writeFileSync(this.storePath, `${JSON.stringify(all, null, 4)}\n`, 'utf8');
+        fs.writeFileSync(this.storePath, `${JSON.stringify(value, null, 4)}\n`, 'utf8');
+        SETTINGS_CACHE.set(path.resolve(this.storePath), value);
     }
 
     // Settings are global: one file for every server.
