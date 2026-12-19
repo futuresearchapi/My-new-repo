@@ -8276,6 +8276,7 @@ async function main() {
         assert.ok(Math.abs((wall.box.maxX - wall.box.minX) - 1) < 1e-6, 'wall box is one block thick');
         assert.ok(Math.abs((wall.box.maxY - wall.box.minY) - 2) < 1e-6, 'wall portal is two blocks tall');
         assert.ok(wall.exit.x < wall.center.x, 'the exit is in front of the wall, not inside it');
+        assert.strictEqual(guns.portalOutline(wall, 1, 2).length, 12, 'the portal circle has 12 dust points');
 
         const zWall = guns.makePortal('owner', 0, colors[0], {
             block: { x: 1, y: 100, z: 8 }, normal: { x: 0, y: 0, z: -1 },

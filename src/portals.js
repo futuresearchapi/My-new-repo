@@ -726,9 +726,9 @@ class PortalGuns {
 
     portalOutline(portal, scale = 1, count = 4) {
         const commands = [];
-        const steps = 4;
+        const steps = 12;
         for (let i = 0; i < steps; i++) {
-            const angle = (Math.PI * 2 * i) / steps + Math.PI / 4;
+            const angle = (Math.PI * 2 * i) / steps;
             const right = Math.cos(angle) * portal.basis.halfW * scale;
             const up = Math.sin(angle) * portal.basis.halfH * scale;
             const point = {
@@ -750,9 +750,9 @@ class PortalGuns {
                 if (this.animations.get(`${portal.owner}:${portal.slot}`) !== token) return;
                 for (const command of this.portalOutline(portal, frames[i], 3)) {
                     this.run(command);
-                    await sleep(15);
+                    await sleep(10);
                 }
-                await sleep(45);
+                await sleep(35);
             }
             if (this.animations.get(`${portal.owner}:${portal.slot}`) !== token) return;
             this.run(soundCommand('minecraft:entity.enderman.teleport', portal.center, 0.8, 1.2));
