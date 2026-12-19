@@ -453,15 +453,11 @@ class PortalGuns {
         return false;
     }
 
-    // True only when an online player has been given a portal gun. Until then
-    // no portal command runs at all: no objectives, no tellraw, no particles.
+    // True only while some player has been given a portal gun and has not run
+    // portal clear. Until then no portal command runs at all.
     hasGunHolder() {
         for (const record of this.players.values()) {
-            if (!record.gun) continue;
-            for (const [key, entry] of this.bot?.online || []) {
-                if (lower(entry?.name || key) === lower(record.name)) return true;
-                if (record.key && entry?.uuid && lower(entry.uuid) === record.key) return true;
-            }
+            if (record.gun) return true;
         }
         return false;
     }
@@ -476,7 +472,6 @@ class PortalGuns {
     triggerPoll() {
         if (this.bot?.state !== 'ready' || this.bot?.core?.ready !== true) return;
         if (!this.hasGunHolder()) return;
-        if (!this.hasOtherPlayers()) return;
         if (!this.ensureObjectives()) return;
         // The selector resolves to the player names that used a gun. The line
         // comes back through chat and noteLine handles it.
@@ -536,22 +531,24 @@ class PortalGuns {
         this.run(tellraw.command(target, { text, color: 'red' }, this.bot?.client?.version));
     }
 
-    // One read for position, rotation, held item and world. The four queries go
-    // at the same time so a shot waits for one round trip, not four.
+    // One read for position, rotation and world. The queries go at the same
+    // time so a shot waits for one round trip, not three. A failed read is
+    // tried once more on its own before giving up.
     async lookup(name, entry) {
         const selector = this.selectorFor(entry, name);
         const ctx = { bot: this.bot, username: entry?.name || name };
-        const [pos, rotation, held, dimension] = await Promise.all([
+        let [pos, rotation, dimension] = await Promise.all([
             playerdata.exactPosition(ctx, selector),
             playerdata.rotation(ctx, selector),
-            playerdata.selectedItemName(ctx, selector),
             playerdata.dimension(ctx, selector)
         ]);
+        if (!pos) pos = await playerdata.exactPosition(ctx, selector);
+        if (!rotation) rotation = await playerdata.rotation(ctx, selector);
+        if (!dimension) dimension = await playerdata.dimension(ctx, selector);
         if (!pos) return null;
         return {
             pos,
             rotation: rotation || { yaw: 0, pitch: 0 },
-            held: held || null,
             dimension: dimension || null
         };
     }
@@ -773,12 +770,9 @@ class PortalGuns {
         const spot = await this.lookup(entry.name || name, entry);
         if (!spot) {
             this.log?.debug?.(`portal: no position for ${entry.name || name}`);
+            this.privateMessage(entry, entry.name || name, 'Could not read your position. Try again.');
             return;
         }
-
-        // Only our own sticks count. A plain carrot on a stick still raises
-        // the same stat, so the held item name is checked when it is readable.
-        if (spot.held && !/portal gun/i.test(spot.held)) return;
 
         const eye = { x: spot.pos.x, y: spot.pos.y + 1.62, z: spot.pos.z };
         const { yaw, pitch } = spot.rotation;
@@ -846,7 +840,7 @@ class PortalGuns {
 
     teleportPoll() {
         if (this.bot?.state !== 'ready' || this.bot?.core?.ready !== true) return;
-        if (!this.hasAnyPortal() || !this.hasOtherPlayers()) return;
+        if (!this.hasGunHolder() || !this.hasAnyPortal()) return;
         for (const record of this.players.values()) {
             const [first, second] = record.portals;
             if (!first || !second) continue;
@@ -858,7 +852,7 @@ class PortalGuns {
 
     ambientPoll() {
         if (this.bot?.state !== 'ready' || this.bot?.core?.ready !== true) return;
-        if (!this.hasAnyPortal() || !this.hasOtherPlayers()) return;
+        if (!this.hasGunHolder() || !this.hasAnyPortal()) return;
         for (const record of this.players.values()) {
             for (const portal of record.portals) {
                 if (!portal) continue;
@@ -867,10 +861,19 @@ class PortalGuns {
         }
     }
 
+    gunName(label, color) {
+        return `{text:"${label}",color:"${color}",italic:false}`;
+    }
+
     giveCommand(target, color, label, item) {
-        const name = `{text:"${label}",color:"${color}",italic:false}`;
+        const name = this.gunName(label, color);
         return `give ${target} minecraft:${item}[minecraft:item_name=${name},`
             + 'minecraft:enchantment_glint_override=true,minecraft:max_stack_size=1] 1';
+    }
+
+    clearGunCommand(target, color, label, item) {
+        const name = this.gunName(label, color);
+        return `clear ${target} minecraft:${item}[minecraft:item_name=${name}]`;
     }
 
     give(name) {
@@ -892,10 +895,15 @@ class PortalGuns {
         const key = lower(entry?.uuid || entry?.name || name);
         const record = this.players.get(key);
         if (!record) return false;
+        const target = entry?.name || record.name || clean(name);
+        const hadGun = record.gun;
+        this.run(this.clearGunCommand(target, record.colors[0], 'Portal Gun I', 'carrot_on_a_stick'));
+        this.run(this.clearGunCommand(target, record.colors[1], 'Portal Gun II', 'warped_fungus_on_a_stick'));
+        record.gun = false;
         record.portals = [null, null];
         this.animations.delete(`${record.key}:0`);
         this.animations.delete(`${record.key}:1`);
-        return true;
+        return hadGun || Boolean(target);
     }
 
     status(name) {

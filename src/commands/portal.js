@@ -17,7 +17,9 @@ module.exports = {
         const sub = String(ctx.args?.[0] || '').toLowerCase();
         if (sub === 'clear' || sub === 'remove') {
             const cleared = portalGuns.clear(ctx.username);
-            return ctx.reply(cleared ? 'Removed your portals.' : 'You have no open portals.');
+            return ctx.reply(cleared
+                ? 'Removed your portal guns and closed your portals.'
+                : 'You have no portal guns.');
         }
         if (sub === 'status') {
             const open = portalGuns.status(ctx.username);
