@@ -199,6 +199,8 @@ class PortalGuns {
         this.chunkData = null;
         this.objectivesReady = false;
         this.animations = new Map();
+        this.visualQueue = [];
+        this.visualDraining = false;
         this.dimensionById = [];
         this.dimensionByName = new Map();
         this.worldName = null;
@@ -211,6 +213,54 @@ class PortalGuns {
         const core = this.bot?.core;
         if (!core || core.ready !== true || typeof core.run !== 'function') return false;
         return Boolean(core.run(String(command).replace(/^\/+/, '')));
+    }
+
+    // Particles and sounds share one queue. The core allows a burst of 20
+    // writes and then about 100 per second; two 12-point circles plus an
+    // opening animation used to hit that limit and drop the tail of portal 2.
+    // The queue sends every point, waits when the core is paced, and stops
+    // as soon as nobody holds a gun.
+    enqueueVisual(commands, key = null, front = false) {
+        const items = [];
+        for (const command of commands) {
+            if (command) items.push({ command, key });
+        }
+        if (items.length === 0) return;
+        if (front) this.visualQueue.unshift(...items);
+        else this.visualQueue.push(...items);
+        this.drainVisual();
+    }
+
+    dropVisual(key) {
+        if (!key) return;
+        this.visualQueue = this.visualQueue.filter(item => item.key !== key);
+    }
+
+    visualPending(key) {
+        return this.visualQueue.some(item => item.key === key);
+    }
+
+    async drainVisual() {
+        if (this.visualDraining) return;
+        this.visualDraining = true;
+        try {
+            while (this.visualQueue.length > 0) {
+                if (!this.hasGunHolder()) {
+                    this.visualQueue.length = 0;
+                    break;
+                }
+                const item = this.visualQueue.shift();
+                let tries = 0;
+                while (this.hasGunHolder() && this.bot?.core?.ready === true && tries < 50) {
+                    if (this.run(item.command)) break;
+                    tries += 1;
+                    await sleep(8);
+                }
+                await sleep(14);
+            }
+        } finally {
+            this.visualDraining = false;
+        }
     }
 
     bindClient(client) {
@@ -741,22 +791,13 @@ class PortalGuns {
         return commands;
     }
 
-    animateOpen(portal) {
-        const token = portal.id;
-        this.animations.set(`${portal.owner}:${portal.slot}`, token);
-        (async () => {
-            const frames = [0.18, 0.38, 0.6, 0.82, 1];
-            for (let i = 0; i < frames.length; i++) {
-                if (this.animations.get(`${portal.owner}:${portal.slot}`) !== token) return;
-                for (const command of this.portalOutline(portal, frames[i], 3)) {
-                    this.run(command);
-                    await sleep(10);
-                }
-                await sleep(35);
-            }
-            if (this.animations.get(`${portal.owner}:${portal.slot}`) !== token) return;
-            this.run(soundCommand('minecraft:entity.enderman.teleport', portal.center, 0.8, 1.2));
-        })().catch(error => this.log?.debug?.(`portal animation failed: ${error.message}`));
+    openingVisuals(portal) {
+        const commands = [];
+        for (const frame of [0.25, 0.5, 0.8, 1]) {
+            commands.push(...this.portalOutline(portal, frame, 3));
+        }
+        commands.push(soundCommand('minecraft:entity.enderman.teleport', portal.center, 0.8, 1.2));
+        return commands;
     }
 
     async shoot(name, slot) {
@@ -797,11 +838,13 @@ class PortalGuns {
 
         const record = this.playerRecord(name, entry);
         const color = record.colors[slot];
+        const portalKey = `${record.key}:${slot}`;
+        let portal = null;
         if (hit) {
             hit.look = look;
-            const portal = this.makePortal(record.key, slot, color, hit);
+            portal = this.makePortal(record.key, slot, color, hit);
             record.portals[slot] = portal;
-            this.animations.set(`${record.key}:${slot}`, portal.id);
+            this.dropVisual(portalKey);
         }
 
         // The dust marker always travels along the shot. It stops at the wall
@@ -809,21 +852,18 @@ class PortalGuns {
         const end = hit ? hit.hit : pointAt(eye, dir, MAX_DISTANCE);
         const trailDistance = hit ? hit.distance : MAX_DISTANCE;
         const trailSteps = Math.min(12, Math.max(2, Math.ceil(trailDistance / 5)));
-        (async () => {
-            for (let i = 1; i <= trailSteps; i++) {
-                const t = i / trailSteps;
-                const point = {
-                    x: eye.x + (end.x - eye.x) * t,
-                    y: eye.y + (end.y - eye.y) * t,
-                    z: eye.z + (end.z - eye.z) * t
-                };
-                this.run(particleCommand(color, point, 2, 0.9));
-                await sleep(12);
-            }
-        })().catch(() => {});
-
-        this.run(soundCommand('minecraft:entity.arrow.shoot', eye, 0.8, 1.1));
-        if (hit) this.animateOpen(record.portals[slot]);
+        const visuals = [soundCommand('minecraft:entity.arrow.shoot', eye, 0.8, 1.1)];
+        for (let i = 1; i <= trailSteps; i++) {
+            const t = i / trailSteps;
+            const point = {
+                x: eye.x + (end.x - eye.x) * t,
+                y: eye.y + (end.y - eye.y) * t,
+                z: eye.z + (end.z - eye.z) * t
+            };
+            visuals.push(particleCommand(color, point, 2, 0.9));
+        }
+        if (portal) visuals.push(...this.openingVisuals(portal));
+        this.enqueueVisual(visuals, portalKey, true);
     }
 
     tpCommand(portal, destination) {
@@ -856,7 +896,9 @@ class PortalGuns {
         for (const record of this.players.values()) {
             for (const portal of record.portals) {
                 if (!portal) continue;
-                for (const command of this.portalOutline(portal, 1, 2)) this.run(command);
+                const key = `${record.key}:${portal.slot}`;
+                if (this.visualPending(key)) continue;
+                this.enqueueVisual(this.portalOutline(portal, 1, 2), key);
             }
         }
     }
@@ -903,6 +945,8 @@ class PortalGuns {
         record.portals = [null, null];
         this.animations.delete(`${record.key}:0`);
         this.animations.delete(`${record.key}:1`);
+        this.dropVisual(`${record.key}:0`);
+        this.dropVisual(`${record.key}:1`);
         return hadGun || Boolean(target);
     }
 

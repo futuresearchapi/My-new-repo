@@ -8347,6 +8347,32 @@ async function main() {
         assert.strictEqual(guns.chunkOptions()[0].minY, 0, 'the known height is tried first');
     });
 
+    await check('portal particles are not lost when the core is paced', async () => {
+        const { PortalGuns } = require('../src/portals');
+        const guns = new PortalGuns({
+            bot: { chat: () => true, online: new Map(), core: { ready: true } },
+            logger: null
+        });
+        guns.players.set('p', {
+            key: 'p', name: 'P', gun: true, portals: [null, null], colors: ['#ff0000', '#00ff00']
+        });
+        const sent = [];
+        let calls = 0;
+        guns.run = command => {
+            calls += 1;
+            if (calls % 3 === 0) return false;
+            sent.push(command);
+            return true;
+        };
+        const commands = Array.from({ length: 24 }, (_, i) => `particle ${i}`);
+        guns.enqueueVisual(commands);
+        for (let i = 0; i < 100 && sent.length < commands.length; i++) {
+            await new Promise(resolve => setTimeout(resolve, 15));
+        }
+        assert.deepStrictEqual(sent, commands, 'all 24 points go out in order');
+        guns.players.get('p').gun = false;
+    });
+
     store.close();
 
     console.log(results.join('\n'));
