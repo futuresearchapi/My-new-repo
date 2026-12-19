@@ -16,13 +16,15 @@ const tellraw = require('./minecraft/tellraw');
 const playerdata = require('./playerdata');
 const { stripColors } = require('./minecraft/text');
 
-const MAX_DISTANCE = 36;
+const MAX_DISTANCE = 120;
 const STEP = 0.05;
-const TRIGGER_MS = 300;
-const TELEPORT_MS = 320;
+const PROBE_STEP = 0.9;
+const PROBE_BATCH = 15;
+const TRIGGER_MS = 120;
+const TELEPORT_MS = 140;
 const AMBIENT_MS = 700;
-const RESET_MS = 350;
-const SHOT_COOLDOWN_MS = 450;
+const RESET_MS = 150;
+const SHOT_COOLDOWN_MS = 350;
 const HALF_W = 0.45;
 const HALF_H = 0.9;
 const HALF_FLAT = 0.45;
@@ -91,21 +93,87 @@ function directionFrom(yaw, pitch) {
     };
 }
 
-function basisFor(normal) {
+// An orthonormal basis on the surface the portal is placed on. Walls stand
+// upright and follow the wall axis. Floors and ceilings lie flat, and turn
+// around the normal with the player's facing so they rotate with the surface.
+function basisFor(normal, look) {
     if (normal.y !== 0) {
+        let fx = Number(look?.x) || 0;
+        let fz = Number(look?.z) || 0;
+        let len = Math.hypot(fx, fz);
+        if (len < 1e-4) { fx = 0; fz = 1; len = 1; }
+        fx /= len; fz /= len;
         return {
-            right: { x: 1, y: 0, z: 0 },
-            up: { x: 0, y: 0, z: 1 },
+            right: { x: fz, y: 0, z: -fx },
+            up: { x: fx, y: 0, z: fz },
             halfW: HALF_FLAT,
             halfH: HALF_FLAT
         };
     }
+    // Walls that face along X use Z as their width axis, and walls that face
+    // along Z use X, so the portal lies flat against the wall surface.
     return {
-        right: { x: 0, y: 0, z: 1 },
+        right: normal.x !== 0 ? { x: 0, y: 0, z: 1 } : { x: 1, y: 0, z: 0 },
         up: { x: 0, y: 1, z: 0 },
         halfW: HALF_W,
         halfH: HALF_H
     };
+}
+
+// Reads one numeric field from an anonymous NBT compound.
+function nbtNumber(node, key) {
+    let value = node;
+    while (value && value.type && value.value !== undefined) value = value.value;
+    if (!value || typeof value !== 'object') return null;
+    let field = value[key];
+    while (field && typeof field === 'object' && field.type && field.value !== undefined) {
+        field = field.value;
+    }
+    return typeof field === 'number' ? field : null;
+}
+
+function pointAt(eye, dir, distance) {
+    return {
+        x: eye.x + dir.x * distance,
+        y: eye.y + dir.y * distance,
+        z: eye.z + dir.z * distance
+    };
+}
+
+// The entry face and point where a ray first enters a block.
+function rayBoxHit(eye, dir, block) {
+    let near = -Infinity;
+    let far = Infinity;
+    let axis = 'y';
+    let sign = -1;
+    for (const name of ['x', 'y', 'z']) {
+        const min = block[name];
+        const max = min + 1;
+        const origin = eye[name];
+        const delta = dir[name];
+        if (Math.abs(delta) < 1e-9) {
+            if (origin < min || origin > max) return null;
+            continue;
+        }
+        let t1 = (min - origin) / delta;
+        let t2 = (max - origin) / delta;
+        if (t1 > t2) {
+            const swap = t1;
+            t1 = t2;
+            t2 = swap;
+        }
+        if (t1 > near) {
+            near = t1;
+            axis = name;
+            sign = delta > 0 ? -1 : 1;
+        }
+        if (t2 < far) far = t2;
+        if (near > far) return null;
+    }
+    if (!Number.isFinite(near) || near < 0) return null;
+    const normal = { x: 0, y: 0, z: 0 };
+    normal[axis] = sign;
+    return { normal, hit: pointAt(eye, dir, near), distance: near };
 }
 
 function particleCommand(color, point, count = 3, scale = 1.2) {
@@ -131,23 +199,128 @@ class PortalGuns {
         this.chunkData = null;
         this.objectivesReady = false;
         this.animations = new Map();
+        this.dimensionById = [];
+        this.dimensionByName = new Map();
+        this.worldName = null;
+        this.worldOptions = null;
+        this.lastRayMissing = 0;
     }
 
+    // Every command goes through the core command blocks. Never through chat.
     run(command) {
-        if (typeof this.bot?.chat !== 'function') return false;
-        return Boolean(this.bot.chat('/' + String(command).replace(/^\/+/, '')));
+        const core = this.bot?.core;
+        if (!core || core.ready !== true || typeof core.run !== 'function') return false;
+        return Boolean(core.run(String(command).replace(/^\/+/, '')));
     }
 
     bindClient(client) {
         if (!client || this.client === client) return;
         this.client = client;
         this.chunks.clear();
+        this.dimensionById = [];
+        this.dimensionByName.clear();
+        this.worldName = null;
+        this.worldOptions = null;
         const Factory = this.chunkFactory();
         this.chunkFactoryFn = Factory;
         client.on('map_chunk', packet => this.onChunk(packet));
         client.on('map_chunk_bulk', packet => this.onChunk(packet));
         client.on('block_change', packet => this.onBlockChange(packet));
         client.on('multi_block_change', packet => this.onMultiBlockChange(packet));
+        client.on('registry_data', packet => this.noteRegistry(packet));
+        client.on('login', packet => this.noteWorld(packet?.worldState));
+        client.on('respawn', packet => this.noteWorld(packet?.worldState));
+    }
+
+    // The dimension registry carries the real height and floor of each world.
+    // Using the overworld height everywhere broke every chunk in a 256-high
+    // world (the nether, the end, and servers with custom world heights).
+    noteRegistry(packet) {
+        const id = String(packet?.id || '').replace(/^minecraft:/, '');
+        if (id !== 'dimension_type' || !Array.isArray(packet.entries)) return;
+        this.dimensionById = [];
+        this.dimensionByName.clear();
+        for (const entry of packet.entries) {
+            const value = entry?.value;
+            const minY = nbtNumber(value, 'min_y');
+            const worldHeight = nbtNumber(value, 'height');
+            const key = String(entry?.key || '').replace(/^minecraft:/, '');
+            const info = Number.isFinite(minY) && Number.isFinite(worldHeight)
+                ? { minY, worldHeight, key }
+                : { minY: -64, worldHeight: 384, key };
+            this.dimensionById.push(info);
+            if (key) this.dimensionByName.set(key, info);
+        }
+    }
+
+    noteWorld(state) {
+        if (!state) return;
+        const rawName = String(state.name || '').replace(/^minecraft:/, '');
+        let info = this.dimensionByName.get(rawName) || null;
+        if (!info && Number.isInteger(state.dimension)) info = this.dimensionById[state.dimension] || null;
+        if (!info) {
+            if (/nether/.test(rawName) || /(^|_)end($|_)/.test(rawName)) info = { minY: 0, worldHeight: 256, key: rawName };
+            else if (rawName) info = { minY: -64, worldHeight: 384, key: rawName };
+        }
+        const name = info?.key || rawName || this.worldName;
+        if (name && this.worldName && name !== this.worldName) this.chunks.clear();
+        if (name) this.worldName = `minecraft:${name}`;
+        if (info) this.worldOptions = { minY: info.minY, worldHeight: info.worldHeight };
+    }
+
+    chunkOptions() {
+        const options = this.worldOptions
+            ? [this.worldOptions]
+            : [{ minY: -64, worldHeight: 384 }];
+        const seen = new Set(options.map(item => `${item.minY}:${item.worldHeight}`));
+        for (const item of [
+            { minY: -64, worldHeight: 384 },
+            { minY: 0, worldHeight: 256 },
+            { minY: 0, worldHeight: 384 },
+            { minY: -64, worldHeight: 256 },
+            { minY: -64, worldHeight: 320 },
+            { minY: 0, worldHeight: 512 }
+        ]) {
+            const id = `${item.minY}:${item.worldHeight}`;
+            if (!seen.has(id)) { seen.add(id); options.push(item); }
+        }
+        return options;
+    }
+
+    chunkMatchesBot(chunk, cx, cz) {
+        const pos = this.bot?.position;
+        if (!pos) return false;
+        if (Math.floor(pos.x / 16) !== cx || Math.floor(pos.z / 16) !== cz) return false;
+        try {
+            const x = Math.floor(pos.x) & 15;
+            const z = Math.floor(pos.z) & 15;
+            const y = Math.floor(pos.y);
+            const below = chunk.getBlock({ x, y: y - 1, z });
+            const belowBbox = below?.boundingBox ?? below?.shape;
+            return belowBbox === 'block' || belowBbox === undefined;
+        } catch {
+            return false;
+        }
+    }
+
+    loadChunk(packet, factory) {
+        const cx = Number(packet.x);
+        const cz = Number(packet.z);
+        const known = this.worldOptions;
+        let fallback = null;
+        for (const options of this.chunkOptions()) {
+            let chunk;
+            try {
+                chunk = new factory(options);
+                chunk.load(packet.chunkData, packet.bitMap || 0);
+            } catch {
+                continue;
+            }
+            if (known && options === known) return chunk;
+            if (this.chunkMatchesBot(chunk, cx, cz)) return chunk;
+            if (!fallback) fallback = chunk;
+        }
+        return fallback;
     }
 
     chunkFactory() {
@@ -169,8 +342,8 @@ class PortalGuns {
         const factory = this.chunkFactory();
         if (!factory) return;
         try {
-            const chunk = new factory();
-            chunk.load(packet.chunkData, packet.bitMap || 0);
+            const chunk = this.loadChunk(packet, factory);
+            if (!chunk) throw new Error('no height fits the chunk');
             this.chunks.set(`${Number(packet.x)},${Number(packet.z)}`, chunk);
         } catch (error) {
             this.log?.debug?.(`portal chunk load failed: ${error.message}`);
@@ -215,14 +388,21 @@ class PortalGuns {
         }
     }
 
-    // A block the portal can stick to: full cube, not liquid or air.
+    // A block the portal can stick to: solid, not air or a liquid. Parsers
+    // that do not fill in a bounding box still count as solid when the name
+    // is a real block.
     solidAt(x, y, z) {
         const block = this.blockAt(x, y, z);
         if (!block) return null;
         const name = String(block.name || '').replace(/^minecraft:/, '');
+        if (!name || /^(air|cave_air|void_air|water|lava|bubble_column|flowing_water|flowing_lava)$/.test(name)) {
+            return { solid: false, name };
+        }
         const bbox = block.boundingBox ?? block.shape;
-        const full = bbox === 'block' || (Array.isArray(bbox) && bbox.every(v => Number(v) === 0));
-        return { solid: Boolean(name && full && name !== 'air' && !name.includes('water') && !name.includes('lava')), name };
+        const full = bbox === 'block'
+            || (Array.isArray(bbox) && bbox.every(v => Number(v) === 0))
+            || bbox === undefined;
+        return { solid: Boolean(full || !block.transparent), name };
     }
 
     onReady() {
@@ -273,8 +453,29 @@ class PortalGuns {
         return false;
     }
 
+    // True only when an online player has been given a portal gun. Until then
+    // no portal command runs at all: no objectives, no tellraw, no particles.
+    hasGunHolder() {
+        for (const record of this.players.values()) {
+            if (!record.gun) continue;
+            for (const [key, entry] of this.bot?.online || []) {
+                if (lower(entry?.name || key) === lower(record.name)) return true;
+                if (record.key && entry?.uuid && lower(entry.uuid) === record.key) return true;
+            }
+        }
+        return false;
+    }
+
+    hasAnyPortal() {
+        for (const record of this.players.values()) {
+            if (record.portals.some(Boolean)) return true;
+        }
+        return false;
+    }
+
     triggerPoll() {
         if (this.bot?.state !== 'ready' || this.bot?.core?.ready !== true) return;
+        if (!this.hasGunHolder()) return;
         if (!this.hasOtherPlayers()) return;
         if (!this.ensureObjectives()) return;
         // The selector resolves to the player names that used a gun. The line
@@ -332,54 +533,124 @@ class PortalGuns {
     privateMessage(entry, fallback, text) {
         const target = this.selectorFor(entry, fallback);
         if (!target) return;
-        const command = tellraw.command(target, { text, color: 'red' }, this.bot?.client?.version);
-        this.bot?.chat?.(command);
+        this.run(tellraw.command(target, { text, color: 'red' }, this.bot?.client?.version));
     }
 
+    // One read for position, rotation, held item and world. The four queries go
+    // at the same time so a shot waits for one round trip, not four.
     async lookup(name, entry) {
         const selector = this.selectorFor(entry, name);
         const ctx = { bot: this.bot, username: entry?.name || name };
-        const pos = await playerdata.exactPosition(ctx, selector);
+        const [pos, rotation, held, dimension] = await Promise.all([
+            playerdata.exactPosition(ctx, selector),
+            playerdata.rotation(ctx, selector),
+            playerdata.selectedItemName(ctx, selector),
+            playerdata.dimension(ctx, selector)
+        ]);
         if (!pos) return null;
-        const rotation = await playerdata.rotation(ctx, selector) || { yaw: 0, pitch: 0 };
-        return { pos, rotation };
+        return {
+            pos,
+            rotation: rotation || { yaw: 0, pitch: 0 },
+            held: held || null,
+            dimension: dimension || null
+        };
     }
 
+    // Steps a point along the shot until it reaches a solid block. Missing
+    // chunks are passed over instead of ending the shot; lastRayMissing tells
+    // the caller that a server-side probe is needed to confirm the ray.
     raycast(eye, dir) {
         let last = { x: Math.floor(eye.x), y: Math.floor(eye.y), z: Math.floor(eye.z) };
+        let missing = 0;
+        this.lastRayMissing = 0;
         for (let dist = STEP; dist <= MAX_DISTANCE; dist += STEP) {
-            const x = eye.x + dir.x * dist;
-            const y = eye.y + dir.y * dist;
-            const z = eye.z + dir.z * dist;
-            const cell = { x: Math.floor(x), y: Math.floor(y), z: Math.floor(z) };
+            const point = pointAt(eye, dir, dist);
+            const cell = { x: Math.floor(point.x), y: Math.floor(point.y), z: Math.floor(point.z) };
             if (cell.x === last.x && cell.y === last.y && cell.z === last.z) continue;
 
             const info = this.solidAt(cell.x, cell.y, cell.z);
-            if (info === null) return null; // the chunk is not loaded: do not guess
+            if (info === null) {
+                missing += 1;
+                last = cell;
+                continue;
+            }
             if (info.solid) {
                 const dx = last.x - cell.x;
                 const dy = last.y - cell.y;
                 const dz = last.z - cell.z;
-                let normal;
+                const normal = { x: 0, y: 0, z: 0 };
                 const choices = [];
                 if (dx) choices.push({ axis: 'x', value: dx, weight: Math.abs(dir.x) });
                 if (dy) choices.push({ axis: 'y', value: dy, weight: Math.abs(dir.y) });
                 if (dz) choices.push({ axis: 'z', value: dz, weight: Math.abs(dir.z) });
                 choices.sort((a, b) => b.weight - a.weight);
                 const pick = choices[0] || { axis: 'y', value: 1 };
-                if (pick.axis === 'x') normal = { x: pick.value, y: 0, z: 0 };
-                else if (pick.axis === 'y') normal = { x: 0, y: pick.value, z: 0 };
-                else normal = { x: 0, y: 0, z: pick.value };
-                return { block: cell, normal, hit: { x, y, z }, distance: dist };
+                normal[pick.axis] = pick.value > 0 ? 1 : -1;
+                this.lastRayMissing = missing;
+                return { block: cell, normal, hit: point, distance: dist, direction: { ...dir } };
             }
             last = cell;
+        }
+        this.lastRayMissing = missing;
+        return null;
+    }
+
+    // Server-side fallback for shots that the client cannot see: another
+    // world, or a server whose chunks did not parse. Small batches of points
+    // along the ray ask the server if the block there is solid. The first hit
+    // stops the marker; a miss runs to the reach limit.
+    async serverRaycast(entry, fallbackName, eye, dir, dimension) {
+        const core = this.bot?.core;
+        if (!core || core.ready !== true || typeof core.runTracked !== 'function') return null;
+        const selector = this.selectorFor(entry, fallbackName);
+        const dim = /^[a-z0-9_.-]+:[a-z0-9_./-]+$/i.test(String(dimension || ''))
+            ? dimension
+            : (this.worldName || 'minecraft:overworld');
+        const check = [
+            'unless block ~ ~ ~ minecraft:air',
+            'unless block ~ ~ ~ minecraft:cave_air',
+            'unless block ~ ~ ~ minecraft:void_air',
+            'unless block ~ ~ ~ minecraft:water',
+            'unless block ~ ~ ~ minecraft:lava',
+            'unless block ~ ~ ~ minecraft:short_grass',
+            'unless block ~ ~ ~ minecraft:tall_grass',
+            'unless block ~ ~ ~ minecraft:fern',
+            'unless block ~ ~ ~ minecraft:large_fern',
+            'unless block ~ ~ ~ minecraft:dead_bush',
+            'unless block ~ ~ ~ minecraft:snow',
+            'unless block ~ ~ ~ minecraft:fire'
+        ].join(' ');
+        const distances = [];
+        for (let dist = PROBE_STEP / 2; dist <= MAX_DISTANCE; dist += PROBE_STEP) distances.push(dist);
+
+        for (let start = 0; start < distances.length; start += PROBE_BATCH) {
+            const batch = distances.slice(start, start + PROBE_BATCH);
+            const answers = await Promise.all(batch.map(async dist => {
+                const point = pointAt(eye, dir, dist);
+                const command = `execute in ${dim} positioned ${number(point.x)} ${number(point.y)} ${number(point.z)} `
+                    + `${check} run data get entity ${selector} UUID`;
+                const output = await core.runTracked(command, { delay: 80, timeout: 1200 });
+                return output && !/no entity|not found|error/i.test(output) ? dist : null;
+            }));
+            const hitDist = answers.filter(value => value !== null).sort((a, b) => a - b)[0];
+            if (hitDist === undefined) continue;
+            const point = pointAt(eye, dir, hitDist);
+            const block = { x: Math.floor(point.x), y: Math.floor(point.y), z: Math.floor(point.z) };
+            const boxHit = rayBoxHit(eye, dir, block);
+            if (boxHit) {
+                return { block, normal: boxHit.normal, hit: boxHit.hit, distance: boxHit.distance, direction: { ...dir } };
+            }
+            const normal = { x: 0, y: 0, z: 0 };
+            const axis = Math.abs(dir.x) >= Math.abs(dir.z) ? 'x' : 'z';
+            normal[axis] = (axis === 'x' ? dir.x : dir.z) > 0 ? -1 : 1;
+            return { block, normal, hit: point, distance: hitDist, direction: { ...dir } };
         }
         return null;
     }
 
     makePortal(owner, slot, color, hit) {
         const { block, normal, hit: point } = hit;
-        const basis = basisFor(normal);
+        const basis = basisFor(normal, hit.look || hit.direction || null);
         let center;
         if (normal.y !== 0) {
             // Face center of the floor or ceiling block.
@@ -389,10 +660,17 @@ class PortalGuns {
                 z: block.z + 0.5 + normal.z * 0.5
             };
         } else {
-            // A wall portal stands two blocks tall from the bottom of the hit block.
+            // A wall portal stands two blocks tall. Start it at the hit block,
+            // but do not leave it above a standing player's feet: walking into
+            // the wall must enter the portal without a jump.
+            let baseY = block.y;
+            if (hit.hit && hit.direction && Number.isFinite(hit.distance)) {
+                const feet = Math.floor(hit.hit.y - hit.direction.y * hit.distance - 1.62 + 1e-3);
+                if (baseY > feet) baseY = feet;
+            }
             center = {
                 x: block.x + 0.5 + normal.x * 0.5,
-                y: block.y + HALF_H,
+                y: baseY + HALF_H,
                 z: block.z + 0.5 + normal.z * 0.5
             };
         }
@@ -413,11 +691,14 @@ class PortalGuns {
             maxX: center.x + half.x, maxY: center.y + half.y, maxZ: center.z + half.z
         };
 
+        const lookYaw = hit.look && Math.hypot(hit.look.x || 0, hit.look.z || 0) > 1e-4
+            ? Math.round(Math.atan2(-hit.look.x, hit.look.z) * 180 / Math.PI * 100) / 100
+            : null;
         let exit;
         if (normal.y > 0) {
-            exit = { x: center.x, y: center.y + 1.2, z: center.z };
+            exit = { x: center.x, y: center.y + 1.2, z: center.z, yaw: lookYaw, pitch: 0 };
         } else if (normal.y < 0) {
-            exit = { x: center.x, y: center.y - 3.0, z: center.z };
+            exit = { x: center.x, y: center.y - 3.0, z: center.z, yaw: lookYaw, pitch: 0 };
         } else {
             exit = {
                 x: center.x + normal.x * 1.5,
@@ -440,7 +721,7 @@ class PortalGuns {
         let record = this.players.get(key);
         if (!record) {
             const display = clean(entry?.name || name);
-            record = { key, name: display, colors: colorsFor(display), portals: [null, null] };
+            record = { key, name: display, colors: colorsFor(display), gun: false, portals: [null, null] };
             this.players.set(key, record);
         }
         return record;
@@ -497,43 +778,58 @@ class PortalGuns {
 
         // Only our own sticks count. A plain carrot on a stick still raises
         // the same stat, so the held item name is checked when it is readable.
-        const held = await playerdata.selectedItemName(
-            { bot: this.bot, username: entry.name || name },
-            this.selectorFor(entry, name)
-        );
-        if (held && !/portal gun/i.test(held)) return;
+        if (spot.held && !/portal gun/i.test(spot.held)) return;
 
         const eye = { x: spot.pos.x, y: spot.pos.y + 1.62, z: spot.pos.z };
-        const dir = directionFrom(spot.rotation.yaw, spot.rotation.pitch);
-        const hit = this.raycast(eye, dir);
-        if (!hit) {
-            this.privateMessage(entry, name, 'No solid wall in range.');
-            return;
+        const { yaw, pitch } = spot.rotation;
+        const dir = directionFrom(yaw, pitch);
+        const yawRad = Number(yaw) * Math.PI / 180;
+        const look = Math.hypot(dir.x, dir.z) > 1e-4
+            ? { x: dir.x, z: dir.z }
+            : { x: -Math.sin(yawRad), z: Math.cos(yawRad) };
+
+        // The client ray is instant when the player is in the bot's world and
+        // the chunks parsed. Otherwise the server checks the ray in batches.
+        const sameWorld = !spot.dimension || !this.worldName || spot.dimension === this.worldName;
+        let hit = null;
+        if (sameWorld) {
+            hit = this.raycast(eye, dir);
+            if (!hit && this.lastRayMissing > 0) {
+                hit = await this.serverRaycast(entry, entry.name || name, eye, dir, spot.dimension || this.worldName);
+            }
+        } else {
+            hit = await this.serverRaycast(entry, entry.name || name, eye, dir, spot.dimension);
         }
 
         const record = this.playerRecord(name, entry);
         const color = record.colors[slot];
-        const portal = this.makePortal(record.key, slot, color, hit);
+        if (hit) {
+            hit.look = look;
+            const portal = this.makePortal(record.key, slot, color, hit);
+            record.portals[slot] = portal;
+            this.animations.set(`${record.key}:${slot}`, portal.id);
+        }
 
-        // A quick line of dust along the shot, then the opening animation.
-        const trailSteps = Math.min(10, Math.max(2, Math.ceil(hit.distance / 3)));
+        // The dust marker always travels along the shot. It stops at the wall
+        // it hit, or at the gun's reach limit when the shot hits nothing.
+        const end = hit ? hit.hit : pointAt(eye, dir, MAX_DISTANCE);
+        const trailDistance = hit ? hit.distance : MAX_DISTANCE;
+        const trailSteps = Math.min(12, Math.max(2, Math.ceil(trailDistance / 5)));
         (async () => {
             for (let i = 1; i <= trailSteps; i++) {
                 const t = i / trailSteps;
                 const point = {
-                    x: eye.x + (hit.hit.x - eye.x) * t,
-                    y: eye.y + (hit.hit.y - eye.y) * t,
-                    z: eye.z + (hit.hit.z - eye.z) * t
+                    x: eye.x + (end.x - eye.x) * t,
+                    y: eye.y + (end.y - eye.y) * t,
+                    z: eye.z + (end.z - eye.z) * t
                 };
                 this.run(particleCommand(color, point, 2, 0.9));
-                await sleep(18);
+                await sleep(12);
             }
         })().catch(() => {});
 
         this.run(soundCommand('minecraft:entity.arrow.shoot', eye, 0.8, 1.1));
-        record.portals[slot] = portal;
-        this.animations.set(`${record.key}:${slot}`, portal.id);
-        this.animateOpen(portal);
+        if (hit) this.animateOpen(record.portals[slot]);
     }
 
     tpCommand(portal, destination) {
@@ -550,7 +846,7 @@ class PortalGuns {
 
     teleportPoll() {
         if (this.bot?.state !== 'ready' || this.bot?.core?.ready !== true) return;
-        if (!this.hasOtherPlayers()) return;
+        if (!this.hasAnyPortal() || !this.hasOtherPlayers()) return;
         for (const record of this.players.values()) {
             const [first, second] = record.portals;
             if (!first || !second) continue;
@@ -562,7 +858,7 @@ class PortalGuns {
 
     ambientPoll() {
         if (this.bot?.state !== 'ready' || this.bot?.core?.ready !== true) return;
-        if (!this.hasOtherPlayers()) return;
+        if (!this.hasAnyPortal() || !this.hasOtherPlayers()) return;
         for (const record of this.players.values()) {
             for (const portal of record.portals) {
                 if (!portal) continue;
@@ -587,6 +883,7 @@ class PortalGuns {
         const okFirst = this.run(this.giveCommand(target, record.colors[0], 'Portal Gun I', 'carrot_on_a_stick'));
         const okSecond = this.run(this.giveCommand(target, record.colors[1], 'Portal Gun II', 'warped_fungus_on_a_stick'));
         if (!okFirst || !okSecond) return { ok: false, error: 'The guns could not be given.' };
+        record.gun = true;
         return { ok: true, name: target, colors: record.colors };
     }
 

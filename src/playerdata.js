@@ -20,11 +20,11 @@ const RETRY_MS = 250;
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-async function dataOf(ctx, command) {
+async function dataOf(ctx, command, delay = 150) {
     const core = ctx.bot?.core;
     if (!core || core.ready !== true || typeof core.runTracked !== 'function') return '';
     try {
-        return String((await core.runTracked(command, { delay: 250 })) ?? '');
+        return String((await core.runTracked(command, { delay })) ?? '');
     } catch {
         return '';
     }
@@ -33,12 +33,12 @@ async function dataOf(ctx, command) {
 // An answer that says the player is not there will not change on a retry.
 const MISSING = /no (?:entity|player) (?:was |could be )?found|that player does not exist/i;
 
-async function read(ctx, command, parse) {
+async function read(ctx, command, parse, delay = 150) {
     const core = ctx.bot?.core;
     if (!core || core.ready !== true || typeof core.runTracked !== 'function') return null;
 
     for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
-        const output = await dataOf(ctx, command);
+        const output = await dataOf(ctx, command, delay);
         const value = parse(output);
         if (value) return value;
         if (MISSING.test(output)) return null;
@@ -105,6 +105,20 @@ async function rotation(ctx, name) {
     });
 }
 
+// The dimension identifier, for example "minecraft:the_nether".
+async function dimension(ctx, name) {
+    const parse = output => {
+        const match = /"([a-z0-9_.-]+:[a-z0-9_./-]+)"/i.exec(output)
+            || /Dimension:\s*"?([a-z0-9_.-]+:[a-z0-9_./-]+)"?/i.exec(output);
+        return match ? match[1].toLowerCase() : null;
+    };
+    const found = await read(ctx, `data get entity ${name} Dimension`, parse, 120);
+    if (found) return found;
+    const asked = String(ctx.username || '');
+    if (!asked || asked === String(name)) return null;
+    return read(ctx, `data get entity ${asked} Dimension`, parse, 120);
+}
+
 // The `minecraft:item_name` component of the item a player holds, or null.
 // The whole held stack is read, because a server may print a plain string or a
 // text component, and the name sits inside both. This runs every tick of a
@@ -118,4 +132,4 @@ async function selectedItemName(ctx, name) {
     return match ? match[1] : null;
 }
 
-module.exports = { position, exactPosition, rotation, selectedItemName };
+module.exports = { position, exactPosition, rotation, dimension, selectedItemName };

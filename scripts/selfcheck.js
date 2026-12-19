@@ -8277,11 +8277,34 @@ async function main() {
         assert.ok(Math.abs((wall.box.maxY - wall.box.minY) - 2) < 1e-6, 'wall portal is two blocks tall');
         assert.ok(wall.exit.x < wall.center.x, 'the exit is in front of the wall, not inside it');
 
+        const zWall = guns.makePortal('owner', 0, colors[0], {
+            block: { x: 1, y: 100, z: 8 }, normal: { x: 0, y: 0, z: -1 },
+            hit: { x: 1.5, y: 101.4, z: 8 }, distance: 5
+        });
+        assert.deepStrictEqual(zWall.basis.right, { x: 1, y: 0, z: 0 }, 'a Z wall portal is wide along X');
+        assert.ok(Math.abs((zWall.box.maxX - zWall.box.minX) - 1) < 1e-6, 'a Z wall box is one block wide');
+        assert.ok(Math.abs((zWall.box.maxZ - zWall.box.minZ) - 1) < 1e-6, 'a Z wall box is one block thick');
+        assert.ok(Math.abs(Math.abs(zWall.exit.yaw) - 180) < 0.01, 'the exit looks away from the Z wall');
+        assert.ok(zWall.exit.z < zWall.center.z, 'the exit is in front of the Z wall');
+
         const floor = guns.makePortal('owner', 0, colors[0], {
             block: { x: 1, y: 99, z: 2 }, normal: { x: 0, y: 1, z: 0 },
             hit: { x: 1.5, y: 100, z: 2.5 }, distance: 3
         });
         assert.ok(floor.exit.y > floor.box.maxY + 0.5, 'a floor portal lifts the player above its box');
+
+        const ceiling = guns.makePortal('owner', 0, colors[0], {
+            block: { x: 2, y: 110, z: 2 }, normal: { x: 0, y: -1, z: -0 },
+            hit: { x: 2.5, y: 110, z: 2.5 }, distance: 3, look: { x: 1, z: 0 }
+        });
+        assert.ok(ceiling.basis.right.y === 0 && ceiling.basis.up.y === 0, 'a ceiling portal lies flat');
+        assert.ok(Math.abs(ceiling.basis.up.x - 1) < 1e-6, 'a ceiling portal turns with the player facing');
+        assert.ok(Math.abs(ceiling.basis.right.z + 1) < 1e-6, 'the ceiling width turns with it');
+        assert.ok(ceiling.exit.y < ceiling.center.y, 'a ceiling portal exits below the ceiling');
+
+        guns.solidAt = (x) => (x >= 100 ? { solid: true, name: 'stone' } : { solid: false, name: 'air' });
+        const far = guns.raycast({ x: 0.5, y: 64, z: 0.5 }, { x: 1, y: 0, z: 0 });
+        assert.ok(far && far.distance >= 99.5 && far.distance <= 100, 'portal shots reach 100 blocks');
 
         const other = guns.makePortal('owner', 1, colors[1], {
             block: { x: 4, y: 100, z: 9 }, normal: { x: -1, y: 0, z: 0 },
@@ -8293,6 +8316,34 @@ async function main() {
 
         assert.strictEqual(guns.noteLine('[VPG1] '), true, 'the empty selector line is swallowed');
         assert.strictEqual(guns.noteLine('hello'), false);
+    });
+
+    await check('portal guns read the real height of each dimension', async () => {
+        const { PortalGuns } = require('../src/portals');
+        const guns = new PortalGuns({
+            bot: { chat: () => true, online: new Map(), client: { version: '1.21.4' } },
+            logger: null
+        });
+        const dimension = (height, minY) => ({
+            type: 'compound',
+            value: {
+                height: { type: 'int', value: height },
+                min_y: { type: 'int', value: minY }
+            }
+        });
+        guns.noteRegistry({
+            id: 'dimension_type',
+            entries: [
+                { key: 'minecraft:overworld', value: dimension(384, -64) },
+                { key: 'minecraft:the_nether', value: dimension(256, 0) },
+                { key: 'minecraft:the_end', value: dimension(256, 0) }
+            ]
+        });
+        guns.noteWorld({ dimension: 0, name: 'minecraft:overworld' });
+        assert.deepStrictEqual(guns.worldOptions, { minY: -64, worldHeight: 384 }, 'overworld is 384 high from -64');
+        guns.noteWorld({ dimension: 1, name: 'minecraft:the_nether' });
+        assert.deepStrictEqual(guns.worldOptions, { minY: 0, worldHeight: 256 }, 'the nether is 256 high from 0');
+        assert.strictEqual(guns.chunkOptions()[0].minY, 0, 'the known height is tried first');
     });
 
     store.close();
