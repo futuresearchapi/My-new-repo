@@ -35,6 +35,7 @@ const { Cloops } = require('../cloops');
 const { JoinAnnouncer } = require('../joins');
 const { Antibot } = require('../antibot');
 const { PrivateMode } = require('../private');
+const { PortalGuns } = require('../portals');
 const { attachTabComplete } = require('../tabcomplete');
 const { randomName } = require('../config');
 
@@ -166,6 +167,7 @@ class Bot extends EventEmitter {
             storePath: path.join(dataDir, 'private.json'),
             logger: this.log
         });
+        this.portalGuns = new PortalGuns({ bot: this, logger: this.log });
         attachTabComplete(this);
 
         this.client = null;
@@ -393,6 +395,7 @@ class Bot extends EventEmitter {
         this.client = client;
         this.bind(client);
         this.core?.bindClient(client);
+        this.portalGuns?.bindClient(client);
         this.entities.bind(client);
         this.cspy?.bind(client);
         this.armLoginWatchdog(client);
@@ -559,6 +562,7 @@ class Bot extends EventEmitter {
             this.filter?.start();
             this.whitelist?.start();
             this.cloops?.start();
+            this.portalGuns?.onReady();
         });
 
         for (const event of ['player_info', 'player_info_update']) {
@@ -660,6 +664,7 @@ class Bot extends EventEmitter {
             this.cloops?.destroy();
             this.antibot?.destroy();
             this.privateMode?.destroy();
+            this.portalGuns?.destroy();
             this.core?.destroy();
             this.oneShot?.destroy();
             this.clickTokens?.clear();
@@ -707,6 +712,7 @@ class Bot extends EventEmitter {
         // rename would redirect replies and could borrow another account's rank.
         if (!chat.verified && this.noteUsernameChange(chat.line)) return;
         if (!chat.verified && this.privateMode?.noteLine(chat.line)) return;
+        if (!chat.verified && this.portalGuns?.noteLine(chat.line)) return;
 
         // A button was clicked: the matching /random line names the clicker and
         // the action, and never needs to be dispatched as a command.
@@ -1492,6 +1498,7 @@ class Bot extends EventEmitter {
         this.whitelist?.destroy();
         this.cloops?.destroy();
         this.privateMode?.destroy();
+        this.portalGuns?.destroy();
         this.core?.destroy();
         this.oneShot?.destroy();
         this.clickTokens?.destroy();

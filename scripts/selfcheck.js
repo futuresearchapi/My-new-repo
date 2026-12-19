@@ -8252,6 +8252,49 @@ async function main() {
         stopLoops();
     });
 
+    await check('portal guns make wall and floor portals with a partner exit', async () => {
+        const { PortalGuns, colorsFor, directionFrom, yawForNormal } = require('../src/portals');
+        const guns = new PortalGuns({
+            bot: { chat: () => true, online: new Map(), client: { version: '1.21.4' } },
+            logger: null
+        });
+
+        const colors = colorsFor('Steve');
+        assert.strictEqual(colors.length, 2);
+        assert.ok(colors.every(color => /^#[0-9a-f]{6}$/i.test(color)));
+        assert.notStrictEqual(colors[0], colors[1], 'the two portals have different colors');
+        assert.deepStrictEqual(colors, colorsFor('steve'), 'colors come from the name, not saved state');
+
+        const east = directionFrom(-90, 0);
+        assert.ok(east.x > 0.99 && Math.abs(east.z) < 0.01, 'yaw -90 looks toward +X');
+        assert.strictEqual(yawForNormal({ x: -1, y: 0, z: 0 }), 90);
+
+        const wall = guns.makePortal('owner', 0, colors[0], {
+            block: { x: 4, y: 100, z: 5 }, normal: { x: -1, y: 0, z: 0 },
+            hit: { x: 4, y: 101.4, z: 5.5 }, distance: 4
+        });
+        assert.ok(Math.abs((wall.box.maxX - wall.box.minX) - 1) < 1e-6, 'wall box is one block thick');
+        assert.ok(Math.abs((wall.box.maxY - wall.box.minY) - 2) < 1e-6, 'wall portal is two blocks tall');
+        assert.ok(wall.exit.x < wall.center.x, 'the exit is in front of the wall, not inside it');
+
+        const floor = guns.makePortal('owner', 0, colors[0], {
+            block: { x: 1, y: 99, z: 2 }, normal: { x: 0, y: 1, z: 0 },
+            hit: { x: 1.5, y: 100, z: 2.5 }, distance: 3
+        });
+        assert.ok(floor.exit.y > floor.box.maxY + 0.5, 'a floor portal lifts the player above its box');
+
+        const other = guns.makePortal('owner', 1, colors[1], {
+            block: { x: 4, y: 100, z: 9 }, normal: { x: -1, y: 0, z: 0 },
+            hit: { x: 4, y: 101.4, z: 9.5 }, distance: 4
+        });
+        const tp = guns.tpCommand(wall, other);
+        assert.match(tp, /^tp @a\[x=[\d.-]+,y=[\d.-]+,z=[\d.-]+,dx=0,dy=1,dz=0\] /);
+        assert.ok(tp.endsWith(`${other.exit.x} ${other.exit.y} ${other.exit.z} 90 0`), 'entering one exits the other');
+
+        assert.strictEqual(guns.noteLine('[VPG1] '), true, 'the empty selector line is swallowed');
+        assert.strictEqual(guns.noteLine('hello'), false);
+    });
+
     store.close();
 
     console.log(results.join('\n'));

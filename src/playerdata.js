@@ -64,6 +64,17 @@ function parsePosition(output) {
     };
 }
 
+// The exact numbers, for a ray that needs the eye position, not a block.
+function parseExactPosition(output) {
+    const match = TRIPLE.exec(output);
+    if (!match) return null;
+    return {
+        x: Number(match[1]),
+        y: Number(match[2]),
+        z: Number(match[3])
+    };
+}
+
 // Block coordinates, the way `getPosition` gives them to the reference plugins:
 // the block the player's feet are in. A server can refuse the uuid selector it
 // was given, so the name of the player who asked is tried as well.
@@ -74,6 +85,15 @@ async function position(ctx, name) {
     const asked = String(ctx.username || '');
     if (!asked || asked === String(name)) return null;
     return read(ctx, `data get entity ${asked} Pos`, parsePosition);
+}
+
+async function exactPosition(ctx, name) {
+    const found = await read(ctx, `data get entity ${name} Pos`, parseExactPosition);
+    if (found) return found;
+
+    const asked = String(ctx.username || '');
+    if (!asked || asked === String(name)) return null;
+    return read(ctx, `data get entity ${asked} Pos`, parseExactPosition);
 }
 
 // [yaw, pitch] in degrees, exactly as the entity stores them.
@@ -98,4 +118,4 @@ async function selectedItemName(ctx, name) {
     return match ? match[1] : null;
 }
 
-module.exports = { position, rotation, selectedItemName };
+module.exports = { position, exactPosition, rotation, selectedItemName };
