@@ -8276,7 +8276,14 @@ async function main() {
         assert.ok(Math.abs((wall.box.maxX - wall.box.minX) - 1) < 1e-6, 'wall box is one block thick');
         assert.ok(Math.abs((wall.box.maxY - wall.box.minY) - 2) < 1e-6, 'wall portal is two blocks tall');
         assert.ok(wall.exit.x < wall.center.x, 'the exit is in front of the wall, not inside it');
-        assert.strictEqual(guns.portalOutline(wall, 1, 2).length, 12, 'the portal circle has 12 dust points');
+        const glow = guns.portalGlow(wall, 1, 45);
+        assert.ok(glow.includes('scale:2}'), 'the portal glow uses large dust particles');
+        assert.ok(glow.endsWith(' 0.08 0.9 0.45 0 45 force'), 'the glow fills the wall portal as a dust cloud');
+        const opening = guns.openingVisuals(wall);
+        assert.strictEqual(opening.filter(item => item.command.includes('particle dust')).length, 4,
+            'the opening grows in four dust clouds');
+        assert.ok(opening.some(item => item.command.includes('minecraft:block.end_portal.spawn')),
+            'the portal opens with the end portal spawn sound');
 
         const zWall = guns.makePortal('owner', 0, colors[0], {
             block: { x: 1, y: 100, z: 8 }, normal: { x: 0, y: 0, z: -1 },
@@ -8317,6 +8324,9 @@ async function main() {
 
         assert.strictEqual(guns.noteLine('[VPG1] '), true, 'the empty selector line is swallowed');
         assert.strictEqual(guns.noteLine('hello'), false);
+
+        const give = guns.giveCommand('Steve', colors[0], 'Portal Gun I', 'carrot_on_a_stick');
+        assert.ok(give.includes('minecraft:item_model="minecraft:spyglass"'), 'the gun uses the spyglass model');
     });
 
     await check('portal guns read the real height of each dimension', async () => {
@@ -8345,6 +8355,62 @@ async function main() {
         guns.noteWorld({ dimension: 1, name: 'minecraft:the_nether' });
         assert.deepStrictEqual(guns.worldOptions, { minY: 0, worldHeight: 256 }, 'the nether is 256 high from 0');
         assert.strictEqual(guns.chunkOptions()[0].minY, 0, 'the known height is tried first');
+    });
+
+    await check('portal shots do not pass through blocks in unloaded chunks', async () => {
+        const { PortalGuns } = require('../src/portals');
+        const guns = new PortalGuns({
+            bot: { chat: () => true, online: new Map(), core: { ready: true } },
+            logger: null
+        });
+        // The client sees chunks below x=95 and a block at x=80. The wall at
+        // x=105 sits in a missing chunk, so the client ray passes through it.
+        guns.solidAt = x => (x === 80 ? { solid: true, name: 'stone' }
+            : (x >= 95 ? null : { solid: false, name: 'air' }));
+        const eye = { x: 110.5, y: 100, z: 0.5 };
+        const dir = { x: -1, y: 0, z: 0 };
+        const clientHit = guns.raycast(eye, dir);
+        assert.ok(clientHit && clientHit.block.x === 80, 'the client ray crosses the missing chunks');
+        assert.ok(guns.lastRayMissing > 0, 'the client ray reports the missing chunks');
+        const probed = [];
+        guns.bot.core = {
+            ready: true,
+            runTracked: async command => {
+                probed.push(command);
+                const x = Number(/positioned ([\d.-]+) /.exec(command)[1]);
+                return x < 106 ? '00000000-0000-0000-0000-000000000000' : 'no entity was found';
+            }
+        };
+        const limit = Math.min(120, clientHit.distance + 0.1);
+        const serverHit = await guns.serverRaycast({ name: 'P' }, 'P', eye, dir, 'minecraft:overworld', limit);
+        assert.ok(serverHit && serverHit.block.x === 105, 'the server finds the wall in the missing chunk first');
+        const distances = probed.map(command => 110.5 - Number(/positioned ([\d.-]+) /.exec(command)[1]));
+        assert.ok(Math.max(...distances) <= limit + 1e-6, 'the server probe stops at the client hit distance');
+
+        // The shot uses the server hit when the client ray crossed missing chunks.
+        guns.worldName = 'minecraft:overworld';
+        guns.lookup = async () => ({
+            pos: { x: 109.5, y: 99, z: 0.5 }, rotation: { yaw: 90, pitch: 0 }, dimension: 'minecraft:overworld'
+        });
+        guns.raycast = () => {
+            guns.lastRayMissing = 8;
+            return clientHit;
+        };
+        let asked = null;
+        guns.serverRaycast = async (_entry, _name, _eye, _dir, _dim, maxDistance) => {
+            asked = maxDistance;
+            return { block: { x: 105, y: 100, z: 0 }, normal: { x: 1, y: 0, z: 0 },
+                hit: { x: 106, y: 100.5, z: 0.5 }, distance: 4.5, direction: dir };
+        };
+        guns.enqueueVisual = () => {};
+        guns.players.set('p', {
+            key: 'p', name: 'P', gun: true, portals: [null, null], colors: ['#ff0000', '#00ff00']
+        });
+        await guns.shoot('P', 0);
+        assert.ok(Math.abs(asked - (clientHit.distance + 0.1)) < 1e-6,
+            'the server checks the ray up to the client hit plus a small margin');
+        assert.strictEqual(guns.players.get('p').portals[0].block.x, 105, 'the portal lands on the wall in front');
+        guns.players.get('p').gun = false;
     });
 
     await check('portal particles are not lost when the core is paced', async () => {

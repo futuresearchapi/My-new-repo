@@ -1,6 +1,6 @@
 'use strict';
 
-// Portal guns: two sticks per player, one for each portal in a pair.
+// Portal guns: two guns per player, one for each portal in a pair.
 //
 // Right-clicking a gun is seen through the `minecraft.used` scoreboard stats:
 // the bot asks who used a gun with a tellraw selector line, then reads that
@@ -22,13 +22,18 @@ const PROBE_STEP = 0.9;
 const PROBE_BATCH = 15;
 const TRIGGER_MS = 120;
 const TELEPORT_MS = 140;
-const AMBIENT_MS = 700;
+const AMBIENT_MS = 120;
 const RESET_MS = 150;
 const SHOT_COOLDOWN_MS = 350;
 const HALF_W = 0.45;
 const HALF_H = 0.9;
 const HALF_FLAT = 0.45;
 const DEPTH = 0.3;
+// Both guns use the vanilla spyglass model, a hand-held device that fits a
+// portal gun better than the stick items they are built on.
+const GUN_MODEL = 'minecraft:spyglass';
+const GLOW_SCALE = 2;
+const GLOW_COUNT = 45;
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const clean = value => stripColors(String(value || '')).trim();
@@ -176,14 +181,19 @@ function rayBoxHit(eye, dir, block) {
     return { normal, hit: pointAt(eye, dir, near), distance: near };
 }
 
-function particleCommand(color, point, count = 3, scale = 1.2) {
+function particleCommand(color, point, count = 3, scale = 1.2, spread = null) {
     const [r, g, b] = rgb(color);
+    const dx = spread ? number(spread.x) : 0;
+    const dy = spread ? number(spread.y) : 0;
+    const dz = spread ? number(spread.z) : 0;
+    const total = Math.min(300, Math.max(1, Math.round(count)));
     return `particle dust{color:[${r},${g},${b}],scale:${scale}} `
-        + `${number(point.x)} ${number(point.y)} ${number(point.z)} 0 0 0 0 ${Math.min(10, Math.max(1, count))} force`;
+        + `${number(point.x)} ${number(point.y)} ${number(point.z)} ${dx} ${dy} ${dz} 0 ${total} force`;
 }
 
-function soundCommand(sound, point, volume = 1, pitch = 1) {
-    return `playsound ${sound} master @a ${number(point.x)} ${number(point.y)} ${number(point.z)} ${volume} ${pitch}`;
+function soundCommand(sound, point, volume = 1, pitch = 1, minVolume = null) {
+    return `playsound ${sound} master @a ${number(point.x)} ${number(point.y)} ${number(point.z)} ${volume} ${pitch}`
+        + (minVolume === null ? '' : ` ${minVolume}`);
 }
 
 class PortalGuns {
@@ -222,8 +232,10 @@ class PortalGuns {
     // as soon as nobody holds a gun.
     enqueueVisual(commands, key = null, front = false) {
         const items = [];
-        for (const command of commands) {
-            if (command) items.push({ command, key });
+        for (const entry of commands) {
+            if (!entry) continue;
+            if (typeof entry === 'string') items.push({ command: entry, key });
+            else if (entry.command) items.push({ command: entry.command, key: entry.key ?? key, wait: entry.wait });
         }
         if (items.length === 0) return;
         if (front) this.visualQueue.unshift(...items);
@@ -256,7 +268,8 @@ class PortalGuns {
                     tries += 1;
                     await sleep(8);
                 }
-                await sleep(14);
+                const wait = Number.isFinite(item.wait) ? Math.max(14, item.wait) : 14;
+                await sleep(wait);
             }
         } finally {
             this.visualDraining = false;
@@ -646,7 +659,7 @@ class PortalGuns {
     // world, or a server whose chunks did not parse. Small batches of points
     // along the ray ask the server if the block there is solid. The first hit
     // stops the marker; a miss runs to the reach limit.
-    async serverRaycast(entry, fallbackName, eye, dir, dimension) {
+    async serverRaycast(entry, fallbackName, eye, dir, dimension, maxDistance = MAX_DISTANCE) {
         const core = this.bot?.core;
         if (!core || core.ready !== true || typeof core.runTracked !== 'function') return null;
         const selector = this.selectorFor(entry, fallbackName);
@@ -667,8 +680,10 @@ class PortalGuns {
             'unless block ~ ~ ~ minecraft:snow',
             'unless block ~ ~ ~ minecraft:fire'
         ].join(' ');
+        const limit = Math.max(0.05, Math.min(MAX_DISTANCE, Number(maxDistance) || MAX_DISTANCE));
         const distances = [];
-        for (let dist = PROBE_STEP / 2; dist <= MAX_DISTANCE; dist += PROBE_STEP) distances.push(dist);
+        for (let dist = PROBE_STEP / 2; dist <= limit; dist += PROBE_STEP) distances.push(dist);
+        if (distances.length === 0 || distances[distances.length - 1] < limit - 0.01) distances.push(limit);
 
         for (let start = 0; start < distances.length; start += PROBE_BATCH) {
             const batch = distances.slice(start, start + PROBE_BATCH);
@@ -774,29 +789,39 @@ class PortalGuns {
         return record;
     }
 
-    portalOutline(portal, scale = 1, count = 4) {
-        const commands = [];
-        const steps = 12;
-        for (let i = 0; i < steps; i++) {
-            const angle = (Math.PI * 2 * i) / steps;
-            const right = Math.cos(angle) * portal.basis.halfW * scale;
-            const up = Math.sin(angle) * portal.basis.halfH * scale;
-            const point = {
-                x: portal.center.x + portal.basis.right.x * right + portal.basis.up.x * up,
-                y: portal.center.y + portal.basis.right.y * right + portal.basis.up.y * up,
-                z: portal.center.z + portal.basis.right.z * right + portal.basis.up.z * up
-            };
-            commands.push(particleCommand(portal.color, point, count, 1.1));
-        }
-        return commands;
+    // One dense dust cloud in the style of the linked portal gun creation:
+    // dust at scale 2, spread over a box that fills the portal opening. The
+    // cloud sits just in front of the surface so the wall does not hide it.
+    portalGlow(portal, scale = 1, count = GLOW_COUNT) {
+        const { basis, normal } = portal;
+        const halfW = basis.halfW * scale;
+        const halfH = basis.halfH * scale;
+        const depth = 0.08;
+        const point = {
+            x: portal.center.x + normal.x * 0.05,
+            y: portal.center.y + normal.y * 0.05,
+            z: portal.center.z + normal.z * 0.05
+        };
+        const spread = {
+            x: Math.abs(basis.right.x) * halfW + Math.abs(basis.up.x) * halfH + Math.abs(normal.x) * depth,
+            y: Math.abs(basis.right.y) * halfW + Math.abs(basis.up.y) * halfH + Math.abs(normal.y) * depth,
+            z: Math.abs(basis.right.z) * halfW + Math.abs(basis.up.z) * halfH + Math.abs(normal.z) * depth
+        };
+        return particleCommand(portal.color, point, count, GLOW_SCALE, spread);
     }
 
     openingVisuals(portal) {
-        const commands = [];
-        for (const frame of [0.25, 0.5, 0.8, 1]) {
-            commands.push(...this.portalOutline(portal, frame, 3));
-        }
-        commands.push(soundCommand('minecraft:entity.enderman.teleport', portal.center, 0.8, 1.2));
+        const commands = [{
+            command: soundCommand('minecraft:block.end_portal.spawn', portal.center, 0.3, 1, 0.3),
+            wait: 14
+        }];
+        const frames = [[0.25, 24], [0.5, 48], [0.8, 100], [1, 300]];
+        frames.forEach(([frame, count], index) => {
+            commands.push({
+                command: this.portalGlow(portal, frame, count),
+                wait: index === frames.length - 1 ? 14 : 70
+            });
+        });
         return commands;
     }
 
@@ -825,11 +850,20 @@ class PortalGuns {
 
         // The client ray is instant when the player is in the bot's world and
         // the chunks parsed. Otherwise the server checks the ray in batches.
+        // A hit the client found after crossing missing chunks is checked with
+        // the server too: the block in front of the player may be in a chunk
+        // the bot never loaded, so the client ray would pass through it and
+        // land on the first loaded block behind it.
         const sameWorld = !spot.dimension || !this.worldName || spot.dimension === this.worldName;
         let hit = null;
         if (sameWorld) {
             hit = this.raycast(eye, dir);
-            if (!hit && this.lastRayMissing > 0) {
+            if (hit && this.lastRayMissing > 0) {
+                hit = await this.serverRaycast(
+                    entry, entry.name || name, eye, dir, spot.dimension || this.worldName,
+                    Math.min(MAX_DISTANCE, hit.distance + 0.1)
+                );
+            } else if (!hit && this.lastRayMissing > 0) {
                 hit = await this.serverRaycast(entry, entry.name || name, eye, dir, spot.dimension || this.worldName);
             }
         } else {
@@ -860,7 +894,7 @@ class PortalGuns {
                 y: eye.y + (end.y - eye.y) * t,
                 z: eye.z + (end.z - eye.z) * t
             };
-            visuals.push(particleCommand(color, point, 2, 0.9));
+            visuals.push(particleCommand(color, point, 2, GLOW_SCALE));
         }
         if (portal) visuals.push(...this.openingVisuals(portal));
         this.enqueueVisual(visuals, portalKey, true);
@@ -898,7 +932,7 @@ class PortalGuns {
                 if (!portal) continue;
                 const key = `${record.key}:${portal.slot}`;
                 if (this.visualPending(key)) continue;
-                this.enqueueVisual(this.portalOutline(portal, 1, 2), key);
+                this.enqueueVisual([this.portalGlow(portal)], key);
             }
         }
     }
@@ -910,6 +944,7 @@ class PortalGuns {
     giveCommand(target, color, label, item) {
         const name = this.gunName(label, color);
         return `give ${target} minecraft:${item}[minecraft:item_name=${name},`
+            + `minecraft:item_model="${GUN_MODEL}",`
             + 'minecraft:enchantment_glint_override=true,minecraft:max_stack_size=1] 1';
     }
 

@@ -33,6 +33,6 @@ module.exports = {
 
         const result = portalGuns.give(ctx.username);
         if (!result.ok) return ctx.reply(result.error || 'Could not give the portal guns.');
-        return ctx.reply(`Gave ${result.name} two portal guns. Right-click the sticks to shoot; walk into one portal to exit the other.`);
+        return ctx.reply(`Gave ${result.name} two portal guns. Right-click a gun to shoot; walk into one portal to exit the other.`);
     }
 };
