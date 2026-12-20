@@ -816,6 +816,10 @@ class Bot extends EventEmitter {
         }
         for (const key of gone) this.listed.delete(key);
 
+        // A player who leaves gives up the portal guns and open portals, the
+        // same as portal clear.
+        for (const [name, uuid] of leaving) this.portalGuns?.left(name, uuid);
+
         if (this.onlinePrimed) {
             for (const name of leaving.keys()) this.joinAnnouncer?.announceLeave(name);
         }

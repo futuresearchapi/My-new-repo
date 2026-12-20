@@ -8363,6 +8363,49 @@ async function main() {
         assert.match(tp, /^tp @e\[x=[\d.-]+,y=[\d.-]+,z=[\d.-]+,dx=0,dy=1,dz=0\] /);
         assert.ok(tp.endsWith(`${other.exit.x} ${other.exit.y} ${other.exit.z} 90 0`), 'entering one exits the other');
 
+        // Leaving the game clears a gun holder exactly like portal clear.
+        const leaver = '00000000-0000-0000-0000-00000000000a';
+        const leaveSent = [];
+        const leaveBot = {
+            server: { username: 'VBot' },
+            online: new Map([['steve', { name: 'Steve', uuid: leaver }]]),
+            core: { ready: true, run: command => (leaveSent.push(command), true) },
+            client: { version: '1.21.4' },
+            uuidFor: () => leaver,
+            pendingRenames: new Map(),
+            sessionNames: new Map([[leaver, 'Steve']]),
+            renames: new Map(),
+            listed: new Set(['steve']),
+            onlinePrimed: false,
+            forgetRename() {},
+            clearRank() { return false; }
+        };
+        const leaveGuns = new PortalGuns({ bot: leaveBot, logger: null });
+        leaveBot.portalGuns = leaveGuns;
+        assert.strictEqual(leaveGuns.give('Steve').ok, true, 'the leaving player gets a gun first');
+        const leaveRecord = leaveGuns.players.get(leaver);
+        leaveRecord.portals[0] = leaveGuns.makePortal(leaveRecord.key, 0, leaveRecord.colors[0], {
+            block: { x: 4, y: 100, z: 5 }, normal: { x: -1, y: 0, z: 0 },
+            hit: { x: 4, y: 101.4, z: 5.5 }, distance: 4
+        });
+        leaveRecord.portals[1] = leaveGuns.makePortal(leaveRecord.key, 1, leaveRecord.colors[1], {
+            block: { x: 6, y: 100, z: 5 }, normal: { x: -1, y: 0, z: 0 },
+            hit: { x: 6, y: 101.4, z: 5.5 }, distance: 6
+        });
+        leaveGuns.animations.set(`${leaveRecord.key}:0`, {});
+        leaveGuns.visualQueue.push({ command: 'particle test', key: `${leaveRecord.key}:0` });
+        leaveSent.length = 0;
+        Bot.prototype.handlePlayerRemove.call(leaveBot, { players: [{ uuid: leaver }] });
+        assert.strictEqual(leaveSent.filter(command => command.startsWith('clear Steve ')).length, 2,
+            'a gun holder who leaves runs both gun clear commands');
+        assert.strictEqual(leaveGuns.hasGunHolder(), false, 'the leaving player no longer holds a gun');
+        assert.deepStrictEqual(leaveGuns.status('Steve'), [false, false], 'the leaving player loses both portals');
+        assert.strictEqual(leaveGuns.animations.size, 0, 'the leaving player loses portal animations');
+        assert.strictEqual(leaveGuns.visualQueue.length, 0, 'the leaving player loses queued portal visuals');
+        leaveSent.length = 0;
+        assert.strictEqual(leaveGuns.left('Steve', leaver), false, 'a second leave does nothing');
+        assert.strictEqual(leaveSent.length, 0, 'a player without a gun runs no portal command on leave');
+
         assert.strictEqual(guns.noteLine('[VPG1] '), true, 'the empty selector line is swallowed');
         assert.strictEqual(guns.noteLine('hello'), false);
 

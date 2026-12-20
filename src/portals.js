@@ -983,10 +983,28 @@ class PortalGuns {
         return { ok: true, name: target, colors: record.colors };
     }
 
-    clear(name) {
+    findRecord(name, uuid = null) {
         const entry = this.playerEntry(name);
-        const key = lower(entry?.uuid || entry?.name || name);
-        const record = this.players.get(key);
+        const ids = [uuid, entry?.uuid, entry?.name, name, this.bot?.uuidFor?.(clean(name))];
+        for (const id of ids) {
+            if (!id) continue;
+            const record = this.players.get(lower(id));
+            if (record) return record;
+        }
+        return null;
+    }
+
+    // A player who leaves gives up the guns and open portals, the same as
+    // portal clear. Only a player who still holds a gun runs the clear commands.
+    left(name, uuid = null) {
+        const record = this.findRecord(name, uuid);
+        if (!record || !record.gun) return false;
+        return this.clear(name, uuid);
+    }
+
+    clear(name, uuid = null) {
+        const entry = this.playerEntry(name);
+        const record = this.findRecord(name, uuid);
         if (!record) return false;
         const target = entry?.name || record.name || clean(name);
         const hadGun = record.gun;
@@ -1002,9 +1020,7 @@ class PortalGuns {
     }
 
     status(name) {
-        const entry = this.playerEntry(name);
-        const key = lower(entry?.uuid || entry?.name || name);
-        const record = this.players.get(key);
+        const record = this.findRecord(name);
         return record ? record.portals.map(Boolean) : [false, false];
     }
 }
