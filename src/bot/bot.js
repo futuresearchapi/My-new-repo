@@ -36,6 +36,7 @@ const { JoinAnnouncer } = require('../joins');
 const { Antibot } = require('../antibot');
 const { PrivateMode } = require('../private');
 const { PortalGuns } = require('../portals');
+const { Cars } = require('../cars');
 const { attachTabComplete } = require('../tabcomplete');
 const { randomName } = require('../config');
 
@@ -168,6 +169,7 @@ class Bot extends EventEmitter {
             logger: this.log
         });
         this.portalGuns = new PortalGuns({ bot: this, logger: this.log });
+        this.cars = new Cars({ bot: this, logger: this.log });
         attachTabComplete(this);
 
         this.client = null;
@@ -665,6 +667,7 @@ class Bot extends EventEmitter {
             this.antibot?.destroy();
             this.privateMode?.destroy();
             this.portalGuns?.destroy();
+            this.cars?.destroy();
             this.core?.destroy();
             this.oneShot?.destroy();
             this.clickTokens?.clear();
@@ -817,8 +820,11 @@ class Bot extends EventEmitter {
         for (const key of gone) this.listed.delete(key);
 
         // A player who leaves gives up the portal guns and open portals, the
-        // same as portal clear.
-        for (const [name, uuid] of leaving) this.portalGuns?.left(name, uuid);
+        // same as portal clear, and their car, the same as `car clear`.
+        for (const [name, uuid] of leaving) {
+            this.portalGuns?.left(name, uuid);
+            this.cars?.left(name, uuid);
+        }
 
         if (this.onlinePrimed) {
             for (const name of leaving.keys()) this.joinAnnouncer?.announceLeave(name);
@@ -1503,6 +1509,7 @@ class Bot extends EventEmitter {
         this.cloops?.destroy();
         this.privateMode?.destroy();
         this.portalGuns?.destroy();
+        this.cars?.destroy();
         this.core?.destroy();
         this.oneShot?.destroy();
         this.clickTokens?.destroy();

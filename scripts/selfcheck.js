@@ -8606,32 +8606,87 @@ async function main() {
         record.gun = false;
     });
 
-    await check('car spawns the copied creation at the player with cleaned commands', async () => {
-        const car = require('../src/commands/car');
+    await check('car is built from displays and a horse, then cleared by command and on leave', async () => {
+        const { Cars, tagFor } = require('../src/cars');
+        const { Bot } = require('../src/bot/bot');
         const sent = [];
-        const ctx = {
-            self: '@p',
-            args: [],
-            run: command => (sent.push(command), true),
-            reply: text => (sent.push(`[reply] ${text}`), text)
+        const uuid = '00000000-0000-0000-0000-00000000000c';
+        const bot = {
+            state: 'ready',
+            server: { username: 'VBot' },
+            online: new Map([['steve', { name: 'Steve', uuid }]]),
+            core: { ready: true, run: command => (sent.push(command), true) },
+            client: { version: '1.21.4' },
+            uuidFor: () => uuid,
+            pendingRenames: new Map(),
+            sessionNames: new Map([[uuid, 'Steve']]),
+            renames: new Map(),
+            listed: new Set(['steve']),
+            onlinePrimed: false,
+            forgetRename() {},
+            clearRank() { return false; }
         };
+        const cars = new Cars({ bot, logger: null });
+        bot.cars = cars;
 
-        await car.execute(ctx);
-        assert.strictEqual(sent.filter(line => !line.startsWith('[reply]')).length, 1, 'one command goes out');
-        assert.ok(sent[0].startsWith('execute at @p run summon minecraft:falling_block ~2 ~ ~ {'),
-            'the creation runs at the player who asked');
-        assert.ok(sent[0].includes('Command:"forceload add ~ ~"'), 'the copied chain is there');
-        assert.ok(sent[0].includes('gamerule commandBlockOutput false'), 'the gamerule uses its modern name');
-        assert.ok(!sent[0].includes('command_block_output'), 'the old gamerule name is gone');
-        assert.ok(!sent[0].includes('Command:"/'), 'inner command block commands have no leading slash');
-        assert.ok(sent[0].includes('Tags:[\\"car\\"]'), 'the car horse is tagged');
-        assert.ok(sent[0].length < 32000, 'the command fits one core block');
+        const tag = tagFor('Steve', uuid);
+        assert.match(tag, /^vcar_[a-z0-9]+$/, 'each player gets a safe car tag');
+        const result = cars.spawn('Steve', uuid, '@p');
+        assert.strictEqual(result.ok, true, 'the car spawns');
+        assert.strictEqual(result.tag, tag, 'the tag belongs to the player');
+        assert.strictEqual(sent.filter(command => command.includes('summon minecraft:horse')).length, 1,
+            'one invisible horse is summoned');
+        assert.strictEqual(sent.filter(command => command.includes('summon minecraft:block_display')).length, 17,
+            'all 17 body pieces are summoned');
+        assert.ok(sent.every(command => command.startsWith('execute at @p rotated ~ 0 positioned ^ ^ ^3 run summon ')),
+            'every part appears in front of the player at their height');
+        assert.ok(sent.every(command => command.includes(`Tags:["${tag}"]`)), 'every part carries the owner tag');
+        assert.ok(sent.some(command => command.includes('NoAI:1b') && command.includes('invisibility')
+            && command.includes('minecraft:movement_speed')), 'the invisible horse drives the car');
+        assert.ok(!sent.some(command => /falling_block|command_block|repeating|chain_command/.test(command)),
+            'no falling or command blocks are spawned');
 
         sent.length = 0;
-        const refused = { ...ctx, run: command => (sent.push(command), false) };
-        await car.execute(refused);
-        assert.ok(sent.some(line => line === '[reply] Could not spawn the car; the core is not ready.'),
-            'a refused command says why nothing happened');
+        cars.tick();
+        assert.strictEqual(sent.length, 5, 'one tick sends the five loop commands');
+        assert.ok(sent[0].includes(`@e[type=minecraft:block_display,tag=${tag}]`)
+            && sent[0].includes(`@n[type=minecraft:horse,tag=${tag}]`), 'the displays follow the tagged horse');
+        assert.ok(sent[1].includes('run rotate @s ~ 0'), 'the displays turn with the horse');
+        assert.ok(sent[2].includes('base set 0.4'), 'the speed is restored every tick');
+        assert.ok(sent[3].includes('left:1b') && sent[4].includes('right:1b'), 'left and right keys stop the car');
+        assert.ok(sent.every(command => command.includes(tag)), 'the loop only touches this player car');
+
+        sent.length = 0;
+        Bot.prototype.handlePlayerRemove.call(bot, { players: [{ uuid }] });
+        assert.ok(sent.includes(`kill @e[type=minecraft:horse,tag=${tag}]`), 'leaving kills the car horse');
+        assert.ok(sent.includes(`kill @e[type=minecraft:block_display,tag=${tag}]`), 'leaving kills the car body');
+        assert.strictEqual(cars.has('Steve', uuid), false, 'the car is forgotten on leave');
+        assert.strictEqual(cars.timer, null, 'the loop stops when no car is left');
+
+        sent.length = 0;
+        assert.strictEqual(cars.spawn('Steve', uuid, '@p').ok, true, 'the player can spawn a new car');
+        sent.length = 0;
+        const car = require('../src/commands/car');
+        const replies = [];
+        const ctx = {
+            bot,
+            username: 'Steve',
+            account: 'Steve',
+            uuid,
+            self: '@p',
+            args: ['clear'],
+            reply: text => (replies.push(text), text)
+        };
+        await car.execute(ctx);
+        assert.strictEqual(replies[0], 'Cleared your car.', 'car clear answers');
+        assert.ok(sent.includes(`kill @e[type=minecraft:horse,tag=${tag}]`), 'car clear kills the horse');
+        assert.ok(sent.includes(`kill @e[type=minecraft:block_display,tag=${tag}]`), 'car clear kills the body');
+        assert.strictEqual(cars.has('Steve', uuid), false, 'car clear forgets the car');
+        assert.strictEqual(cars.timer, null, 'car clear stops the loop');
+
+        const repliesAgain = [];
+        await car.execute({ ...ctx, reply: text => (repliesAgain.push(text), text) });
+        assert.strictEqual(repliesAgain[0], 'You have no car.', 'a second clear says there is no car');
     });
 
     store.close();
