@@ -8866,7 +8866,7 @@ async function main() {
         await cars.watch();
         assert.ok(sent.some(command => command.startsWith('summon minecraft:tnt 9.5 64 19.5 {Tags:["' + tag + '_shell"],Motion:[0.5d,0.2d,-0.3d]}')),
             'a nearby trident becomes a TNT shell with the trident motion');
-        assert.ok(sent.some(command => command.includes('run kill @e[type=minecraft:trident,distance=..3,limit=1]')),
+        assert.ok(sent.some(command => command.includes('run kill @e[type=minecraft:trident,distance=..5,limit=1]')),
             'the trident is removed after it becomes a shell');
 
         sent.length = 0;

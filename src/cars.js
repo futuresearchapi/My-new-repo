@@ -396,28 +396,34 @@ class Cars {
     // done at the tank so the bot does not need to know where the tank stands.
     async checkShell(record) {
         if (record.kind !== 'tank') return false;
+        if (record.shellBusy) return false;
         const core = this.bot?.core;
         if (!core || typeof core.runTracked !== 'function') return false;
-        const base = `execute at @e[type=minecraft:horse,tag=${record.tag},limit=1] `
-            + 'run data get entity @e[type=minecraft:trident,distance=..3,limit=1]';
-        const [posOut, motionOut] = await Promise.all([
-            core.runTracked(`${base} Pos`, { delay: 80, timeout: 1200 }).catch(() => null),
-            core.runTracked(`${base} Motion`, { delay: 80, timeout: 1200 }).catch(() => null)
-        ]);
-        const pos = parseTriple(posOut);
-        if (!pos) return false;
-        const motion = parseTriple(motionOut) || { x: 0, y: 0, z: 0 };
-        const shell = `${record.tag}_shell`;
-        const fired = this.run(
-            `summon minecraft:tnt ${number(pos.x)} ${number(pos.y)} ${number(pos.z)} `
-            + `{Tags:["${shell}"],Motion:[${number(motion.x)}d,${number(motion.y)}d,${number(motion.z)}d]}`
-        );
-        if (!fired) return false;
-        this.run(
-            `execute at @e[type=minecraft:horse,tag=${record.tag},limit=1] `
-            + 'run kill @e[type=minecraft:trident,distance=..3,limit=1]'
-        );
-        return true;
+        record.shellBusy = true;
+        try {
+            const base = `execute at @e[type=minecraft:horse,tag=${record.tag},limit=1] `
+                + 'run data get entity @e[type=minecraft:trident,distance=..5,limit=1]';
+            const [posOut, motionOut] = await Promise.all([
+                core.runTracked(`${base} Pos`, { delay: 200, timeout: 2000 }).catch(() => null),
+                core.runTracked(`${base} Motion`, { delay: 200, timeout: 2000 }).catch(() => null)
+            ]);
+            const pos = parseTriple(posOut);
+            if (!pos) return false;
+            const motion = parseTriple(motionOut) || { x: 0, y: 0, z: 0 };
+            const shell = `${record.tag}_shell`;
+            const fired = this.run(
+                `summon minecraft:tnt ${number(pos.x)} ${number(pos.y)} ${number(pos.z)} `
+                + `{Tags:["${shell}"],Motion:[${number(motion.x)}d,${number(motion.y)}d,${number(motion.z)}d]}`
+            );
+            if (!fired) return false;
+            this.run(
+                `execute at @e[type=minecraft:horse,tag=${record.tag},limit=1] `
+                + 'run kill @e[type=minecraft:trident,distance=..5,limit=1]'
+            );
+            return true;
+        } finally {
+            record.shellBusy = false;
+        }
     }
 
     clear(name, uuid = null) {
@@ -462,6 +468,7 @@ class Cars {
             for (const command of this.tickCommands(record)) this.run(command);
             if (record.kind === 'tank' && this.ticks % 2 === 0) {
                 for (const command of this.tankSpeedCommands(record)) this.run(command);
+                this.checkShell(record).catch(error => this.log?.debug?.(`tank shell: ${error.message}`));
             }
         }
         this.ticks += 1;
