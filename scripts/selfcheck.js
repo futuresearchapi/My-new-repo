@@ -8611,6 +8611,7 @@ async function main() {
         const { Bot } = require('../src/bot/bot');
         const sent = [];
         let entityAlive = true;
+        let riding = false;
         const uuid = '00000000-0000-0000-0000-00000000000c';
         const bot = {
             state: 'ready',
@@ -8622,6 +8623,12 @@ async function main() {
                 runTracked: async command => {
                     if (command.includes(' Pos')) return 'Steve has the following entity data: [10.0d, 64.0d, 20.0d]';
                     if (command.includes(' Rotation')) return 'Steve has the following entity data: [90.0f, 0.0f]';
+                    if (command.includes('] Passengers')) {
+                        if (!entityAlive) return 'No entity was found';
+                        return riding
+                            ? 'Steve has the following entity data: [{id:"minecraft:player"}]'
+                            : 'Steve has the following entity data: []';
+                    }
                     if (command.includes('] UUID')) {
                         return entityAlive
                             ? 'Steve has the following entity data: [I;1,2,3,4]'
@@ -8664,18 +8671,23 @@ async function main() {
 
         sent.length = 0;
         cars.tick();
-        assert.strictEqual(sent.length, 1, 'one tick sends one follow command');
+        assert.strictEqual(sent.length, 2, 'one tick sends the follow and level commands');
         assert.strictEqual(sent[0],
             `tp @e[type=minecraft:block_display,tag=${tag}] @n[type=minecraft:horse,tag=${tag}]`,
-            'the displays follow the tagged horse and copy its rotation');
-        assert.ok(!sent[0].includes('execute'), 'the follow command does not use execute');
+            'the displays follow the tagged horse');
+        assert.strictEqual(sent[1],
+            `execute as @e[type=minecraft:block_display,tag=${tag}] rotated as @n[type=minecraft:horse,tag=${tag}] run rotate @s ~ 0`,
+            'the car keeps the horse yaw with pitch 0, so looking up or down does not tilt it');
 
-        // Alive entities: the watch check sends nothing.
+        // Alive and riding: the watch check remembers the rider and sends nothing.
+        cars.stopTimer();
         sent.length = 0;
+        riding = true;
         await cars.watch();
         assert.strictEqual(sent.length, 0, 'a full car is left alone');
+        assert.strictEqual(cars.findRecord('Steve', uuid).riding, true, 'the watch check sees the rider');
 
-        // /de or the entity limit removed the car: the watch loop summons it again.
+        // /de or the entity limit removed the car: summon it again and remount.
         entityAlive = false;
         sent.length = 0;
         await cars.watch();
@@ -8685,7 +8697,23 @@ async function main() {
             'the repair summons the horse again');
         assert.strictEqual(sent.filter(command => command.startsWith('summon minecraft:block_display 7 64 20 ')).length, 17,
             'the repair summons the whole body again');
+        assert.ok(sent.includes(`ride @p mount @e[type=minecraft:horse,tag=${tag},limit=1]`),
+            'the rider is put back on the repaired car');
+        const extraRepair = sent.filter(command => !command.startsWith('kill ') && !command.startsWith('summon '));
+        assert.strictEqual(extraRepair.length, 1, `the repair uses no extra worker commands: ${extraRepair.join(' | ')}`);
         assert.ok(!sent.some(command => /^\/?execute\b/.test(command)), 'the repair does not use execute');
+        entityAlive = true;
+
+        // Alive but not riding: the next repair does not put anyone on the car.
+        riding = false;
+        sent.length = 0;
+        await cars.watch();
+        assert.strictEqual(cars.findRecord('Steve', uuid).riding, false, 'the watch check sees the empty seat');
+        entityAlive = false;
+        sent.length = 0;
+        await cars.watch();
+        assert.strictEqual(sent.some(command => command.startsWith('ride ')), false,
+            'a rider who left the seat is not put back on');
         entityAlive = true;
 
         sent.length = 0;

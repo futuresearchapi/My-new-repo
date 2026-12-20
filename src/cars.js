@@ -16,7 +16,8 @@
 // The watch loop keeps the car alive on a server that removes non-player
 // entities (the /de command) and on a server with a per-chunk entity limit.
 // When the horse or the last body piece goes missing, the car is summoned
-// again in front of the rider.
+// again in front of the rider, and the rider is put back on the horse if they
+// were riding it.
 //
 // No command uses `execute`: the server cancels `execute ... run summon`,
 // `execute ... run tp` and similar. The horse already carries the 0.4 movement
@@ -105,11 +106,13 @@ class Cars {
         ];
     }
 
-    // One plain tp: the display target selector goes to the tagged horse, and
-    // the entity destination copies the horse's rotation.
+    // The displays go to the tagged horse, then take only the horse's yaw with
+    // pitch 0, so looking up or down does not tilt the car. The rotate form of
+    // execute is allowed on the server (it only blocks summon and tp there).
     tickCommands(tag) {
         return [
-            `tp @e[type=minecraft:block_display,tag=${tag}] @n[type=minecraft:horse,tag=${tag}]`
+            `tp @e[type=minecraft:block_display,tag=${tag}] @n[type=minecraft:horse,tag=${tag}]`,
+            `execute as @e[type=minecraft:block_display,tag=${tag}] rotated as @n[type=minecraft:horse,tag=${tag}] run rotate @s ~ 0`
         ];
     }
 
@@ -184,7 +187,8 @@ class Cars {
             selector: selector || target,
             tag,
             lastTag: `${tag}_last`,
-            busy: false
+            busy: false,
+            riding: false
         };
         // Keep the record before summoning: the server may wipe the new
         // entities at once, and the watch loop has to bring them back.
@@ -231,7 +235,7 @@ class Cars {
                 if (record.busy || !this.isOnline(record.name)) continue;
                 const [horseOut, lastOut] = await Promise.all([
                     this.bot.core.runTracked(
-                        `data get entity @e[type=minecraft:horse,tag=${record.tag},limit=1] UUID`,
+                        `data get entity @e[type=minecraft:horse,tag=${record.tag},limit=1] Passengers`,
                         { delay: 80, timeout: 1200 }
                     ),
                     this.bot.core.runTracked(
@@ -241,6 +245,11 @@ class Cars {
                 ]).catch(() => [null, null]);
                 const horse = this.answered(horseOut);
                 const body = this.answered(lastOut);
+                // One query tells both that the horse is there and whether
+                // someone rides it. A missing horse keeps the last state.
+                if (horse === true) {
+                    record.riding = !/\[\s*\]\s*$/.test(String(horseOut || '').trim());
+                }
                 if (horse !== false && body !== false) continue;
 
                 record.busy = true;
@@ -251,7 +260,18 @@ class Cars {
                     const result = await this.summon(
                         record.tag, record.lastTag, record.name, record.selector
                     );
-                    if (!result.ok) this.log?.debug?.(`car repair: ${result.error}`);
+                    if (!result.ok) {
+                        this.log?.debug?.(`car repair: ${result.error}`);
+                    } else if (record.riding) {
+                        // Put the rider back on the new horse after the summon
+                        // commands had a moment to run.
+                        await sleep(150);
+                        const mounted = await this.send(
+                            `ride ${record.selector || record.name} mount `
+                            + `@e[type=minecraft:horse,tag=${record.tag},limit=1]`
+                        );
+                        if (!mounted) this.log?.debug?.('car repair: could not remount the rider');
+                    }
                 } finally {
                     record.busy = false;
                 }
