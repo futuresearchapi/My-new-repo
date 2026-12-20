@@ -2031,22 +2031,39 @@ async function main() {
         const crawl = require('../src/commands/crawl');
         const sent = [];
         const replies = [];
+        const uuid = '00000000-0000-0000-0000-0000000000aa';
         const ctx = {
-            args: ['Steve'],
+            args: [],
             username: 'Alex',
             prefix: 'v\\',
+            uuid,
+            client: { version: '1.21.4' },
+            bot: {
+                client: { version: '1.21.4' },
+                core: {
+                    ready: true,
+                    runTracked: async command => command.includes(' Pos')
+                        ? 'Alex has the following entity data: [1.5d, 64.0d, -2.5d]'
+                        : ''
+                }
+            },
             run: text => (sent.push(text), true),
             reply: text => replies.push(String(text))
         };
 
         await sit.execute(ctx);
-        assert.match(sent[0], /summon minecraft:armor_stand ~ ~-2 ~ .*NoGravity:1b,Invisible:1b,Tags:\["steve_sit"\]/);
-        assert.match(sent[1], /ride Steve mount @e\[type=minecraft:armor_stand,tag=steve_sit/);
+        const seat = sent.find(command => command.startsWith('summon minecraft:interaction '));
+        assert.ok(seat, 'sit summons an interaction entity');
+        assert.match(seat, /summon minecraft:interaction 1\.5 64 -2\.5 \{Tags:\["vsit_alex"\],width:0\.0f,height:0\.0f,NoGravity:1b\}/);
+        assert.ok(sent.some(command => command.includes('ride @p[nbt={UUID:uuid("' + uuid + '")}] mount @e[type=minecraft:interaction,limit=1,tag=vsit_alex]')),
+            'the player rides the tagged interaction using the tellraw uuid selector');
+        assert.ok(!sent.some(command => /\bexecute\b/.test(command)), 'sit never uses execute');
 
-        ctx.args = ['stop', 'Steve'];
+        sent.length = 0;
+        ctx.args = ['stop'];
         await sit.execute(ctx);
-        assert.ok(sent.includes('ride Steve dismount'));
-        assert.ok(sent.some(command => command.includes('kill @e[type=minecraft:armor_stand,tag=steve_sit')));
+        assert.ok(sent.includes('ride @p[nbt={UUID:uuid("' + uuid + '")}] dismount'), 'sit stop dismounts the player');
+        assert.ok(sent.includes('kill @e[type=minecraft:interaction,tag=vsit_alex]'), 'sit stop removes the seat');
 
         sent.length = 0;
         ctx.args = [];
