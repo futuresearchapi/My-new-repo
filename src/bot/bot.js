@@ -37,6 +37,7 @@ const { Antibot } = require('../antibot');
 const { PrivateMode } = require('../private');
 const { PortalGuns } = require('../portals');
 const { Cars } = require('../cars');
+const { Orbital } = require('../orbital');
 const { attachTabComplete } = require('../tabcomplete');
 const { randomName } = require('../config');
 
@@ -170,6 +171,7 @@ class Bot extends EventEmitter {
         });
         this.portalGuns = new PortalGuns({ bot: this, logger: this.log });
         this.cars = new Cars({ bot: this, logger: this.log });
+        this.orbital = new Orbital({ bot: this, logger: this.log });
         attachTabComplete(this);
 
         this.client = null;
@@ -668,6 +670,7 @@ class Bot extends EventEmitter {
             this.privateMode?.destroy();
             this.portalGuns?.destroy();
             this.cars?.destroy();
+            this.orbital?.destroy();
             this.core?.destroy();
             this.oneShot?.destroy();
             this.clickTokens?.clear();
@@ -716,6 +719,7 @@ class Bot extends EventEmitter {
         if (!chat.verified && this.noteUsernameChange(chat.line)) return;
         if (!chat.verified && this.privateMode?.noteLine(chat.line)) return;
         if (!chat.verified && this.portalGuns?.noteLine(chat.line)) return;
+        if (!chat.verified && this.orbital?.noteLine(chat.line)) return;
 
         // A button was clicked: the matching /random line names the clicker and
         // the action, and never needs to be dispatched as a command.
@@ -824,6 +828,7 @@ class Bot extends EventEmitter {
         for (const [name, uuid] of leaving) {
             this.portalGuns?.left(name, uuid);
             this.cars?.left(name, uuid);
+            this.orbital?.left(name, uuid);
         }
 
         if (this.onlinePrimed) {
@@ -1510,6 +1515,7 @@ class Bot extends EventEmitter {
         this.privateMode?.destroy();
         this.portalGuns?.destroy();
         this.cars?.destroy();
+        this.orbital?.destroy();
         this.core?.destroy();
         this.oneShot?.destroy();
         this.clickTokens?.destroy();
