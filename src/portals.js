@@ -22,8 +22,7 @@ const PROBE_STEP = 0.9;
 const PROBE_BATCH = 15;
 const TRIGGER_MS = 120;
 const TELEPORT_MS = 140;
-const AMBIENT_MS = 50;
-const CIRCLE_MS = 400;
+const AMBIENT_MS = 700;
 const RESET_MS = 150;
 const SHOT_COOLDOWN_MS = 350;
 const HALF_W = 0.45;
@@ -33,16 +32,20 @@ const DEPTH = 0.3;
 // Both guns use the vanilla spyglass model, a hand-held device that fits a
 // portal gun better than the stick items they are built on.
 const GUN_MODEL = 'minecraft:spyglass';
-// Portal visuals follow the linked portal gun example: two fixed dust colors,
-// scale 2 dust, a 0.2 x 0.4 x 0.2 spread, and 300 particles per tick. Floor
-// and ceiling portals keep a 12-point circle that fits inside one block.
-const PORTAL_DUST = ['0.2,0.2,1', '1,0.5,0.1'];
-const GLOW_SCALE = 2;
-const GLOW_COUNT = 300;
-const GLOW_SPREAD = { x: 0.2, y: 0.4, z: 0.2 };
+// Each portal is a 12-point ring with a darker particle fill inside. The
+// ring uses the bright example dust colors, and the fill uses a darker shade
+// so the outline and the inside stay apart.
+const PORTAL_COLORS = [
+    { outline: '0.2,0.2,1', fill: '0.04,0.04,0.45' },
+    { outline: '1,0.5,0.1', fill: '0.5,0.18,0.02' }
+];
+const DUST_SCALE = 2;
+const OUTLINE_POINTS = 12;
+const OUTLINE_COUNT = 8;
+const FILL_COUNT = 80;
+const FILL_INSET = 0.85;
+const FILL_DEPTH = 0.03;
 const ZERO_SPREAD = { x: 0, y: 0, z: 0 };
-const CIRCLE_POINTS = 12;
-const CIRCLE_COUNT = 8;
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const clean = value => stripColors(String(value || '')).trim();
@@ -184,7 +187,7 @@ function rayBoxHit(eye, dir, block) {
     return { normal, hit: pointAt(eye, dir, near), distance: near };
 }
 
-function particleCommand(dustColor, point, count = GLOW_COUNT, scale = GLOW_SCALE, spread = GLOW_SPREAD) {
+function particleCommand(dustColor, point, count = OUTLINE_COUNT, scale = DUST_SCALE, spread = ZERO_SPREAD) {
     const total = Math.min(300, Math.max(1, Math.round(count)));
     return `particle minecraft:dust{color:[${dustColor}],scale:${scale}} `
         + `${number(point.x)} ${number(point.y)} ${number(point.z)} `
@@ -206,7 +209,6 @@ class PortalGuns {
         this.timers = [];
         this.lastReset = { 0: 0, 1: 0 };
         this.shotAt = new Map();
-        this.circleAt = new Map();
         this.chunkData = null;
         this.objectivesReady = false;
         this.animations = new Map();
@@ -487,7 +489,6 @@ class PortalGuns {
         this.objectivesReady = false;
         this.animations.clear();
         this.shotAt.clear();
-        this.circleAt.clear();
         this.client = null;
     }
 
@@ -791,23 +792,32 @@ class PortalGuns {
         return record;
     }
 
-    portalDust(portal) {
-        return PORTAL_DUST[portal.slot] || PORTAL_DUST[0];
+    portalPalette(portal) {
+        return PORTAL_COLORS[portal.slot] || PORTAL_COLORS[0];
     }
 
-    // Wall portals use the exact dust cloud from the linked example: scale 2,
-    // a 0.2 0.4 0.2 spread, and 300 particles per tick.
-    portalGlow(portal, count = GLOW_COUNT) {
-        return particleCommand(this.portalDust(portal), portal.center, count, GLOW_SCALE, GLOW_SPREAD);
+    // A dense darker cloud inside the ring. The spread follows the portal
+    // plane so wall portals fill their tall oval and floor or ceiling portals
+    // fill a one block circle.
+    portalFill(portal, count = FILL_COUNT) {
+        const { basis, normal } = portal;
+        const halfW = basis.halfW * FILL_INSET;
+        const halfH = basis.halfH * FILL_INSET;
+        const spread = {
+            x: Math.abs(basis.right.x) * halfW + Math.abs(basis.up.x) * halfH + Math.abs(normal.x) * FILL_DEPTH,
+            y: Math.abs(basis.right.y) * halfW + Math.abs(basis.up.y) * halfH + Math.abs(normal.y) * FILL_DEPTH,
+            z: Math.abs(basis.right.z) * halfW + Math.abs(basis.up.z) * halfH + Math.abs(normal.z) * FILL_DEPTH
+        };
+        return particleCommand(this.portalPalette(portal).fill, portal.center, count, DUST_SCALE, spread);
     }
 
-    // Floor and ceiling portals stay a one block circle: 12 points around the
-    // portal centre, using the same dust color and scale as the example.
-    portalCircle(portal, count = CIRCLE_COUNT) {
+    // 12 dust points around the portal edge. Walls get the tall oval inside
+    // their two block box; floor and ceiling portals stay inside one block.
+    portalOutline(portal, count = OUTLINE_COUNT) {
         const commands = [];
-        const dust = this.portalDust(portal);
-        for (let i = 0; i < CIRCLE_POINTS; i++) {
-            const angle = (Math.PI * 2 * i) / CIRCLE_POINTS;
+        const dust = this.portalPalette(portal).outline;
+        for (let i = 0; i < OUTLINE_POINTS; i++) {
+            const angle = (Math.PI * 2 * i) / OUTLINE_POINTS;
             const right = Math.cos(angle) * portal.basis.halfW;
             const up = Math.sin(angle) * portal.basis.halfH;
             const point = {
@@ -815,21 +825,20 @@ class PortalGuns {
                 y: portal.center.y + portal.basis.right.y * right + portal.basis.up.y * up,
                 z: portal.center.z + portal.basis.right.z * right + portal.basis.up.z * up
             };
-            commands.push(particleCommand(dust, point, count, GLOW_SCALE, ZERO_SPREAD));
+            commands.push(particleCommand(dust, point, count, DUST_SCALE, ZERO_SPREAD));
         }
         return commands;
     }
 
     portalVisuals(portal) {
-        if (portal.normal && portal.normal.y !== 0) return this.portalCircle(portal);
-        return [this.portalGlow(portal)];
+        return [this.portalFill(portal), ...this.portalOutline(portal)];
     }
 
     openingVisuals(portal) {
-        return [{
-            command: soundCommand('minecraft:block.end_portal.spawn', portal.center, 0.3, 1, 0.3),
-            wait: 14
-        }];
+        return [
+            { command: soundCommand('minecraft:block.end_portal.spawn', portal.center, 0.3, 1, 0.3), wait: 14 },
+            ...this.portalVisuals(portal)
+        ];
     }
 
     async shoot(name, slot) {
@@ -878,7 +887,7 @@ class PortalGuns {
         }
 
         const record = this.playerRecord(name, entry);
-        const color = PORTAL_DUST[slot] || PORTAL_DUST[0];
+        const color = (PORTAL_COLORS[slot] || PORTAL_COLORS[0]).outline;
         const portalKey = `${record.key}:${slot}`;
         let portal = null;
         if (hit) {
@@ -901,7 +910,7 @@ class PortalGuns {
                 y: eye.y + (end.y - eye.y) * t,
                 z: eye.z + (end.z - eye.z) * t
             };
-            visuals.push(particleCommand(color, point, 2, GLOW_SCALE, ZERO_SPREAD));
+            visuals.push(particleCommand(color, point, 2, DUST_SCALE, ZERO_SPREAD));
         }
         if (portal) visuals.push(...this.openingVisuals(portal));
         this.enqueueVisual(visuals, portalKey, true);
@@ -911,7 +920,7 @@ class PortalGuns {
         const { box } = portal;
         const exit = destination.exit;
         // The selector box spans x..x+dx+1, so subtract one from each span.
-        const selector = `@a[x=${number(box.minX)},y=${number(box.minY)},z=${number(box.minZ)},`
+        const selector = `@e[x=${number(box.minX)},y=${number(box.minY)},z=${number(box.minZ)},`
             + `dx=${number(box.maxX - box.minX - 1)},dy=${number(box.maxY - box.minY - 1)},`
             + `dz=${number(box.maxZ - box.minZ - 1)}]`;
         const place = `${number(exit.x)} ${number(exit.y)} ${number(exit.z)}`;
@@ -925,7 +934,7 @@ class PortalGuns {
         for (const record of this.players.values()) {
             const [first, second] = record.portals;
             if (!first || !second) continue;
-            // Entering one portal puts the player at the partner's exit.
+            // Entering one portal puts the entity at the partner's exit.
             this.run(this.tpCommand(first, second));
             this.run(this.tpCommand(second, first));
         }
@@ -934,16 +943,11 @@ class PortalGuns {
     ambientPoll() {
         if (this.bot?.state !== 'ready' || this.bot?.core?.ready !== true) return;
         if (!this.hasGunHolder() || !this.hasAnyPortal()) return;
-        const now = Date.now();
         for (const record of this.players.values()) {
             for (const portal of record.portals) {
                 if (!portal) continue;
                 const key = `${record.key}:${portal.slot}`;
                 if (this.visualPending(key)) continue;
-                if (portal.normal && portal.normal.y !== 0) {
-                    if (now - (this.circleAt.get(key) || 0) < CIRCLE_MS) continue;
-                    this.circleAt.set(key, now);
-                }
                 this.enqueueVisual(this.portalVisuals(portal), key);
             }
         }
@@ -994,8 +998,6 @@ class PortalGuns {
         this.animations.delete(`${record.key}:1`);
         this.dropVisual(`${record.key}:0`);
         this.dropVisual(`${record.key}:1`);
-        this.circleAt.delete(`${record.key}:0`);
-        this.circleAt.delete(`${record.key}:1`);
         return hadGun || Boolean(target);
     }
 
