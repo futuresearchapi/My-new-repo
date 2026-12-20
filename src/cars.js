@@ -26,7 +26,7 @@
 const playerdata = require('./playerdata');
 
 const CAR_TICK_MS = 100;
-const CAR_CHECK_EVERY = 5;
+const CAR_CHECK_EVERY = 3;
 
 // The car body pieces, exactly as in the copied creation. Each piece is the NBT
 // after `summon block_display ~ ~1 ~ {`; the spawn adds the owner tag.
@@ -320,13 +320,27 @@ class Cars {
         return false;
     }
 
-    // true: the entity answered, false: the server said it is gone, null: no
-    // clear answer yet so nothing should be touched.
-    answered(output) {
+    // true: the entity data came back, false: it did not, null: no answer at
+    // all yet so nothing should be touched.
+    hasData(output) {
         const text = String(output || '').trim();
         if (!text) return null;
-        if (/no entity|no player|not found|error/i.test(text)) return false;
-        return true;
+        return /entity data:/i.test(text);
+    }
+
+    // One Passengers answer tells if the horse exists and if someone rides it.
+    // "Found no elements matching Passengers" is a horse with an empty seat;
+    // any other failed data answer means the horse was not found.
+    horseState(output) {
+        const text = String(output || '').trim();
+        if (!text) return { exists: null, riding: null };
+        if (/entity data:/i.test(text)) {
+            return { exists: true, riding: !/\[\s*\]\s*$/.test(text) };
+        }
+        if (/found no elements|no elements matching|does not have|no data at that path|path/i.test(text)) {
+            return { exists: true, riding: false };
+        }
+        return { exists: false, riding: null };
     }
 
     // Brings the car back when /de or the entity limits removed it.
@@ -349,14 +363,12 @@ class Cars {
                         { delay: 80, timeout: 1200 }
                     )
                 ]).catch(() => [null, null]);
-                const horse = this.answered(horseOut);
-                const body = this.answered(lastOut);
-                // One query tells both that the horse is there and whether
-                // someone rides it. A missing horse keeps the last state.
-                if (horse === true) {
-                    record.riding = !/\[\s*\]\s*$/.test(String(horseOut || '').trim());
-                }
-                if (horse !== false && body !== false) {
+                const horse = this.horseState(horseOut);
+                const body = this.hasData(lastOut);
+                // A missing horse keeps the last riding state, so a rider put
+                // off by /de is put back on the new horse after the repair.
+                if (horse.exists === true) record.riding = horse.riding;
+                if (horse.exists !== false && body !== false) {
                     if (record.kind === 'tank') await this.checkShell(record);
                     continue;
                 }
