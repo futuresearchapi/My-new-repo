@@ -26,7 +26,7 @@
 const playerdata = require('./playerdata');
 
 const CAR_TICK_MS = 100;
-const CAR_CHECK_EVERY = 3;
+const CAR_CHECK_EVERY = 5;
 
 // The car body pieces, exactly as in the copied creation. Each piece is the NBT
 // after `summon block_display ~ ~1 ~ {`; the spawn adds the owner tag.
@@ -52,66 +52,9 @@ const DISPLAY_PARTS = [
 
 const HORSE_BODY = "NoAI:1b,equipment:{saddle:{id:saddle}},attributes:[{id:\"minecraft:movement_speed\",base:0.4},{id:\"minecraft:max_health\",base:60},{id:\"minecraft:jump_strength\",base:0}],active_effects:[{id:invisibility,duration:-1,show_particles:0b}],Silent:1b,DeathLootTable:\"minecraft:empty\"";
 
-// The tank model from Command-Casual's tank.txt: 21 hull and track pieces, plus
-// one gun barrel that follows the rider when they are seated. The gun barrel
-// carries a 1.5 block upward translation so it sits at the rider's eye height
-// when the plain tp command puts it at the rider.
-const TANK_PARTS = [
-    "transformation:{left_rotation:[0f,0f,0f,1f],right_rotation:[0f,0f,0f,1f],scale:[3f,1f,3f],translation:[-1.5f,0f,-1.5f]},block_state:{id:green_terracotta}",
-    "transformation:{left_rotation:[0f,0f,0f,1f],right_rotation:[0f,0f,0f,1f],scale:[3f,1f,5f],translation:[-1.5f,1f,-2.5f]},block_state:{id:green_terracotta}",
-    "transformation:{left_rotation:[0f,0f,0f,1f],right_rotation:[0f,0f,0f,1f],scale:[3f,2f,4f],translation:[-1.5f,2f,-2.5f]},block_state:{id:green_terracotta}",
-    "transformation:{left_rotation:[0f,0f,0f,1f],right_rotation:[0f,0f,0f,1f],scale:[1f,1f,5f],translation:[-2.5f,1f,-2.5f]},block_state:{id:polished_deepslate_slab,properties:{type:\"top\"}}",
-    "transformation:{left_rotation:[0f,0f,0f,1f],right_rotation:[0f,0f,0f,1f],scale:[1f,1f,5f],translation:[1.5f,1f,-2.5f]},block_state:{id:polished_deepslate_slab,properties:{type:\"top\"}}",
-    "transformation:{left_rotation:[0f,0f,0f,1f],right_rotation:[0f,0f,0f,1f],scale:[1f,1f,5f],translation:[1.5f,0f,-2.5f]},block_state:{id:polished_deepslate_slab,properties:{type:\"bottom\"}}",
-    "transformation:{left_rotation:[0f,0f,0f,1f],right_rotation:[0f,0f,0f,1f],scale:[1f,1f,5f],translation:[-2.5f,0f,-2.5f]},block_state:{id:polished_deepslate_slab,properties:{type:\"bottom\"}}",
-    "transformation:{left_rotation:[0f,0f,0f,1f],right_rotation:[0f,0f,0f,1f],scale:[1f,1f,1f],translation:[1.5f,0f,2.5f]},block_state:{id:polished_deepslate_stairs,properties:{half:\"top\"}}",
-    "transformation:{left_rotation:[0f,0f,0f,1f],right_rotation:[0f,0f,0f,1f],scale:[1f,1f,1f],translation:[-2.5f,0f,2.5f]},block_state:{id:polished_deepslate_stairs,properties:{half:\"top\"}}",
-    "transformation:{left_rotation:[0f,0f,0f,1f],right_rotation:[0f,0f,0f,1f],scale:[1f,1f,1f],translation:[-2.5f,1f,2.5f]},block_state:{id:polished_deepslate_stairs}",
-    "transformation:{left_rotation:[0f,0f,0f,1f],right_rotation:[0f,0f,0f,1f],scale:[1f,1f,1f],translation:[1.5f,1f,2.5f]},block_state:{id:polished_deepslate_stairs}",
-    "transformation:{left_rotation:[0f,0f,0f,1f],right_rotation:[0f,0f,0f,1f],scale:[1f,1f,1f],translation:[1.5f,1f,-3.5f]},block_state:{id:polished_deepslate_stairs,properties:{facing:\"south\"}}",
-    "transformation:{left_rotation:[0f,0f,0f,1f],right_rotation:[0f,0f,0f,1f],scale:[1f,1f,1f],translation:[-2.5f,1f,-3.5f]},block_state:{id:polished_deepslate_stairs,properties:{facing:\"south\"}}",
-    "transformation:{left_rotation:[0f,0f,0f,1f],right_rotation:[0f,0f,0f,1f],scale:[1f,1f,1f],translation:[-2.5f,0f,-3.5f]},block_state:{id:polished_deepslate_stairs,properties:{facing:\"south\",half:\"top\"}}",
-    "transformation:{left_rotation:[0f,0f,0f,1f],right_rotation:[0f,0f,0f,1f],scale:[1f,1f,1f],translation:[1.5f,0f,-3.5f]},block_state:{id:polished_deepslate_stairs,properties:{facing:\"south\",half:\"top\"}}",
-    "transformation:{left_rotation:[0f,0f,0f,1f],right_rotation:[0f,0f,0f,1f],scale:[1f,1f,1f],translation:[1.5f,0.5f,-2.5f]},block_state:{id:chiseled_polished_blackstone}",
-    "transformation:{left_rotation:[0f,0f,0f,1f],right_rotation:[0f,0f,0f,1f],scale:[1f,1f,1f],translation:[1.5f,0.5f,1.5f]},block_state:{id:chiseled_polished_blackstone}",
-    "transformation:{left_rotation:[0f,0f,0f,1f],right_rotation:[0f,0f,0f,1f],scale:[1f,1f,1f],translation:[1.5f,0.5f,-0.5f]},block_state:{id:chiseled_polished_blackstone}",
-    "transformation:{left_rotation:[0f,0f,0f,1f],right_rotation:[0f,0f,0f,1f],scale:[1f,1f,1f],translation:[-2.5f,0.5f,-0.5f]},block_state:{id:chiseled_polished_blackstone}",
-    "transformation:{left_rotation:[0f,0f,0f,1f],right_rotation:[0f,0f,0f,1f],scale:[1f,1f,1f],translation:[-2.5f,0.5f,-2.5f]},block_state:{id:chiseled_polished_blackstone}",
-    "transformation:{left_rotation:[0f,0f,0f,1f],right_rotation:[0f,0f,0f,1f],scale:[1f,1f,1f],translation:[-2.5f,0.5f,1.5f]},block_state:{id:chiseled_polished_blackstone}"
-];
-
-const TANK_GUN = "transformation:{left_rotation:[0f,0f,0f,1f],right_rotation:[0f,0f,0f,1f],scale:[1f,1f,6f],translation:[-0.5f,1.5f,-0.5f]},block_state:{id:polished_deepslate}";
-
-const TANK_HORSE_BODY = "NoAI:1b,equipment:{saddle:{id:\"minecraft:saddle\",count:1,components:{\"minecraft:equippable\":{slot:\"saddle\",asset_id:\"empty\"}}}},attributes:[{id:\"minecraft:movement_speed\",base:0.05},{id:\"minecraft:max_health\",base:100},{id:\"minecraft:jump_strength\",base:0},{id:\"minecraft:step_height\",base:2}],active_effects:[{id:invisibility,duration:-1,show_particles:0b}],Silent:1b,DeathLootTable:\"minecraft:empty\"";
-
-// The Mario car is a normal car with a different, red and blue kart body.
-const MARIO_PARTS = [
-    "transformation:{left_rotation:[0f,0f,0f,1f],right_rotation:[0f,0f,0f,1f],scale:[3f,1f,5f],translation:[-1.5f,1f,-2.5f]},block_state:{id:red_concrete}",
-    "transformation:{left_rotation:[0f,0f,0f,1f],right_rotation:[0f,0f,0f,1f],scale:[3f,0.5f,5f],translation:[-1.5f,0.5f,-2.5f]},block_state:{id:blue_concrete}",
-    "transformation:{left_rotation:[0f,0f,0f,1f],right_rotation:[0f,0f,0f,1f],scale:[1f,1f,1f],translation:[-1.7f,0f,-1.7f]},block_state:{id:black_concrete}",
-    "transformation:{left_rotation:[0f,0f,0f,1f],right_rotation:[0f,0f,0f,1f],scale:[1f,1f,1f],translation:[0.7f,0f,-1.7f]},block_state:{id:black_concrete}",
-    "transformation:{left_rotation:[0f,0f,0f,1f],right_rotation:[0f,0f,0f,1f],scale:[1f,1f,1f],translation:[0.7f,0f,1.7f]},block_state:{id:black_concrete}",
-    "transformation:{left_rotation:[0f,0f,0f,1f],right_rotation:[0f,0f,0f,1f],scale:[1f,1f,1f],translation:[-1.7f,0f,1.7f]},block_state:{id:black_concrete}",
-    "transformation:{left_rotation:[0f,0f,0f,1f],right_rotation:[0f,0f,0f,1f],scale:[2.4f,1f,1.2f],translation:[-1.2f,1.4f,0.2f]},block_state:{id:blue_concrete}",
-    "transformation:{left_rotation:[0f,0f,0f,1f],right_rotation:[0f,0f,0f,1f],scale:[1f,0.4f,1.8f],translation:[-0.5f,2f,-0.9f]},block_state:{id:white_concrete}",
-    "transformation:{left_rotation:[0f,0f,0f,1f],right_rotation:[0f,0f,0f,1f],scale:[0.2f,0.8f,0.2f],translation:[0f,1.6f,-3f]},block_state:{id:yellow_concrete}",
-    "transformation:{left_rotation:[0f,0f,0f,1f],right_rotation:[0f,0f,0f,1f],scale:[1.6f,0.2f,0.8f],translation:[-0.8f,2f,-2.7f]},block_state:{id:red_concrete}",
-    "transformation:{left_rotation:[0f,0f,0f,1f],right_rotation:[0f,0f,0f,1f],scale:[0.3f,0.5f,0.3f],translation:[-1.2f,2.2f,-2.7f]},block_state:{id:black_concrete}",
-    "transformation:{left_rotation:[0f,0f,0f,1f],right_rotation:[0f,0f,0f,1f],scale:[0.3f,0.5f,0.3f],translation:[0.9f,2.2f,-2.7f]},block_state:{id:black_concrete}"
-];
-
-const MARIO_HORSE_BODY = "NoAI:1b,equipment:{saddle:{id:saddle}},attributes:[{id:\"minecraft:movement_speed\",base:0.45},{id:\"minecraft:max_health\",base:60},{id:\"minecraft:jump_strength\",base:0}],active_effects:[{id:invisibility,duration:-1,show_particles:0b}],Silent:1b,DeathLootTable:\"minecraft:empty\"";
-
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const lower = value => String(value || '').trim().toLowerCase();
 const number = value => Number(Number(value).toFixed(3));
-const TRIPLE = /\[\s*(-?[\d.]+)[dDfF]?\s*,\s*(-?[\d.]+)[dDfF]?\s*,\s*(-?[\d.]+)[dDfF]?\s*\]/;
-
-function parseTriple(output) {
-    const match = TRIPLE.exec(String(output || ''));
-    if (!match) return null;
-    return { x: Number(match[1]), y: Number(match[2]), z: Number(match[3]) };
-}
 
 // A safe scoreboard tag that belongs to one player only.
 function tagFor(name, uuid = null) {
@@ -124,14 +67,13 @@ function tagFor(name, uuid = null) {
 }
 
 function displaySummon(tag, body, x, y, z, extraTag = null) {
-    const extra = Array.isArray(extraTag) ? extraTag : (extraTag ? [extraTag] : []);
-    const tags = [tag, ...extra].map(value => `"${value}"`).join(',');
+    const tags = extraTag ? `"${tag}","${extraTag}"` : `"${tag}"`;
     return `summon minecraft:block_display ${number(x)} ${number(y)} ${number(z)} {Tags:[${tags}],${body}}`;
 }
 
-function horseSummon(tag, x, y, z, yaw = 0, body = HORSE_BODY) {
+function horseSummon(tag, x, y, z, yaw = 0) {
     return `summon minecraft:horse ${number(x)} ${number(y)} ${number(z)} `
-        + `{Tags:["${tag}"],Rotation:[${number(yaw)}f,0f],${body}}`;
+        + `{Tags:["${tag}"],Rotation:[${number(yaw)}f,0f],${HORSE_BODY}}`;
 }
 
 class Cars {
@@ -154,26 +96,7 @@ class Cars {
     // Direct summon commands at the computed spot. No execute. The last body
     // piece carries a second tag so the watch loop can tell a full car from a
     // spawn cut short by the chunk entity limit.
-    spawnCommands(tag, lastTag, x, y, z, yaw = 0, record = null) {
-        if (record?.kind === 'tank') {
-            return [
-                horseSummon(tag, x, y, z, yaw, TANK_HORSE_BODY),
-                ...TANK_PARTS.map((body, index) => displaySummon(
-                    tag, body, x, y, z,
-                    [record.bodyTag, ...(index === TANK_PARTS.length - 1 ? [lastTag] : [])]
-                )),
-                displaySummon(tag, TANK_GUN, x, y, z, record.gunTag)
-            ];
-        }
-        if (record?.kind === 'mario') {
-            return [
-                horseSummon(tag, x, y, z, yaw, MARIO_HORSE_BODY),
-                ...MARIO_PARTS.map((body, index) => displaySummon(
-                    tag, body, x, y, z,
-                    index === MARIO_PARTS.length - 1 ? lastTag : null
-                ))
-            ];
-        }
+    spawnCommands(tag, lastTag, x, y, z, yaw = 0) {
         return [
             horseSummon(tag, x, y, z, yaw),
             ...DISPLAY_PARTS.map((body, index) => displaySummon(
@@ -186,34 +109,10 @@ class Cars {
     // The displays go to the tagged horse, then take only the horse's yaw with
     // pitch 0, so looking up or down does not tilt the car. The rotate form of
     // execute is allowed on the server (it only blocks summon and tp there).
-    tickCommands(record) {
-        const tag = typeof record === 'string' ? record : record.tag;
-        if (typeof record === 'object' && record?.kind === 'tank') {
-            const selector = JSON.stringify(record.name);
-            return [
-                `tp @e[type=minecraft:block_display,tag=${record.bodyTag}] @n[type=minecraft:horse,tag=${tag}]`,
-                `execute as @e[type=minecraft:block_display,tag=${record.bodyTag}] rotated as @n[type=minecraft:horse,tag=${tag}] run rotate @s ~ 0`,
-                `tp @e[type=minecraft:block_display,tag=${record.gunTag}] @n[type=minecraft:horse,tag=${tag}]`,
-                `execute as @e[type=minecraft:block_display,tag=${record.gunTag}] rotated as @n[type=minecraft:horse,tag=${tag}] run rotate @s ~ 0`,
-                `tp @e[type=minecraft:block_display,tag=${record.gunTag}] @a[name=${selector},nbt={RootVehicle:{Entity:{id:"minecraft:horse"}}}]`
-            ];
-        }
+    tickCommands(tag) {
         return [
             `tp @e[type=minecraft:block_display,tag=${tag}] @n[type=minecraft:horse,tag=${tag}]`,
             `execute as @e[type=minecraft:block_display,tag=${tag}] rotated as @n[type=minecraft:horse,tag=${tag}] run rotate @s ~ 0`
-        ];
-    }
-
-    // The tank drives slowly unless the rider is near. Holding left or right
-    // stops the horse, the same as the copied tank creation.
-    tankSpeedCommands(record) {
-        const tag = record.tag;
-        const predicate = input => `{entity:"this",predicate:{"minecraft:type_specific/player":{input:{${input}:1b}}},type:"minecraft:entity_properties"}`;
-        const target = `@n[type=minecraft:horse,tag=${tag},distance=..1]`;
-        return [
-            `execute as @a at @s run attribute ${target} minecraft:movement_speed base set 0.05`,
-            `execute as @a at @s if predicate ${predicate('left')} run attribute ${target} minecraft:movement_speed base set 0`,
-            `execute as @a at @s if predicate ${predicate('right')} run attribute ${target} minecraft:movement_speed base set 0`
         ];
     }
 
@@ -248,7 +147,7 @@ class Cars {
     }
 
     // Reads where the owner stands and summons a full car there.
-    async summon(tag, lastTag, name, selector, record = null) {
+    async summon(tag, lastTag, name, selector) {
         const ctx = { bot: this.bot, username: name };
         const address = selector || name;
         const [pos, rot] = await Promise.all([
@@ -265,14 +164,14 @@ class Cars {
         const z = pos.z + Math.cos(rad) * 3;
         const y = pos.y;
 
-        const commands = this.spawnCommands(tag, lastTag, x, y, z, yaw, record);
+        const commands = this.spawnCommands(tag, lastTag, x, y, z, yaw);
         for (const command of commands) {
             if (!(await this.send(command))) return { ok: true, pending: true };
         }
         return { ok: true };
     }
 
-    async spawn(name, uuid = null, selector = null, kind = 'car') {
+    async spawn(name, uuid = null, selector = null) {
         if (this.bot?.core?.ready !== true) return { ok: false, error: 'The bot is not ready yet.' };
         const entry = this.playerEntry(name, uuid);
         const target = entry?.name || String(name || '').trim();
@@ -288,20 +187,15 @@ class Cars {
             selector: selector || target,
             tag,
             lastTag: `${tag}_last`,
-            kind: kind === 'tank' || kind === 'mario' ? kind : 'car',
             busy: false,
             riding: false
         };
-        if (record.kind === 'tank') {
-            record.bodyTag = `${tag}_body`;
-            record.gunTag = `${tag}_gun`;
-        }
         // Keep the record before summoning: the server may wipe the new
         // entities at once, and the watch loop has to bring them back.
         this.players.set(record.key, record);
         this.ensureTimer();
 
-        const result = await this.summon(record.tag, record.lastTag, record.name, record.selector, record);
+        const result = await this.summon(record.tag, record.lastTag, record.name, record.selector);
         if (!result.ok) {
             this.clear(target, uuid);
             return result;
@@ -320,27 +214,13 @@ class Cars {
         return false;
     }
 
-    // true: the entity data came back, false: it did not, null: no answer at
-    // all yet so nothing should be touched.
-    hasData(output) {
+    // true: the entity answered, false: the server said it is gone, null: no
+    // clear answer yet so nothing should be touched.
+    answered(output) {
         const text = String(output || '').trim();
         if (!text) return null;
-        return /entity data:/i.test(text);
-    }
-
-    // One Passengers answer tells if the horse exists and if someone rides it.
-    // "Found no elements matching Passengers" is a horse with an empty seat;
-    // any other failed data answer means the horse was not found.
-    horseState(output) {
-        const text = String(output || '').trim();
-        if (!text) return { exists: null, riding: null };
-        if (/entity data:/i.test(text)) {
-            return { exists: true, riding: !/\[\s*\]\s*$/.test(text) };
-        }
-        if (/found no elements|no elements matching|does not have|no data at that path|path/i.test(text)) {
-            return { exists: true, riding: false };
-        }
-        return { exists: false, riding: null };
+        if (/no entity|no player|not found|error/i.test(text)) return false;
+        return true;
     }
 
     // Brings the car back when /de or the entity limits removed it.
@@ -363,15 +243,14 @@ class Cars {
                         { delay: 80, timeout: 1200 }
                     )
                 ]).catch(() => [null, null]);
-                const horse = this.horseState(horseOut);
-                const body = this.hasData(lastOut);
-                // A missing horse keeps the last riding state, so a rider put
-                // off by /de is put back on the new horse after the repair.
-                if (horse.exists === true) record.riding = horse.riding;
-                if (horse.exists !== false && body !== false) {
-                    if (record.kind === 'tank') await this.checkShell(record);
-                    continue;
+                const horse = this.answered(horseOut);
+                const body = this.answered(lastOut);
+                // One query tells both that the horse is there and whether
+                // someone rides it. A missing horse keeps the last state.
+                if (horse === true) {
+                    record.riding = !/\[\s*\]\s*$/.test(String(horseOut || '').trim());
                 }
+                if (horse !== false && body !== false) continue;
 
                 record.busy = true;
                 try {
@@ -379,7 +258,7 @@ class Cars {
                     this.run(`kill @e[type=minecraft:horse,tag=${record.tag}]`);
                     this.run(`kill @e[type=minecraft:block_display,tag=${record.tag}]`);
                     const result = await this.summon(
-                        record.tag, record.lastTag, record.name, record.selector, record
+                        record.tag, record.lastTag, record.name, record.selector
                     );
                     if (!result.ok) {
                         this.log?.debug?.(`car repair: ${result.error}`);
@@ -402,41 +281,11 @@ class Cars {
         }
     }
 
-    // A trident that lands near the tank becomes a TNT shell that keeps the
-    // trident's motion, the same as the copied creation. The trident lookup is
-    // done at the tank so the bot does not need to know where the tank stands.
-    async checkShell(record) {
-        if (record.kind !== 'tank') return false;
-        const core = this.bot?.core;
-        if (!core || typeof core.runTracked !== 'function') return false;
-        const base = `execute at @e[type=minecraft:horse,tag=${record.tag},limit=1] `
-            + 'run data get entity @e[type=minecraft:trident,distance=..3,limit=1]';
-        const [posOut, motionOut] = await Promise.all([
-            core.runTracked(`${base} Pos`, { delay: 80, timeout: 1200 }).catch(() => null),
-            core.runTracked(`${base} Motion`, { delay: 80, timeout: 1200 }).catch(() => null)
-        ]);
-        const pos = parseTriple(posOut);
-        if (!pos) return false;
-        const motion = parseTriple(motionOut) || { x: 0, y: 0, z: 0 };
-        const shell = `${record.tag}_shell`;
-        const fired = this.run(
-            `summon minecraft:tnt ${number(pos.x)} ${number(pos.y)} ${number(pos.z)} `
-            + `{Tags:["${shell}"],Motion:[${number(motion.x)}d,${number(motion.y)}d,${number(motion.z)}d]}`
-        );
-        if (!fired) return false;
-        this.run(
-            `execute at @e[type=minecraft:horse,tag=${record.tag},limit=1] `
-            + 'run kill @e[type=minecraft:trident,distance=..3,limit=1]'
-        );
-        return true;
-    }
-
     clear(name, uuid = null) {
         const record = this.findRecord(name, uuid);
         if (!record) return false;
         this.run(`kill @e[type=minecraft:horse,tag=${record.tag}]`);
         this.run(`kill @e[type=minecraft:block_display,tag=${record.tag}]`);
-        if (record.kind === 'tank') this.run(`kill @e[type=minecraft:tnt,tag=${record.tag}_shell]`);
         this.players.delete(record.key);
         if (this.players.size === 0) this.stopTimer();
         return true;
@@ -470,10 +319,7 @@ class Cars {
         }
         if (this.bot?.state !== 'ready' || this.bot?.core?.ready !== true) return;
         for (const record of this.players.values()) {
-            for (const command of this.tickCommands(record)) this.run(command);
-            if (record.kind === 'tank' && this.ticks % 2 === 0) {
-                for (const command of this.tankSpeedCommands(record)) this.run(command);
-            }
+            for (const command of this.tickCommands(record.tag)) this.run(command);
         }
         this.ticks += 1;
         if (this.ticks % CAR_CHECK_EVERY === 0) {
@@ -488,7 +334,4 @@ class Cars {
     }
 }
 
-module.exports = {
-    Cars, tagFor, displaySummon, horseSummon,
-    DISPLAY_PARTS, TANK_PARTS, MARIO_PARTS
-};
+module.exports = { Cars, tagFor, displaySummon, horseSummon };
