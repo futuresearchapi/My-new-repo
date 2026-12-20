@@ -40,6 +40,14 @@ const PORTAL_COLORS = [
     { outline: '1,0.5,0.1', fill: '0.5,0.18,0.02' }
 ];
 const DUST_SCALE = 2;
+// The fill is the player's own gun color, darkened so the ring stands out.
+const FILL_SHADE = 0.3;
+const GUN_CHECK_MS = 2500;
+const CROSS_TIMEOUT_MS = 2000;
+const GUN_ITEMS = [
+    { item: 'carrot_on_a_stick', label: 'Portal Gun I' },
+    { item: 'warped_fungus_on_a_stick', label: 'Portal Gun II' }
+];
 const OUTLINE_POINTS = 12;
 const OUTLINE_COUNT = 8;
 const FILL_COUNT = 80;
@@ -86,6 +94,47 @@ function colorsFor(name) {
 
 function number(value) {
     return Number(value.toFixed(3));
+}
+
+// A gun color as a Minecraft dust color, "r,g,b" in 0..1.
+function hexDust(hex, shade = 1) {
+    const match = /^#?([0-9a-f]{6})$/i.exec(String(hex || '').trim());
+    if (!match) return null;
+    const value = parseInt(match[1], 16);
+    return [((value >> 16) & 255) / 255, ((value >> 8) & 255) / 255, (value & 255) / 255]
+        .map(part => number(part * shade)).join(',');
+}
+
+// Outline and dark fill for one gun color, or null when the value is not hex.
+function dustPalette(hex) {
+    const outline = hexDust(hex, 1);
+    if (!outline) return null;
+    return { outline, fill: hexDust(hex, FILL_SHADE) };
+}
+
+// Essentials world names for the three vanilla dimensions. Other worlds keep
+// their vanilla key without the namespace.
+function bukkitWorld(dimension) {
+    const key = String(dimension || '').replace(/^minecraft:/, '').toLowerCase();
+    if (key === 'overworld') return 'world';
+    if (key === 'the_nether' || key === 'nether') return 'world_nether';
+    if (key === 'the_end' || key === 'end') return 'world_the_end';
+    return key || 'world';
+}
+
+function separateWorlds(first, second) {
+    if (!first || !second) return false;
+    return first !== second;
+}
+
+// Vanilla `clear ... 0` only counts matching items. Its answer tells how many
+// the player still carries, or null when the answer cannot be read.
+function parseClearCount(output) {
+    const text = String(output || '');
+    const found = /Found (\d+) matching item/i.exec(text);
+    if (found) return Number(found[1]);
+    if (/no items? (?:were )?found/i.test(text)) return 0;
+    return null;
 }
 
 function yawForNormal(normal) {
@@ -219,6 +268,10 @@ class PortalGuns {
         this.worldName = null;
         this.worldOptions = null;
         this.lastRayMissing = 0;
+        this.gunChecking = false;
+        this.crossPending = new Map();
+        this.crossSeq = 0;
+        this.crossAskAt = new Map();
     }
 
     // Every command goes through the core command blocks. Never through chat.
@@ -477,6 +530,9 @@ class PortalGuns {
         this.timers.push(setInterval(() => this.triggerPoll(), TRIGGER_MS));
         this.timers.push(setInterval(() => this.teleportPoll(), TELEPORT_MS));
         this.timers.push(setInterval(() => this.ambientPoll(), AMBIENT_MS));
+        this.timers.push(setInterval(() => {
+            this.checkGuns().catch(error => this.log?.debug?.(`portal gun check failed: ${error.message}`));
+        }, GUN_CHECK_MS));
         for (const timer of this.timers) timer.unref?.();
     }
 
@@ -489,6 +545,8 @@ class PortalGuns {
         this.objectivesReady = false;
         this.animations.clear();
         this.shotAt.clear();
+        this.crossPending.clear();
+        this.crossAskAt.clear();
         this.client = null;
     }
 
@@ -521,9 +579,19 @@ class PortalGuns {
 
     // True only while some player has been given a portal gun and has not run
     // portal clear. Until then no portal command runs at all.
+    holdsSlot(record, slot) {
+        if (!record) return false;
+        if (Array.isArray(record.slots)) return Boolean(record.slots[slot]);
+        return Boolean(record.gun);
+    }
+
+    holdsGun(record) {
+        return this.holdsSlot(record, 0) || this.holdsSlot(record, 1);
+    }
+
     hasGunHolder() {
         for (const record of this.players.values()) {
-            if (record.gun) return true;
+            if (this.holdsGun(record)) return true;
         }
         return false;
     }
@@ -554,6 +622,11 @@ class PortalGuns {
 
     noteLine(line) {
         const text = clean(line);
+        const cross = /^\[VPT(\d+)\]\s*(.*)$/.exec(text);
+        if (cross) {
+            this.handleCrossLine(cross[1], cross[2]);
+            return true;
+        }
         const match = /^\[VPG([12])\]\s*(.*)$/.exec(text);
         if (!match) return false;
         const slot = Number(match[1]) - 1;
@@ -561,6 +634,10 @@ class PortalGuns {
         const botName = lower(this.bot?.server?.username || this.bot?.username || '');
         for (const name of names) {
             if (!name || lower(name) === botName) continue;
+            // Only a player who still holds that gun can shoot it. A picked up
+            // gun does not make a new holder.
+            const record = this.findRecord(name);
+            if (!record || !this.holdsSlot(record, slot)) continue;
             this.shoot(name, slot).catch(error => this.log?.debug?.(`portal shot failed: ${error.message}`));
         }
         if (names.length) this.resetObjective(slot);
@@ -774,8 +851,11 @@ class PortalGuns {
             };
         }
 
+        const palette = dustPalette(color) || PORTAL_COLORS[slot] || PORTAL_COLORS[0];
         return {
-            owner, slot, color, block, normal, center, basis, box, exit,
+            owner, slot, color: palette.outline, outline: palette.outline, fill: palette.fill,
+            world: hit.world || null,
+            block, normal, center, basis, box, exit,
             hit: point,
             id: `${owner}:${slot}:${Date.now()}`
         };
@@ -793,7 +873,11 @@ class PortalGuns {
     }
 
     portalPalette(portal) {
-        return PORTAL_COLORS[portal.slot] || PORTAL_COLORS[0];
+        const fallback = PORTAL_COLORS[portal.slot] || PORTAL_COLORS[0];
+        return {
+            outline: portal.outline || fallback.outline,
+            fill: portal.fill || fallback.fill
+        };
     }
 
     // A dense darker cloud inside the ring. The spread follows the portal
@@ -887,11 +971,12 @@ class PortalGuns {
         }
 
         const record = this.playerRecord(name, entry);
-        const color = (PORTAL_COLORS[slot] || PORTAL_COLORS[0]).outline;
+        const color = record.colors[slot] || (PORTAL_COLORS[slot] || PORTAL_COLORS[0]).outline;
         const portalKey = `${record.key}:${slot}`;
         let portal = null;
         if (hit) {
             hit.look = look;
+            hit.world = spot.dimension || this.worldName || null;
             portal = this.makePortal(record.key, slot, color, hit);
             record.portals[slot] = portal;
             this.dropVisual(portalKey);
@@ -916,16 +1001,59 @@ class PortalGuns {
         this.enqueueVisual(visuals, portalKey, true);
     }
 
-    tpCommand(portal, destination) {
-        const { box } = portal;
-        const exit = destination.exit;
+    boxSelector(box, prefix = '@e') {
         // The selector box spans x..x+dx+1, so subtract one from each span.
-        const selector = `@e[x=${number(box.minX)},y=${number(box.minY)},z=${number(box.minZ)},`
+        return `${prefix}[x=${number(box.minX)},y=${number(box.minY)},z=${number(box.minZ)},`
             + `dx=${number(box.maxX - box.minX - 1)},dy=${number(box.maxY - box.minY - 1)},`
             + `dz=${number(box.maxZ - box.minZ - 1)}]`;
+    }
+
+    tpCommand(portal, destination) {
+        const selector = this.boxSelector(portal.box, '@e');
+        const exit = destination.exit;
         const place = `${number(exit.x)} ${number(exit.y)} ${number(exit.z)}`;
         const rotation = Number.isFinite(exit.yaw) ? ` ${number(exit.yaw)} ${number(exit.pitch || 0)}` : '';
         return `tp ${selector} ${place}${rotation}`;
+    }
+
+    // Asking the server who stands in a portal box gives player names, which
+    // is what Essentials' tppos needs for a cross-world hop.
+    crossAsk(source, destination, pairKey) {
+        const now = Date.now();
+        for (const [id, job] of this.crossPending) {
+            if (now - job.at > CROSS_TIMEOUT_MS) this.crossPending.delete(id);
+        }
+        if (now - (this.crossAskAt.get(pairKey) || 0) < 600) return;
+        this.crossAskAt.set(pairKey, now);
+        const id = String(++this.crossSeq);
+        this.crossPending.set(id, { source, destination, at: now });
+        const component = JSON.stringify({
+            text: `[VPT${id}] `,
+            extra: [{ selector: this.boxSelector(source.box, '@a') }]
+        });
+        const botName = this.bot?.server?.username || this.bot?.username || '@a';
+        const dimension = source.world || 'minecraft:overworld';
+        this.run(`execute in ${dimension} run tellraw ${botName} ${component}`);
+    }
+
+    handleCrossLine(token, raw) {
+        const job = this.crossPending.get(token);
+        this.crossPending.delete(token);
+        if (!job) return;
+        const destination = job.destination;
+        const exit = destination?.exit;
+        if (!exit) return;
+        const names = String(raw || '').split(/\s*,\s*/).map(part => clean(part)).filter(Boolean);
+        const botName = lower(this.bot?.server?.username || this.bot?.username || '');
+        const world = bukkitWorld(destination.world);
+        const dimension = destination.world || 'minecraft:overworld';
+        for (const name of names) {
+            if (!name || lower(name) === botName) continue;
+            this.run(`essentials:tppos ${name} ${number(exit.x)} ${number(exit.y)} ${number(exit.z)} ${world}`);
+            if (Number.isFinite(exit.yaw)) {
+                this.run(`execute in ${dimension} run tp ${name} ${number(exit.x)} ${number(exit.y)} ${number(exit.z)} ${number(exit.yaw)} ${number(exit.pitch || 0)}`);
+            }
+        }
     }
 
     teleportPoll() {
@@ -934,6 +1062,13 @@ class PortalGuns {
         for (const record of this.players.values()) {
             const [first, second] = record.portals;
             if (!first || !second) continue;
+            // A pair in two worlds cannot use plain tp, so it asks the server
+            // who is in the box and moves players with Essentials tppos.
+            if (separateWorlds(first.world, second.world)) {
+                this.crossAsk(first, second, `${record.key}:0`);
+                this.crossAsk(second, first, `${record.key}:1`);
+                continue;
+            }
             // Entering one portal puts the entity at the partner's exit.
             this.run(this.tpCommand(first, second));
             this.run(this.tpCommand(second, first));
@@ -969,6 +1104,59 @@ class PortalGuns {
         return `clear ${target} minecraft:${item}[minecraft:item_name=${name}]`;
     }
 
+    // Counts how many of a gun the player still carries without taking any.
+    gunCountCommand(target, record, slot) {
+        const { item, label } = GUN_ITEMS[slot] || GUN_ITEMS[0];
+        const color = record.colors?.[slot] || record.colors?.[0] || '#ffffff';
+        const name = this.gunName(label, color);
+        return `clear ${target} minecraft:${item}[minecraft:item_name=${name}] 0`;
+    }
+
+    // Turns one gun off when its item is gone, and closes that portal. The
+    // player stays a holder while the other gun remains.
+    closeSlot(record, slot) {
+        if (!Array.isArray(record.slots)) {
+            record.slots = [Boolean(record.gun), Boolean(record.gun)];
+        }
+        record.slots[slot] = false;
+        record.portals[slot] = null;
+        const key = `${record.key}:${slot}`;
+        this.animations.delete(key);
+        this.dropVisual(key);
+        record.gun = record.slots[0] || record.slots[1];
+        if (!record.gun) record.portals = [null, null];
+    }
+
+    // Reads each holder's inventory through the core. A dropped gun, or one
+    // another player picked up, is gone from the holder and turns off here.
+    async checkGuns() {
+        if (this.gunChecking) return;
+        if (this.bot?.state !== 'ready' || this.bot?.core?.ready !== true) return;
+        if (typeof this.bot.core.runTracked !== 'function') return;
+        if (!this.hasGunHolder()) return;
+        this.gunChecking = true;
+        try {
+            for (const record of [...this.players.values()]) {
+                if (!this.holdsGun(record)) continue;
+                const target = record.name || record.key;
+                for (const slot of [0, 1]) {
+                    if (!this.holdsSlot(record, slot)) continue;
+                    let output = null;
+                    try {
+                        output = await this.bot.core.runTracked(
+                            this.gunCountCommand(target, record, slot),
+                            { delay: 120, timeout: 1500 }
+                        );
+                    } catch { output = null; }
+                    if (!this.holdsSlot(record, slot)) continue;
+                    if (parseClearCount(output) === 0) this.closeSlot(record, slot);
+                }
+            }
+        } finally {
+            this.gunChecking = false;
+        }
+    }
+
     give(name) {
         if (!name) return { ok: false, error: 'No player name.' };
         if (this.bot?.core?.ready !== true) return { ok: false, error: 'The bot is not ready yet.' };
@@ -980,6 +1168,7 @@ class PortalGuns {
         const okSecond = this.run(this.giveCommand(target, record.colors[1], 'Portal Gun II', 'warped_fungus_on_a_stick'));
         if (!okFirst || !okSecond) return { ok: false, error: 'The guns could not be given.' };
         record.gun = true;
+        record.slots = [true, true];
         return { ok: true, name: target, colors: record.colors };
     }
 
@@ -998,7 +1187,7 @@ class PortalGuns {
     // portal clear. Only a player who still holds a gun runs the clear commands.
     left(name, uuid = null) {
         const record = this.findRecord(name, uuid);
-        if (!record || !record.gun) return false;
+        if (!record || !this.holdsGun(record)) return false;
         return this.clear(name, uuid);
     }
 
@@ -1007,10 +1196,11 @@ class PortalGuns {
         const record = this.findRecord(name, uuid);
         if (!record) return false;
         const target = entry?.name || record.name || clean(name);
-        const hadGun = record.gun;
+        const hadGun = this.holdsGun(record);
         this.run(this.clearGunCommand(target, record.colors[0], 'Portal Gun I', 'carrot_on_a_stick'));
         this.run(this.clearGunCommand(target, record.colors[1], 'Portal Gun II', 'warped_fungus_on_a_stick'));
         record.gun = false;
+        record.slots = [false, false];
         record.portals = [null, null];
         this.animations.delete(`${record.key}:0`);
         this.animations.delete(`${record.key}:1`);
@@ -1025,4 +1215,4 @@ class PortalGuns {
     }
 }
 
-module.exports = { PortalGuns, colorsFor, directionFrom, basisFor, yawForNormal };
+module.exports = { PortalGuns, colorsFor, dustPalette, bukkitWorld, directionFrom, basisFor, yawForNormal };

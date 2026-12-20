@@ -8253,7 +8253,7 @@ async function main() {
     });
 
     await check('portal guns make wall and floor portals with a partner exit', async () => {
-        const { PortalGuns, colorsFor, directionFrom, yawForNormal } = require('../src/portals');
+        const { PortalGuns, colorsFor, dustPalette, directionFrom, yawForNormal } = require('../src/portals');
         const guns = new PortalGuns({
             bot: { chat: () => true, online: new Map(), client: { version: '1.21.4' } },
             logger: null
@@ -8264,6 +8264,9 @@ async function main() {
         assert.ok(colors.every(color => /^#[0-9a-f]{6}$/i.test(color)));
         assert.notStrictEqual(colors[0], colors[1], 'the two portals have different colors');
         assert.deepStrictEqual(colors, colorsFor('steve'), 'colors come from the name, not saved state');
+        const palettes = colors.map(dustPalette);
+        assert.ok(palettes.every(palette => palette.outline !== palette.fill), 'the fill is a darker shade of the ring');
+        assert.notDeepStrictEqual(colorsFor('Alex'), colors, 'different players get different portal colors');
 
         const east = directionFrom(-90, 0);
         assert.ok(east.x > 0.99 && Math.abs(east.z) < 0.01, 'yaw -90 looks toward +X');
@@ -8278,12 +8281,12 @@ async function main() {
         assert.ok(wall.exit.x < wall.center.x, 'the exit is in front of the wall, not inside it');
         const visuals = guns.portalVisuals(wall);
         assert.strictEqual(visuals.length, 13, 'a wall portal has a fill and 12 outline points');
-        assert.ok(visuals[0].startsWith('particle minecraft:dust{color:[0.04,0.04,0.45],scale:2} 3.97 100.9 5.5 '),
-            'the wall portal fill uses a darker blue');
+        assert.ok(visuals[0].startsWith(`particle minecraft:dust{color:[${palettes[0].fill}],scale:2} 3.97 100.9 5.5 `),
+            'the wall portal fill uses the darkened first gun color');
         assert.ok(visuals[0].endsWith(' 0 80 force'), 'the fill is one dust cloud');
         const outline = visuals.slice(1);
-        assert.ok(outline.every(command => command.startsWith('particle minecraft:dust{color:[0.2,0.2,1],scale:2} ')),
-            'the wall ring uses the brighter blue dust');
+        assert.ok(outline.every(command => command.startsWith(`particle minecraft:dust{color:[${palettes[0].outline}],scale:2} `)),
+            'the wall ring uses the first gun color');
         assert.ok(outline.every(command => command.endsWith(' 0 0 0 0 8 force')),
             'each ring point is a small dust spot');
         for (const command of outline) {
@@ -8317,12 +8320,12 @@ async function main() {
         assert.ok(floor.exit.y > floor.box.maxY + 0.5, 'a floor portal lifts the player above its box');
         const floorVisuals = guns.portalVisuals(floor);
         assert.strictEqual(floorVisuals.length, 13, 'a floor portal has a fill and 12 circle points');
-        assert.ok(floorVisuals[0].startsWith('particle minecraft:dust{color:[0.04,0.04,0.45],scale:2} '),
-            'the floor fill uses the darker blue');
+        assert.ok(floorVisuals[0].startsWith(`particle minecraft:dust{color:[${palettes[0].fill}],scale:2} `),
+            'the floor fill uses the darkened first gun color');
         const circle = floorVisuals.slice(1);
         assert.strictEqual(circle.length, 12, 'a floor portal circle has 12 points');
-        assert.ok(circle.every(command => command.startsWith('particle minecraft:dust{color:[0.2,0.2,1],scale:2} ')),
-            'the circle uses the brighter blue dust');
+        assert.ok(circle.every(command => command.startsWith(`particle minecraft:dust{color:[${palettes[0].outline}],scale:2} `)),
+            'the circle uses the first gun color');
         for (const command of circle) {
             const point = /scale:2\} ([\d.-]+) ([\d.-]+) ([\d.-]+) 0 0 0 0 8 force$/.exec(command);
             assert.ok(point, `the circle point is a single dust spot: ${command}`);
@@ -8354,11 +8357,11 @@ async function main() {
             hit: { x: 4, y: 101.4, z: 9.5 }, distance: 4
         });
         const orangeVisuals = guns.portalVisuals(other);
-        assert.ok(orangeVisuals[0].startsWith('particle minecraft:dust{color:[0.5,0.18,0.02],scale:2} '),
-            'the second portal fill uses a darker orange');
+        assert.ok(orangeVisuals[0].startsWith(`particle minecraft:dust{color:[${palettes[1].fill}],scale:2} `),
+            'the second portal fill uses the darkened second gun color');
         assert.ok(orangeVisuals.slice(1).every(command =>
-            command.startsWith('particle minecraft:dust{color:[1,0.5,0.1],scale:2} ')),
-            'the second portal ring uses the brighter orange');
+            command.startsWith(`particle minecraft:dust{color:[${palettes[1].outline}],scale:2} `)),
+            'the second portal ring uses the second gun color');
         const tp = guns.tpCommand(wall, other);
         assert.match(tp, /^tp @e\[x=[\d.-]+,y=[\d.-]+,z=[\d.-]+,dx=0,dy=1,dz=0\] /);
         assert.ok(tp.endsWith(`${other.exit.x} ${other.exit.y} ${other.exit.z} 90 0`), 'entering one exits the other');
@@ -8521,6 +8524,86 @@ async function main() {
         }
         assert.deepStrictEqual(sent, commands, 'all 24 points go out in order');
         guns.players.get('p').gun = false;
+    });
+
+    await check('portal guns notice dropped guns and use tppos across worlds', async () => {
+        const { PortalGuns, bukkitWorld } = require('../src/portals');
+        const sent = [];
+        const checks = [];
+        const answers = [];
+        const bot = {
+            state: 'ready',
+            server: { username: 'VBot' },
+            online: new Map([['steve', { name: 'Steve', uuid: 'u1' }], ['alex', { name: 'Alex', uuid: 'u2' }]]),
+            client: { version: '1.21.4' },
+            core: {
+                ready: true,
+                run: command => (sent.push(command), true),
+                runTracked: async command => {
+                    checks.push(command);
+                    return answers.shift() ?? null;
+                }
+            },
+            uuidFor: name => (name === 'Alex' ? 'u2' : 'u1')
+        };
+        const guns = new PortalGuns({ bot, logger: null });
+        assert.strictEqual(guns.give('Steve').ok, true, 'Steve gets his guns');
+        const record = guns.players.get('u1');
+        const hit = { block: { x: 4, y: 100, z: 5 }, normal: { x: -1, y: 0, z: 0 },
+            hit: { x: 4, y: 101.4, z: 5.5 }, distance: 4 };
+        record.portals[0] = guns.makePortal('u1', 0, record.colors[0], hit);
+        record.portals[1] = guns.makePortal('u1', 1, record.colors[1], hit);
+
+        // A dropped gun is gone from the inventory, so its slot turns off.
+        answers.push('No items were found on player Steve', 'Found 1 matching item on player Steve');
+        await guns.checkGuns();
+        assert.ok(checks[0].startsWith('clear Steve minecraft:carrot_on_a_stick[') && checks[0].endsWith('] 0'),
+            'the check only counts the first gun');
+        assert.strictEqual(guns.holdsSlot(record, 0), false, 'the dropped gun I is off');
+        assert.strictEqual(guns.holdsSlot(record, 1), true, 'gun II still counts');
+        assert.strictEqual(record.portals[0], null, 'portal I closes with its gun gone');
+        assert.ok(record.portals[1], 'portal II stays open');
+
+        answers.push('No items were found on player Steve');
+        await guns.checkGuns();
+        assert.strictEqual(guns.hasGunHolder(), false, 'no gun is left');
+        assert.deepStrictEqual(record.portals, [null, null], 'both portals close');
+        sent.length = 0;
+
+        // An unreadable answer leaves the holder alone.
+        assert.strictEqual(guns.give('Steve').ok, true, 'Steve gets his guns again');
+        answers.push('Unknown answer');
+        await guns.checkGuns();
+        assert.strictEqual(guns.hasGunHolder(), true, 'an unreadable check changes nothing');
+
+        // A player who is not a holder cannot use a picked up gun.
+        sent.length = 0;
+        assert.strictEqual(guns.noteLine('[VPG1] Alex'), true, 'a shot line from a non-holder is swallowed');
+
+        // Two worlds: the pair asks for players in the box and hops them with tppos.
+        const nether = guns.makePortal('u1', 0, record.colors[0], { ...hit });
+        nether.world = 'minecraft:the_nether';
+        const overworld = guns.makePortal('u1', 1, record.colors[1], { ...hit });
+        overworld.world = 'minecraft:overworld';
+        record.portals = [nether, overworld];
+        sent.length = 0;
+        guns.teleportPoll();
+        const ask = sent.find(command => command.startsWith('execute in minecraft:the_nether run tellraw VBot '));
+        assert.ok(ask, 'the nether side asks who stands in its box');
+        assert.strictEqual(sent.some(command => command.startsWith('tp @e[')), false,
+            'a cross-world pair does not use plain tp');
+        const token = /\[VPT(\d+)\]/.exec(ask)[1];
+        assert.strictEqual(guns.noteLine(`[VPT${token}] Alex`), true, 'the answer line is read');
+        const n = value => Number(value.toFixed(3));
+        const exit = overworld.exit;
+        const place = `${n(exit.x)} ${n(exit.y)} ${n(exit.z)}`;
+        assert.ok(sent.includes(`essentials:tppos Alex ${place} world`),
+            'the player hops to the overworld with tppos');
+        assert.ok(sent.includes(`execute in minecraft:overworld run tp Alex ${place} ${n(exit.yaw)} ${n(exit.pitch)}`),
+            'the exit rotation is set in the destination world');
+        assert.strictEqual(bukkitWorld('minecraft:the_nether'), 'world_nether', 'Essentials nether name');
+        assert.strictEqual(bukkitWorld('minecraft:the_end'), 'world_the_end', 'Essentials end name');
+        record.gun = false;
     });
 
     store.close();
