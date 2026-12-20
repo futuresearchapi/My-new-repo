@@ -8610,6 +8610,7 @@ async function main() {
         const { Cars, tagFor } = require('../src/cars');
         const { Bot } = require('../src/bot/bot');
         const sent = [];
+        let entityAlive = true;
         const uuid = '00000000-0000-0000-0000-00000000000c';
         const bot = {
             state: 'ready',
@@ -8621,6 +8622,11 @@ async function main() {
                 runTracked: async command => {
                     if (command.includes(' Pos')) return 'Steve has the following entity data: [10.0d, 64.0d, 20.0d]';
                     if (command.includes(' Rotation')) return 'Steve has the following entity data: [90.0f, 0.0f]';
+                    if (command.includes('] UUID')) {
+                        return entityAlive
+                            ? 'Steve has the following entity data: [I;1,2,3,4]'
+                            : 'No entity was found';
+                    }
                     return '';
                 }
             },
@@ -8646,7 +8652,9 @@ async function main() {
             'one invisible horse is summoned in front of the player');
         assert.strictEqual(sent.filter(command => command.startsWith('summon minecraft:block_display 7 64 20 ')).length, 17,
             'all 17 body pieces are summoned in front of the player');
-        assert.ok(sent.every(command => command.includes(`Tags:["${tag}"]`)), 'every part carries the owner tag');
+        assert.ok(sent.every(command => command.includes(JSON.stringify(tag))), 'every part carries the owner tag');
+        assert.ok(sent.filter(command => command.includes(`Tags:["${tag}","${tag}_last"]`)).length === 1,
+            'the last body piece carries the completion tag');
         assert.ok(sent.some(command => command.includes('Rotation:[90f,0f]')), 'the horse starts facing the player');
         assert.ok(sent.some(command => command.includes('NoAI:1b') && command.includes('invisibility')
             && command.includes('minecraft:movement_speed')), 'the invisible horse drives the car');
@@ -8661,6 +8669,24 @@ async function main() {
             `tp @e[type=minecraft:block_display,tag=${tag}] @n[type=minecraft:horse,tag=${tag}]`,
             'the displays follow the tagged horse and copy its rotation');
         assert.ok(!sent[0].includes('execute'), 'the follow command does not use execute');
+
+        // Alive entities: the watch check sends nothing.
+        sent.length = 0;
+        await cars.watch();
+        assert.strictEqual(sent.length, 0, 'a full car is left alone');
+
+        // /de or the entity limit removed the car: the watch loop summons it again.
+        entityAlive = false;
+        sent.length = 0;
+        await cars.watch();
+        assert.ok(sent.includes(`kill @e[type=minecraft:horse,tag=${tag}]`), 'the repair clears old horse parts');
+        assert.ok(sent.includes(`kill @e[type=minecraft:block_display,tag=${tag}]`), 'the repair clears old body parts');
+        assert.strictEqual(sent.filter(command => command.startsWith('summon minecraft:horse 7 64 20 ')).length, 1,
+            'the repair summons the horse again');
+        assert.strictEqual(sent.filter(command => command.startsWith('summon minecraft:block_display 7 64 20 ')).length, 17,
+            'the repair summons the whole body again');
+        assert.ok(!sent.some(command => /^\/?execute\b/.test(command)), 'the repair does not use execute');
+        entityAlive = true;
 
         sent.length = 0;
         Bot.prototype.handlePlayerRemove.call(bot, { players: [{ uuid }] });

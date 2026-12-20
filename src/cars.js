@@ -13,6 +13,11 @@
 //   rotation too, the way the repeating block pair did;
 // - `car clear` or a player leaving kills that player's car and stops its loop.
 //
+// The watch loop keeps the car alive on a server that removes non-player
+// entities (the /de command) and on a server with a per-chunk entity limit.
+// When the horse or the last body piece goes missing, the car is summoned
+// again in front of the rider.
+//
 // No command uses `execute`: the server cancels `execute ... run summon`,
 // `execute ... run tp` and similar. The horse already carries the 0.4 movement
 // speed in its NBT, so no per-tick speed command is needed either.
@@ -20,6 +25,7 @@
 const playerdata = require('./playerdata');
 
 const CAR_TICK_MS = 100;
+const CAR_CHECK_EVERY = 5;
 
 // The car body pieces, exactly as in the copied creation. Each piece is the NBT
 // after `summon block_display ~ ~1 ~ {`; the spawn adds the owner tag.
@@ -59,8 +65,9 @@ function tagFor(name, uuid = null) {
     return `vcar_${(hash >>> 0).toString(36)}`;
 }
 
-function displaySummon(tag, body, x, y, z) {
-    return `summon minecraft:block_display ${number(x)} ${number(y)} ${number(z)} {Tags:["${tag}"],${body}}`;
+function displaySummon(tag, body, x, y, z, extraTag = null) {
+    const tags = extraTag ? `"${tag}","${extraTag}"` : `"${tag}"`;
+    return `summon minecraft:block_display ${number(x)} ${number(y)} ${number(z)} {Tags:[${tags}],${body}}`;
 }
 
 function horseSummon(tag, x, y, z, yaw = 0) {
@@ -74,6 +81,8 @@ class Cars {
         this.log = logger;
         this.players = new Map();
         this.timer = null;
+        this.ticks = 0;
+        this.watching = false;
     }
 
     // Every command goes through the core command blocks. Never through chat.
@@ -83,11 +92,16 @@ class Cars {
         return Boolean(core.run(String(command).replace(/^\/+/, '')));
     }
 
-    // Direct summon commands at the computed spot. No execute.
-    spawnCommands(tag, x, y, z, yaw = 0) {
+    // Direct summon commands at the computed spot. No execute. The last body
+    // piece carries a second tag so the watch loop can tell a full car from a
+    // spawn cut short by the chunk entity limit.
+    spawnCommands(tag, lastTag, x, y, z, yaw = 0) {
         return [
             horseSummon(tag, x, y, z, yaw),
-            ...DISPLAY_PARTS.map(body => displaySummon(tag, body, x, y, z))
+            ...DISPLAY_PARTS.map((body, index) => displaySummon(
+                tag, body, x, y, z,
+                index === DISPLAY_PARTS.length - 1 ? lastTag : null
+            ))
         ];
     }
 
@@ -129,23 +143,10 @@ class Cars {
         return null;
     }
 
-    async spawn(name, uuid = null, selector = null) {
-        if (this.bot?.core?.ready !== true) return { ok: false, error: 'The bot is not ready yet.' };
-        const entry = this.playerEntry(name, uuid);
-        const target = entry?.name || String(name || '').trim();
-        if (!target) return { ok: false, error: 'No player name.' };
-
-        // One car per player: a new spawn replaces the old one.
-        this.clear(target, uuid);
-
-        const tag = tagFor(target, uuid || entry?.uuid);
-        const record = {
-            key: lower(uuid || entry?.uuid || target),
-            name: target,
-            tag
-        };
-        const address = selector || target;
-        const ctx = { bot: this.bot, username: target };
+    // Reads where the owner stands and summons a full car there.
+    async summon(tag, lastTag, name, selector) {
+        const ctx = { bot: this.bot, username: name };
+        const address = selector || name;
         const [pos, rot] = await Promise.all([
             playerdata.exactPosition(ctx, address),
             playerdata.rotation(ctx, address)
@@ -160,22 +161,104 @@ class Cars {
         const z = pos.z + Math.cos(rad) * 3;
         const y = pos.y;
 
-        const commands = this.spawnCommands(tag, x, y, z, yaw);
-        let ok = true;
+        const commands = this.spawnCommands(tag, lastTag, x, y, z, yaw);
         for (const command of commands) {
-            if (!(await this.send(command))) {
-                ok = false;
-                break;
-            }
+            if (!(await this.send(command))) return { ok: true, pending: true };
         }
-        if (!ok) {
-            this.run(`kill @e[type=minecraft:horse,tag=${tag}]`);
-            this.run(`kill @e[type=minecraft:block_display,tag=${tag}]`);
-            return { ok: false, error: 'The car could not be spawned; the core is not ready.' };
-        }
+        return { ok: true };
+    }
+
+    async spawn(name, uuid = null, selector = null) {
+        if (this.bot?.core?.ready !== true) return { ok: false, error: 'The bot is not ready yet.' };
+        const entry = this.playerEntry(name, uuid);
+        const target = entry?.name || String(name || '').trim();
+        if (!target) return { ok: false, error: 'No player name.' };
+
+        // One car per player: a new spawn replaces the old one.
+        this.clear(target, uuid);
+
+        const tag = tagFor(target, uuid || entry?.uuid);
+        const record = {
+            key: lower(uuid || entry?.uuid || target),
+            name: target,
+            selector: selector || target,
+            tag,
+            lastTag: `${tag}_last`,
+            busy: false
+        };
+        // Keep the record before summoning: the server may wipe the new
+        // entities at once, and the watch loop has to bring them back.
         this.players.set(record.key, record);
         this.ensureTimer();
+
+        const result = await this.summon(record.tag, record.lastTag, record.name, record.selector);
+        if (!result.ok) {
+            this.clear(target, uuid);
+            return result;
+        }
         return { ok: true, name: target, tag };
+    }
+
+    isOnline(name) {
+        const online = this.bot?.online;
+        if (!online || online.size === 0) return true;
+        const key = lower(name);
+        if (online.has?.(key)) return true;
+        for (const [id, entry] of online) {
+            if (lower(entry?.name || id) === key) return true;
+        }
+        return false;
+    }
+
+    // true: the entity answered, false: the server said it is gone, null: no
+    // clear answer yet so nothing should be touched.
+    answered(output) {
+        const text = String(output || '').trim();
+        if (!text) return null;
+        if (/no entity|no player|not found|error/i.test(text)) return false;
+        return true;
+    }
+
+    // Brings the car back when /de or the entity limits removed it.
+    async watch() {
+        if (this.watching) return;
+        if (this.bot?.state !== 'ready' || this.bot?.core?.ready !== true) return;
+        if (typeof this.bot.core.runTracked !== 'function') return;
+        if (this.players.size === 0) return;
+        this.watching = true;
+        try {
+            for (const record of [...this.players.values()]) {
+                if (record.busy || !this.isOnline(record.name)) continue;
+                const [horseOut, lastOut] = await Promise.all([
+                    this.bot.core.runTracked(
+                        `data get entity @e[type=minecraft:horse,tag=${record.tag},limit=1] UUID`,
+                        { delay: 80, timeout: 1200 }
+                    ),
+                    this.bot.core.runTracked(
+                        `data get entity @e[type=minecraft:block_display,tag=${record.lastTag},limit=1] UUID`,
+                        { delay: 80, timeout: 1200 }
+                    )
+                ]).catch(() => [null, null]);
+                const horse = this.answered(horseOut);
+                const body = this.answered(lastOut);
+                if (horse !== false && body !== false) continue;
+
+                record.busy = true;
+                try {
+                    // Remove any half of the old car that is still standing.
+                    this.run(`kill @e[type=minecraft:horse,tag=${record.tag}]`);
+                    this.run(`kill @e[type=minecraft:block_display,tag=${record.tag}]`);
+                    const result = await this.summon(
+                        record.tag, record.lastTag, record.name, record.selector
+                    );
+                    if (!result.ok) this.log?.debug?.(`car repair: ${result.error}`);
+                } finally {
+                    record.busy = false;
+                }
+            }
+        } finally {
+            this.watching = false;
+        }
     }
 
     clear(name, uuid = null) {
@@ -218,11 +301,16 @@ class Cars {
         for (const record of this.players.values()) {
             for (const command of this.tickCommands(record.tag)) this.run(command);
         }
+        this.ticks += 1;
+        if (this.ticks % CAR_CHECK_EVERY === 0) {
+            this.watch().catch(error => this.log?.debug?.(`car watch failed: ${error.message}`));
+        }
     }
 
     destroy() {
         this.stopTimer();
         this.players.clear();
+        this.watching = false;
     }
 }
 
