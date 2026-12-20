@@ -24,7 +24,7 @@ module.exports = {
                 : ctx.reply(`Usage: ${ctx.prefix || ''}${this.usage}`));
         }
 
-        const result = cars.spawn(ctx.account || ctx.username, ctx.uuid || null, ctx.self || ctx.username);
+        const result = await cars.spawn(ctx.account || ctx.username, ctx.uuid || null, ctx.self || ctx.username);
         if (!result.ok) return ctx.reply(result.error || 'Could not spawn the car.');
         return ctx.reply(`Spawned a car for ${result.name}.`);
     }

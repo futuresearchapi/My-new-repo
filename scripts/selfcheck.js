@@ -8615,7 +8615,15 @@ async function main() {
             state: 'ready',
             server: { username: 'VBot' },
             online: new Map([['steve', { name: 'Steve', uuid }]]),
-            core: { ready: true, run: command => (sent.push(command), true) },
+            core: {
+                ready: true,
+                run: command => (sent.push(command), true),
+                runTracked: async command => {
+                    if (command.includes(' Pos')) return 'Steve has the following entity data: [10.0d, 64.0d, 20.0d]';
+                    if (command.includes(' Rotation')) return 'Steve has the following entity data: [90.0f, 0.0f]';
+                    return '';
+                }
+            },
             client: { version: '1.21.4' },
             uuidFor: () => uuid,
             pendingRenames: new Map(),
@@ -8631,30 +8639,28 @@ async function main() {
 
         const tag = tagFor('Steve', uuid);
         assert.match(tag, /^vcar_[a-z0-9]+$/, 'each player gets a safe car tag');
-        const result = cars.spawn('Steve', uuid, '@p');
+        const result = await cars.spawn('Steve', uuid, '@p');
         assert.strictEqual(result.ok, true, 'the car spawns');
         assert.strictEqual(result.tag, tag, 'the tag belongs to the player');
-        assert.strictEqual(sent.filter(command => command.includes('summon minecraft:horse')).length, 1,
-            'one invisible horse is summoned');
-        assert.strictEqual(sent.filter(command => command.includes('summon minecraft:block_display')).length, 17,
-            'all 17 body pieces are summoned');
-        assert.ok(sent.every(command => command.startsWith('execute at @p rotated ~ 0 positioned ^ ^ ^3 run summon ')),
-            'every part appears in front of the player at their height');
+        assert.strictEqual(sent.filter(command => command.startsWith('summon minecraft:horse 7 64 20 ')).length, 1,
+            'one invisible horse is summoned in front of the player');
+        assert.strictEqual(sent.filter(command => command.startsWith('summon minecraft:block_display 7 64 20 ')).length, 17,
+            'all 17 body pieces are summoned in front of the player');
         assert.ok(sent.every(command => command.includes(`Tags:["${tag}"]`)), 'every part carries the owner tag');
+        assert.ok(sent.some(command => command.includes('Rotation:[90f,0f]')), 'the horse starts facing the player');
         assert.ok(sent.some(command => command.includes('NoAI:1b') && command.includes('invisibility')
             && command.includes('minecraft:movement_speed')), 'the invisible horse drives the car');
         assert.ok(!sent.some(command => /falling_block|command_block|repeating|chain_command/.test(command)),
             'no falling or command blocks are spawned');
+        assert.ok(!sent.some(command => /^\/?execute\b/.test(command)), 'no spawn command uses execute');
 
         sent.length = 0;
         cars.tick();
-        assert.strictEqual(sent.length, 5, 'one tick sends the five loop commands');
-        assert.ok(sent[0].includes(`@e[type=minecraft:block_display,tag=${tag}]`)
-            && sent[0].includes(`@n[type=minecraft:horse,tag=${tag}]`), 'the displays follow the tagged horse');
-        assert.ok(sent[1].includes('run rotate @s ~ 0'), 'the displays turn with the horse');
-        assert.ok(sent[2].includes('base set 0.4'), 'the speed is restored every tick');
-        assert.ok(sent[3].includes('left:1b') && sent[4].includes('right:1b'), 'left and right keys stop the car');
-        assert.ok(sent.every(command => command.includes(tag)), 'the loop only touches this player car');
+        assert.strictEqual(sent.length, 1, 'one tick sends one follow command');
+        assert.strictEqual(sent[0],
+            `tp @e[type=minecraft:block_display,tag=${tag}] @n[type=minecraft:horse,tag=${tag}]`,
+            'the displays follow the tagged horse and copy its rotation');
+        assert.ok(!sent[0].includes('execute'), 'the follow command does not use execute');
 
         sent.length = 0;
         Bot.prototype.handlePlayerRemove.call(bot, { players: [{ uuid }] });
@@ -8664,7 +8670,7 @@ async function main() {
         assert.strictEqual(cars.timer, null, 'the loop stops when no car is left');
 
         sent.length = 0;
-        assert.strictEqual(cars.spawn('Steve', uuid, '@p').ok, true, 'the player can spawn a new car');
+        assert.strictEqual((await cars.spawn('Steve', uuid, '@p')).ok, true, 'the player can spawn a new car');
         sent.length = 0;
         const car = require('../src/commands/car');
         const replies = [];
@@ -8687,6 +8693,7 @@ async function main() {
         const repliesAgain = [];
         await car.execute({ ...ctx, reply: text => (repliesAgain.push(text), text) });
         assert.strictEqual(repliesAgain[0], 'You have no car.', 'a second clear says there is no car');
+        assert.ok(!sent.some(command => /^\/?execute\b/.test(command)), 'no car command uses execute');
     });
 
     store.close();

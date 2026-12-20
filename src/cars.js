@@ -7,11 +7,17 @@
 // which do not survive on a server that clears command blocks after they run.
 // The port keeps the same car shape and controls, and runs them through the bot
 // core blocks instead:
-// - the 17 block displays and the invisible horse are summoned once at the
-//   player who asked, each tagged for that player;
-// - a timer moves the displays to the horse and sets the horse's speed from
-//   the left and right keys, the way the repeating block pair did;
+// - the 17 block displays and the invisible horse are summoned once in front
+//   of the player who asked, each tagged for that player;
+// - a timer teleports the displays to the horse, which copies the horse's
+//   rotation too, the way the repeating block pair did;
 // - `car clear` or a player leaving kills that player's car and stops its loop.
+//
+// No command uses `execute`: the server cancels `execute ... run summon`,
+// `execute ... run tp` and similar. The horse already carries the 0.4 movement
+// speed in its NBT, so no per-tick speed command is needed either.
+
+const playerdata = require('./playerdata');
 
 const CAR_TICK_MS = 100;
 
@@ -39,7 +45,9 @@ const DISPLAY_PARTS = [
 
 const HORSE_BODY = "NoAI:1b,equipment:{saddle:{id:saddle}},attributes:[{id:\"minecraft:movement_speed\",base:0.4},{id:\"minecraft:max_health\",base:60},{id:\"minecraft:jump_strength\",base:0}],active_effects:[{id:invisibility,duration:-1,show_particles:0b}],Silent:1b,DeathLootTable:\"minecraft:empty\"";
 
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const lower = value => String(value || '').trim().toLowerCase();
+const number = value => Number(Number(value).toFixed(3));
 
 // A safe scoreboard tag that belongs to one player only.
 function tagFor(name, uuid = null) {
@@ -51,12 +59,13 @@ function tagFor(name, uuid = null) {
     return `vcar_${(hash >>> 0).toString(36)}`;
 }
 
-function displaySummon(tag, body) {
-    return `summon minecraft:block_display ~ ~ ~ {Tags:["${tag}"],${body}}`;
+function displaySummon(tag, body, x, y, z) {
+    return `summon minecraft:block_display ${number(x)} ${number(y)} ${number(z)} {Tags:["${tag}"],${body}}`;
 }
 
-function horseSummon(tag) {
-    return `summon minecraft:horse ~ ~ ~ {Tags:["${tag}"],${HORSE_BODY}}`;
+function horseSummon(tag, x, y, z, yaw = 0) {
+    return `summon minecraft:horse ${number(x)} ${number(y)} ${number(z)} `
+        + `{Tags:["${tag}"],Rotation:[${number(yaw)}f,0f],${HORSE_BODY}}`;
 }
 
 class Cars {
@@ -74,28 +83,29 @@ class Cars {
         return Boolean(core.run(String(command).replace(/^\/+/, '')));
     }
 
-    // The base spot: three blocks in front of the player at their own height,
-    // so the car is visible and stands on the player's floor.
-    base(selector) {
-        return `execute at ${selector} rotated ~ 0 positioned ^ ^ ^3 run `;
-    }
-
-    spawnCommands(selector, tag) {
-        const base = this.base(selector);
+    // Direct summon commands at the computed spot. No execute.
+    spawnCommands(tag, x, y, z, yaw = 0) {
         return [
-            base + horseSummon(tag),
-            ...DISPLAY_PARTS.map(body => base + displaySummon(tag, body))
+            horseSummon(tag, x, y, z, yaw),
+            ...DISPLAY_PARTS.map(body => displaySummon(tag, body, x, y, z))
         ];
     }
 
+    // One plain tp: the display target selector goes to the tagged horse, and
+    // the entity destination copies the horse's rotation.
     tickCommands(tag) {
         return [
-            `execute as @e[type=minecraft:block_display,tag=${tag}] at @s run tp @s @n[type=minecraft:horse,tag=${tag}]`,
-            `execute as @e[type=minecraft:block_display,tag=${tag}] rotated as @n[type=minecraft:horse,tag=${tag}] run rotate @s ~ 0`,
-            `execute as @a at @s run attribute @n[type=minecraft:horse,tag=${tag},distance=..1] minecraft:movement_speed base set 0.4`,
-            `execute as @a at @s if predicate {entity:"this",predicate:{"minecraft:type_specific/player":{input:{left:1b}}},type:"minecraft:entity_properties"} run attribute @n[type=minecraft:horse,tag=${tag},distance=..1] minecraft:movement_speed base set 0`,
-            `execute as @a at @s if predicate {entity:"this",predicate:{"minecraft:type_specific/player":{input:{right:1b}}},type:"minecraft:entity_properties"} run attribute @n[type=minecraft:horse,tag=${tag},distance=..1] minecraft:movement_speed base set 0`
+            `tp @e[type=minecraft:block_display,tag=${tag}] @n[type=minecraft:horse,tag=${tag}]`
         ];
+    }
+
+    // Writes are paced by the core; retry a little before giving up.
+    async send(command) {
+        for (let attempt = 0; attempt < 40; attempt++) {
+            if (this.run(command)) return true;
+            await sleep(15);
+        }
+        return false;
     }
 
     playerEntry(name, uuid = null) {
@@ -119,7 +129,7 @@ class Cars {
         return null;
     }
 
-    spawn(name, uuid = null, selector = null) {
+    async spawn(name, uuid = null, selector = null) {
         if (this.bot?.core?.ready !== true) return { ok: false, error: 'The bot is not ready yet.' };
         const entry = this.playerEntry(name, uuid);
         const target = entry?.name || String(name || '').trim();
@@ -135,10 +145,28 @@ class Cars {
             tag
         };
         const address = selector || target;
-        const commands = this.spawnCommands(address, tag);
+        const ctx = { bot: this.bot, username: target };
+        const [pos, rot] = await Promise.all([
+            playerdata.exactPosition(ctx, address),
+            playerdata.rotation(ctx, address)
+        ]);
+        if (!pos) return { ok: false, error: 'Could not read your position. Try again.' };
+
+        // Three blocks in front of the player, at their own height, so the car
+        // is visible and stands on the floor they stand on.
+        const yaw = Number.isFinite(rot?.yaw) ? rot.yaw : 0;
+        const rad = yaw * Math.PI / 180;
+        const x = pos.x - Math.sin(rad) * 3;
+        const z = pos.z + Math.cos(rad) * 3;
+        const y = pos.y;
+
+        const commands = this.spawnCommands(tag, x, y, z, yaw);
         let ok = true;
         for (const command of commands) {
-            if (!this.run(command)) ok = false;
+            if (!(await this.send(command))) {
+                ok = false;
+                break;
+            }
         }
         if (!ok) {
             this.run(`kill @e[type=minecraft:horse,tag=${tag}]`);
