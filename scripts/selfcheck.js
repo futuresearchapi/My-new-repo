@@ -8276,13 +8276,14 @@ async function main() {
         assert.ok(Math.abs((wall.box.maxX - wall.box.minX) - 1) < 1e-6, 'wall box is one block thick');
         assert.ok(Math.abs((wall.box.maxY - wall.box.minY) - 2) < 1e-6, 'wall portal is two blocks tall');
         assert.ok(wall.exit.x < wall.center.x, 'the exit is in front of the wall, not inside it');
-        const glow = guns.portalGlow(wall, 1, 45);
-        assert.ok(glow.includes('scale:2}'), 'the portal glow uses large dust particles');
-        assert.ok(glow.endsWith(' 0.08 0.9 0.45 0 45 force'), 'the glow fills the wall portal as a dust cloud');
+        const glow = guns.portalGlow(wall);
+        assert.strictEqual(glow,
+            'particle minecraft:dust{color:[0.2,0.2,1],scale:2} 3.97 100.9 5.5 0.2 0.4 0.2 0 300 force',
+            'wall portals use the blue dust cloud from the example');
+        assert.deepStrictEqual(guns.portalVisuals(wall), [glow], 'a wall portal emits one cloud command');
         const opening = guns.openingVisuals(wall);
-        assert.strictEqual(opening.filter(item => item.command.includes('particle dust')).length, 4,
-            'the opening grows in four dust clouds');
-        assert.ok(opening.some(item => item.command.includes('minecraft:block.end_portal.spawn')),
+        assert.strictEqual(opening.length, 1, 'the opening plays the sound without extra particle frames');
+        assert.ok(opening[0].command.includes('minecraft:block.end_portal.spawn'),
             'the portal opens with the end portal spawn sound');
 
         const zWall = guns.makePortal('owner', 0, colors[0], {
@@ -8300,6 +8301,18 @@ async function main() {
             hit: { x: 1.5, y: 100, z: 2.5 }, distance: 3
         });
         assert.ok(floor.exit.y > floor.box.maxY + 0.5, 'a floor portal lifts the player above its box');
+        const circle = guns.portalCircle(floor);
+        assert.strictEqual(circle.length, 12, 'a floor portal circle has 12 points');
+        assert.strictEqual(guns.portalVisuals(floor).length, 12, 'a floor portal uses the circle');
+        assert.ok(circle.every(command => command.startsWith('particle minecraft:dust{color:[0.2,0.2,1],scale:2} ')),
+            'the circle uses the same blue dust as the example');
+        for (const command of circle) {
+            const point = /scale:2\} ([\d.-]+) ([\d.-]+) ([\d.-]+) 0 0 0 0 8 force$/.exec(command);
+            assert.ok(point, `the circle point is a single dust spot: ${command}`);
+            assert.ok(Math.abs(Number(point[1]) - 1.5) <= 0.451 && Math.abs(Number(point[3]) - 2.5) <= 0.451,
+                'the circle stays inside one block');
+            assert.strictEqual(Number(point[2]), 100.03, 'the floor circle lies flat on the floor');
+        }
 
         const ceiling = guns.makePortal('owner', 0, colors[0], {
             block: { x: 2, y: 110, z: 2 }, normal: { x: 0, y: -1, z: -0 },
@@ -8309,6 +8322,10 @@ async function main() {
         assert.ok(Math.abs(ceiling.basis.up.x - 1) < 1e-6, 'a ceiling portal turns with the player facing');
         assert.ok(Math.abs(ceiling.basis.right.z + 1) < 1e-6, 'the ceiling width turns with it');
         assert.ok(ceiling.exit.y < ceiling.center.y, 'a ceiling portal exits below the ceiling');
+        const ceilingCircle = guns.portalCircle(ceiling);
+        assert.strictEqual(ceilingCircle.length, 12, 'a ceiling portal is a 12 point circle too');
+        assert.ok(ceilingCircle.every(command => command.includes('scale:2} ') && command.endsWith(' 0 0 0 0 8 force')),
+            'the ceiling circle uses the example dust without stretching to two blocks');
 
         guns.solidAt = (x) => (x >= 100 ? { solid: true, name: 'stone' } : { solid: false, name: 'air' });
         const far = guns.raycast({ x: 0.5, y: 64, z: 0.5 }, { x: 1, y: 0, z: 0 });
@@ -8318,6 +8335,11 @@ async function main() {
             block: { x: 4, y: 100, z: 9 }, normal: { x: -1, y: 0, z: 0 },
             hit: { x: 4, y: 101.4, z: 9.5 }, distance: 4
         });
+        const orange = guns.portalGlow(other);
+        assert.ok(orange.startsWith('particle minecraft:dust{color:[1,0.5,0.1],scale:2} '),
+            'the second portal uses the orange dust from the example');
+        assert.ok(orange.endsWith(' 0.2 0.4 0.2 0 300 force'),
+            'the orange cloud uses the example spread and count');
         const tp = guns.tpCommand(wall, other);
         assert.match(tp, /^tp @a\[x=[\d.-]+,y=[\d.-]+,z=[\d.-]+,dx=0,dy=1,dz=0\] /);
         assert.ok(tp.endsWith(`${other.exit.x} ${other.exit.y} ${other.exit.z} 90 0`), 'entering one exits the other');

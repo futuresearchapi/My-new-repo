@@ -22,7 +22,8 @@ const PROBE_STEP = 0.9;
 const PROBE_BATCH = 15;
 const TRIGGER_MS = 120;
 const TELEPORT_MS = 140;
-const AMBIENT_MS = 120;
+const AMBIENT_MS = 50;
+const CIRCLE_MS = 400;
 const RESET_MS = 150;
 const SHOT_COOLDOWN_MS = 350;
 const HALF_W = 0.45;
@@ -32,8 +33,16 @@ const DEPTH = 0.3;
 // Both guns use the vanilla spyglass model, a hand-held device that fits a
 // portal gun better than the stick items they are built on.
 const GUN_MODEL = 'minecraft:spyglass';
+// Portal visuals follow the linked portal gun example: two fixed dust colors,
+// scale 2 dust, a 0.2 x 0.4 x 0.2 spread, and 300 particles per tick. Floor
+// and ceiling portals keep a 12-point circle that fits inside one block.
+const PORTAL_DUST = ['0.2,0.2,1', '1,0.5,0.1'];
 const GLOW_SCALE = 2;
-const GLOW_COUNT = 45;
+const GLOW_COUNT = 300;
+const GLOW_SPREAD = { x: 0.2, y: 0.4, z: 0.2 };
+const ZERO_SPREAD = { x: 0, y: 0, z: 0 };
+const CIRCLE_POINTS = 12;
+const CIRCLE_COUNT = 8;
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const clean = value => stripColors(String(value || '')).trim();
@@ -70,12 +79,6 @@ function colorsFor(name) {
         hslToHex(hue, 0.85, 0.58),
         hslToHex(second, 0.85, 0.58)
     ];
-}
-
-function rgb(hex) {
-    const match = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(String(hex));
-    if (!match) return [255, 85, 85];
-    return [parseInt(match[1], 16), parseInt(match[2], 16), parseInt(match[3], 16)];
 }
 
 function number(value) {
@@ -181,14 +184,11 @@ function rayBoxHit(eye, dir, block) {
     return { normal, hit: pointAt(eye, dir, near), distance: near };
 }
 
-function particleCommand(color, point, count = 3, scale = 1.2, spread = null) {
-    const [r, g, b] = rgb(color);
-    const dx = spread ? number(spread.x) : 0;
-    const dy = spread ? number(spread.y) : 0;
-    const dz = spread ? number(spread.z) : 0;
+function particleCommand(dustColor, point, count = GLOW_COUNT, scale = GLOW_SCALE, spread = GLOW_SPREAD) {
     const total = Math.min(300, Math.max(1, Math.round(count)));
-    return `particle dust{color:[${r},${g},${b}],scale:${scale}} `
-        + `${number(point.x)} ${number(point.y)} ${number(point.z)} ${dx} ${dy} ${dz} 0 ${total} force`;
+    return `particle minecraft:dust{color:[${dustColor}],scale:${scale}} `
+        + `${number(point.x)} ${number(point.y)} ${number(point.z)} `
+        + `${number(spread.x)} ${number(spread.y)} ${number(spread.z)} 0 ${total} force`;
 }
 
 function soundCommand(sound, point, volume = 1, pitch = 1, minVolume = null) {
@@ -206,6 +206,7 @@ class PortalGuns {
         this.timers = [];
         this.lastReset = { 0: 0, 1: 0 };
         this.shotAt = new Map();
+        this.circleAt = new Map();
         this.chunkData = null;
         this.objectivesReady = false;
         this.animations = new Map();
@@ -486,6 +487,7 @@ class PortalGuns {
         this.objectivesReady = false;
         this.animations.clear();
         this.shotAt.clear();
+        this.circleAt.clear();
         this.client = null;
     }
 
@@ -789,40 +791,45 @@ class PortalGuns {
         return record;
     }
 
-    // One dense dust cloud in the style of the linked portal gun creation:
-    // dust at scale 2, spread over a box that fills the portal opening. The
-    // cloud sits just in front of the surface so the wall does not hide it.
-    portalGlow(portal, scale = 1, count = GLOW_COUNT) {
-        const { basis, normal } = portal;
-        const halfW = basis.halfW * scale;
-        const halfH = basis.halfH * scale;
-        const depth = 0.08;
-        const point = {
-            x: portal.center.x + normal.x * 0.05,
-            y: portal.center.y + normal.y * 0.05,
-            z: portal.center.z + normal.z * 0.05
-        };
-        const spread = {
-            x: Math.abs(basis.right.x) * halfW + Math.abs(basis.up.x) * halfH + Math.abs(normal.x) * depth,
-            y: Math.abs(basis.right.y) * halfW + Math.abs(basis.up.y) * halfH + Math.abs(normal.y) * depth,
-            z: Math.abs(basis.right.z) * halfW + Math.abs(basis.up.z) * halfH + Math.abs(normal.z) * depth
-        };
-        return particleCommand(portal.color, point, count, GLOW_SCALE, spread);
+    portalDust(portal) {
+        return PORTAL_DUST[portal.slot] || PORTAL_DUST[0];
+    }
+
+    // Wall portals use the exact dust cloud from the linked example: scale 2,
+    // a 0.2 0.4 0.2 spread, and 300 particles per tick.
+    portalGlow(portal, count = GLOW_COUNT) {
+        return particleCommand(this.portalDust(portal), portal.center, count, GLOW_SCALE, GLOW_SPREAD);
+    }
+
+    // Floor and ceiling portals stay a one block circle: 12 points around the
+    // portal centre, using the same dust color and scale as the example.
+    portalCircle(portal, count = CIRCLE_COUNT) {
+        const commands = [];
+        const dust = this.portalDust(portal);
+        for (let i = 0; i < CIRCLE_POINTS; i++) {
+            const angle = (Math.PI * 2 * i) / CIRCLE_POINTS;
+            const right = Math.cos(angle) * portal.basis.halfW;
+            const up = Math.sin(angle) * portal.basis.halfH;
+            const point = {
+                x: portal.center.x + portal.basis.right.x * right + portal.basis.up.x * up,
+                y: portal.center.y + portal.basis.right.y * right + portal.basis.up.y * up,
+                z: portal.center.z + portal.basis.right.z * right + portal.basis.up.z * up
+            };
+            commands.push(particleCommand(dust, point, count, GLOW_SCALE, ZERO_SPREAD));
+        }
+        return commands;
+    }
+
+    portalVisuals(portal) {
+        if (portal.normal && portal.normal.y !== 0) return this.portalCircle(portal);
+        return [this.portalGlow(portal)];
     }
 
     openingVisuals(portal) {
-        const commands = [{
+        return [{
             command: soundCommand('minecraft:block.end_portal.spawn', portal.center, 0.3, 1, 0.3),
             wait: 14
         }];
-        const frames = [[0.25, 24], [0.5, 48], [0.8, 100], [1, 300]];
-        frames.forEach(([frame, count], index) => {
-            commands.push({
-                command: this.portalGlow(portal, frame, count),
-                wait: index === frames.length - 1 ? 14 : 70
-            });
-        });
-        return commands;
     }
 
     async shoot(name, slot) {
@@ -871,7 +878,7 @@ class PortalGuns {
         }
 
         const record = this.playerRecord(name, entry);
-        const color = record.colors[slot];
+        const color = PORTAL_DUST[slot] || PORTAL_DUST[0];
         const portalKey = `${record.key}:${slot}`;
         let portal = null;
         if (hit) {
@@ -894,7 +901,7 @@ class PortalGuns {
                 y: eye.y + (end.y - eye.y) * t,
                 z: eye.z + (end.z - eye.z) * t
             };
-            visuals.push(particleCommand(color, point, 2, GLOW_SCALE));
+            visuals.push(particleCommand(color, point, 2, GLOW_SCALE, ZERO_SPREAD));
         }
         if (portal) visuals.push(...this.openingVisuals(portal));
         this.enqueueVisual(visuals, portalKey, true);
@@ -927,12 +934,17 @@ class PortalGuns {
     ambientPoll() {
         if (this.bot?.state !== 'ready' || this.bot?.core?.ready !== true) return;
         if (!this.hasGunHolder() || !this.hasAnyPortal()) return;
+        const now = Date.now();
         for (const record of this.players.values()) {
             for (const portal of record.portals) {
                 if (!portal) continue;
                 const key = `${record.key}:${portal.slot}`;
                 if (this.visualPending(key)) continue;
-                this.enqueueVisual([this.portalGlow(portal)], key);
+                if (portal.normal && portal.normal.y !== 0) {
+                    if (now - (this.circleAt.get(key) || 0) < CIRCLE_MS) continue;
+                    this.circleAt.set(key, now);
+                }
+                this.enqueueVisual(this.portalVisuals(portal), key);
             }
         }
     }
@@ -982,6 +994,8 @@ class PortalGuns {
         this.animations.delete(`${record.key}:1`);
         this.dropVisual(`${record.key}:0`);
         this.dropVisual(`${record.key}:1`);
+        this.circleAt.delete(`${record.key}:0`);
+        this.circleAt.delete(`${record.key}:1`);
         return hadGun || Boolean(target);
     }
 
