@@ -8279,6 +8279,23 @@ async function main() {
         assert.ok(Math.abs((wall.box.maxX - wall.box.minX) - 1) < 1e-6, 'wall box is one block thick');
         assert.ok(Math.abs((wall.box.maxY - wall.box.minY) - 2) < 1e-6, 'wall portal is two blocks tall');
         assert.ok(wall.exit.x < wall.center.x, 'the exit is in front of the wall, not inside it');
+
+        // A level shot at eye height lands on the block above the feet; the
+        // portal still comes down to the feet so walking in needs no jump.
+        const level = guns.makePortal('owner', 0, colors[0], {
+            block: { x: 4, y: 101, z: 5 }, normal: { x: -1, y: 0, z: 0 },
+            hit: { x: 4, y: 101.62, z: 5.5 }, distance: 5,
+            direction: { x: -1, y: 0, z: 0 }
+        });
+        assert.ok(Math.abs(level.exit.y - 100) < 1e-6, 'a level shot still sits at the feet');
+
+        // A shot aimed up keeps the height it hit instead of dropping to the feet.
+        const aimedUp = guns.makePortal('owner', 0, colors[0], {
+            block: { x: 4, y: 111, z: 5 }, normal: { x: -1, y: 0, z: 0 },
+            hit: { x: 4, y: 111.62, z: 5.5 }, distance: 20,
+            direction: { x: -0.866, y: 0.5, z: 0 }
+        });
+        assert.ok(Math.abs(aimedUp.exit.y - 111) < 1e-6, 'a shot aimed up keeps the hit height');
         const visuals = guns.portalVisuals(wall);
         assert.strictEqual(visuals.length, 13, 'a wall portal has a fill and 12 outline points');
         assert.ok(visuals[0].startsWith(`particle minecraft:dust{color:[${palettes[0].fill}],scale:2} 3.97 100.9 5.5 `),

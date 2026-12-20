@@ -802,13 +802,15 @@ class PortalGuns {
                 z: block.z + 0.5 + normal.z * 0.5
             };
         } else {
-            // A wall portal stands two blocks tall. Start it at the hit block,
-            // but do not leave it above a standing player's feet: walking into
-            // the wall must enter the portal without a jump.
+            // A wall portal stands two blocks tall. Start it at the hit block.
+            // A level shot at eye height lands on the block just above a
+            // standing player's feet; only then pull it down one block so the
+            // player can walk in without a jump. A shot aimed higher keeps the
+            // height it hit, so shooting up places the portal up there.
             let baseY = block.y;
             if (hit.hit && hit.direction && Number.isFinite(hit.distance)) {
                 const feet = Math.floor(hit.hit.y - hit.direction.y * hit.distance - 1.62 + 1e-3);
-                if (baseY > feet) baseY = feet;
+                if (baseY === feet + 1) baseY = feet;
             }
             center = {
                 x: block.x + 0.5 + normal.x * 0.5,
