@@ -8606,6 +8606,34 @@ async function main() {
         record.gun = false;
     });
 
+    await check('car spawns the copied creation at the player with cleaned commands', async () => {
+        const car = require('../src/commands/car');
+        const sent = [];
+        const ctx = {
+            self: '@p',
+            args: [],
+            run: command => (sent.push(command), true),
+            reply: text => (sent.push(`[reply] ${text}`), text)
+        };
+
+        await car.execute(ctx);
+        assert.strictEqual(sent.filter(line => !line.startsWith('[reply]')).length, 1, 'one command goes out');
+        assert.ok(sent[0].startsWith('execute at @p run summon minecraft:falling_block ~2 ~ ~ {'),
+            'the creation runs at the player who asked');
+        assert.ok(sent[0].includes('Command:"forceload add ~ ~"'), 'the copied chain is there');
+        assert.ok(sent[0].includes('gamerule commandBlockOutput false'), 'the gamerule uses its modern name');
+        assert.ok(!sent[0].includes('command_block_output'), 'the old gamerule name is gone');
+        assert.ok(!sent[0].includes('Command:"/'), 'inner command block commands have no leading slash');
+        assert.ok(sent[0].includes('Tags:[\\"car\\"]'), 'the car horse is tagged');
+        assert.ok(sent[0].length < 32000, 'the command fits one core block');
+
+        sent.length = 0;
+        const refused = { ...ctx, run: command => (sent.push(command), false) };
+        await car.execute(refused);
+        assert.ok(sent.some(line => line === '[reply] Could not spawn the car; the core is not ready.'),
+            'a refused command says why nothing happened');
+    });
+
     store.close();
 
     console.log(results.join('\n'));
