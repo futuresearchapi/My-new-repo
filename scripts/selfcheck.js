@@ -8846,11 +8846,9 @@ async function main() {
         cars.ticks = 1;
         cars.tick();
         const tickCommands = [...sent];
-        assert.strictEqual(tickCommands.length, 6, 'one tick moves the hull and gun and copies the rider');
+        assert.strictEqual(tickCommands.length, 5, 'one tick moves the hull and gun and copies the rider');
         assert.ok(tickCommands.includes(`tp @e[type=minecraft:block_display,tag=${tag}_gun] @a[name="Steve",nbt={RootVehicle:{Entity:{id:"minecraft:horse"}}}]`),
             'the gun display goes to the seated rider');
-        assert.ok(tickCommands.includes(`execute as @e[type=minecraft:block_display,tag=${tag}_gun] at @s rotated as @a[name="Steve",nbt={RootVehicle:{Entity:{id:"minecraft:horse"}}}] run rotate @s ~ ~`),
-            'the gun display takes the rider pitch so it aims up and down');
         assert.ok(tickCommands.every(command => !/\bexecute\b.*\brun\s+(?:tp|summon|fill|give|ride)\b/.test(command)),
             'no tank tick command runs a blocked command through execute');
         sent.length = 0;

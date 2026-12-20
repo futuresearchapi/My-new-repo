@@ -195,8 +195,7 @@ class Cars {
                 `execute as @e[type=minecraft:block_display,tag=${record.bodyTag}] rotated as @n[type=minecraft:horse,tag=${tag}] run rotate @s ~ 0`,
                 `tp @e[type=minecraft:block_display,tag=${record.gunTag}] @n[type=minecraft:horse,tag=${tag}]`,
                 `execute as @e[type=minecraft:block_display,tag=${record.gunTag}] rotated as @n[type=minecraft:horse,tag=${tag}] run rotate @s ~ 0`,
-                `tp @e[type=minecraft:block_display,tag=${record.gunTag}] @a[name=${selector},nbt={RootVehicle:{Entity:{id:"minecraft:horse"}}}]`,
-                `execute as @e[type=minecraft:block_display,tag=${record.gunTag}] at @s rotated as @a[name=${selector},nbt={RootVehicle:{Entity:{id:"minecraft:horse"}}}] run rotate @s ~ ~`
+                `tp @e[type=minecraft:block_display,tag=${record.gunTag}] @a[name=${selector},nbt={RootVehicle:{Entity:{id:"minecraft:horse"}}}]`
             ];
         }
         return [
