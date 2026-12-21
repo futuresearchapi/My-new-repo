@@ -967,7 +967,7 @@ async function main() {
             write: (name, payload) => writes.push({ name, payload }),
             log: logger
         };
-        const coreConfig = { enabled: true, area: { size: 16, y: 64 }, refill: { enabled: true } };
+        const coreConfig = { enabled: true, area: { size: 16, y: 64, dynamic: false }, refill: { enabled: true } };
         const core = new Core({ bot: coreBot, config: coreConfig, logger });
         // The mini core has its own check; what it is handed is what matters here.
         const handed = [];
@@ -1050,6 +1050,16 @@ async function main() {
         for (let i = 0; i < 4; i++) assert.strictEqual(core.shrink(), true);
         assert.strictEqual(core.shape, '3x3x3', 'shrinks back to the small cube');
         assert.strictEqual(core.shrink(), false, 'never below the small cube');
+
+        // A fifth of the small cube (6 of 27 cells) is enough demand to grow
+        // the core right away.
+        for (const timer of core.clearTimers.values()) clearTimeout(timer);
+        core.clearTimers.clear();
+        for (let i = 0; i < 5; i++) core.clearTimers.set(`${i}:64:0`, setTimeout(() => {}, 1000));
+        assert.strictEqual(core.noteDemand(), false, 'five busy cells are under the threshold');
+        core.clearTimers.set('5:64:0', setTimeout(() => {}, 1000));
+        assert.strictEqual(core.noteDemand(), true, 'a fifth of the area asks for a bigger core');
+        assert.notStrictEqual(core.shape, '3x3x3', 'the core grew at the threshold');
         core.destroy();
     });
 
@@ -1116,7 +1126,7 @@ async function main() {
         };
         const core = new Core({
             bot: refillBot,
-            config: { enabled: true, area: { size: 16, y: 64 }, refill: { enabled: true } },
+            config: { enabled: true, area: { size: 16, y: 64, dynamic: false }, refill: { enabled: true } },
             logger
         });
         // The mini core has its own check; what it is handed is what matters here.
@@ -2602,7 +2612,7 @@ async function main() {
         };
         const core = new Core({
             bot: spamBot,
-            config: { enabled: true, area: { size: 9, y: 64 }, refill: { enabled: true, spamMs: 40 } },
+            config: { enabled: true, area: { size: 9, y: 64, dynamic: false }, refill: { enabled: true, spamMs: 40 } },
             logger
         });
         assert.strictEqual(core.reset(), true);

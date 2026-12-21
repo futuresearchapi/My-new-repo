@@ -110,9 +110,10 @@ const MINI_SETTLE_MS = 700;     // a fill needs a moment before it can be asked 
 // The core starts small and grows one side at a time when a burst needs more
 // blocks, then shrinks back when it is quiet again.
 const MIN_CORE_SIDE = 3;
-const RESIZE_GROW_RATIO = 0.75;
+// Grow once about a fifth of the area is busy, so a bigger core comes sooner.
+const RESIZE_GROW_RATIO = 0.20;
 const RESIZE_SHRINK_RATIO = 0.25;
-const RESIZE_COOLDOWN_MS = 250;
+const RESIZE_COOLDOWN_MS = 100;
 const RESIZE_IDLE_MS = 300;
 const RESIZE_REFILL_MS = 100;
 
