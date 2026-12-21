@@ -211,7 +211,10 @@ class CommandRegistry {
             if (broadcast) {
                 let component = toComponent(text);
                 if (bot.clickTokens?.transform) {
-                    component = bot.clickTokens.transform(component, command?.name || label, { player: parsed.username });
+                    // A broadcast is seen by everyone, so the button is not
+                    // pinned to the player who ran the command: any player who
+                    // clicks it runs the action as themselves.
+                    component = bot.clickTokens.transform(component, command?.name || label);
                 }
                 const message = tellraw.flatten(component)
                     .map(part => minimessage.fromComponent(part))
