@@ -4,7 +4,12 @@ name: Deploy to host
 #
 # What lives only on the host is left alone: config.json, .env and everything
 # under data/ (the live SQLite database, filters, cloops, whitelists) are never
-# sent or deleted, and node_modules stays whatever the host installed.
+# sent or deleted, and node_modules stays whatever the host installed. After the
+# upload, the host's data/ directory is copied back into the repo, committed and
+# pushed to main so the live data is backed up in git.
+#
+# The workflow needs write access to the repo to push the data backup. If branch
+# protection blocks the push, allow GitHub Actions to push to main.
 #
 # Every run compares the host with the repo: a file missing on the host is put
 # back, a file gone from the repo is deleted, and unchanged files are skipped.
@@ -27,6 +32,9 @@ on:
 concurrency:
   group: deploy-host
   cancel-in-progress: false
+
+permissions:
+  contents: write
 
 jobs:
   deploy:
@@ -195,3 +203,47 @@ jobs:
 
           echo "mode: $MODE"
           lftp -f "$RUNNER_TEMP/deploy.lftp" < /dev/null
+
+      # Copy the host's live data/ (SQLite database, filters, cloops, whitelists)
+      # back into the repo and push it. A pushed commit made with GITHUB_TOKEN
+      # does not start another workflow run, so this cannot loop.
+      - name: Copy host data into the repo
+        env:
+          LFTP_PASSWORD: ${{ secrets.SFTP_PASSWORD }}
+          SFTP_HOST: ${{ secrets.SFTP_HOST || 'node001.infynix.de' }}
+          SFTP_USER: ${{ secrets.SFTP_USER || 'vojtikvokoun.aa3cd431' }}
+          SFTP_PORT: ${{ secrets.SFTP_PORT || '43817' }}
+          SFTP_PATH: ${{ secrets.SFTP_PATH || '.' }}
+        run: |
+          if [ -z "$LFTP_PASSWORD" ]; then
+            echo "::warning::SFTP_PASSWORD is not set, so no data was copied back."
+            exit 0
+          fi
+
+          mkdir -p data
+          {
+            echo 'set sftp:connect-program "ssh -a -x -o StrictHostKeyChecking=accept-new"'
+            echo 'set net:timeout 20'
+            echo 'set net:max-retries 3'
+            echo 'set cmd:fail-exit true'
+            echo "open --env-password -u \"$SFTP_USER\" \"sftp://$SFTP_HOST:$SFTP_PORT\""
+            echo "cd \"$SFTP_PATH\""
+            # --delete makes the repo's data/ match the host, including removals.
+            # data/tor/ is in .gitignore, so git never commits or pushes it.
+            echo 'mirror --delete --ignore-time --parallel=4 "data" "data"'
+            echo 'bye'
+          } > "$RUNNER_TEMP/pull-data.lftp"
+
+          lftp -f "$RUNNER_TEMP/pull-data.lftp" < /dev/null
+
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A data
+          if git diff --cached --quiet; then
+            echo 'data/ is unchanged; nothing to push.'
+            exit 0
+          fi
+          git commit -m 'chore: back up host data/'
+          git fetch origin main
+          git rebase origin/main || { git rebase --abort; exit 1; }
+          git push origin HEAD:main
