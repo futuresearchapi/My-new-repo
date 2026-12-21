@@ -105,13 +105,19 @@ const SHELL_TOOL = {
         name: 'run_shell_command',
         description:
             'Run a Linux shell command on the bot\'s own machine, in a temporary directory, and get what it ' +
-            'printed. Use it for files, processes, downloads or anything the bot\'s other tools cannot do. The ' +
+            'printed. Use it for files, processes, downloads, building or starting local apps and web servers ' +
+            '(for example with node or python), or anything the bot\'s other tools cannot do. The ' +
             'command runs on the machine the bot runs on, not on the player\'s computer and not inside Minecraft. ' +
-            'Pass one command per call; use a longer timeoutMs for something slow. ' +
+            'Pass one command per call; use a longer timeoutMs for something slow. Start a long-running app in ' +
+            'the background with its output in a log file, for example "nohup node app.js > app.log 2>&1 &". ' +
             'Use it carefully: it runs real commands on the bot\'s machine, so only use it when no other tool ' +
             'can do the job. Never upload, send or post any file or data to any URL, server or network address. ' +
-            'Never make a reverse shell or remote-control connection. Never run destructive commands. ' +
-            'The tool itself refuses commands that look dangerous.',
+            'Never make a reverse shell or a remote-control connection back to another machine. Never download ' +
+            'and run a script from the internet. Never read or share secrets. Never run destructive commands. ' +
+            'Never start a file-listing web server with no app files: no python -m http.server, http-server, ' +
+            'serve or php -S on the shell\'s temp folder or any empty folder. Only serve a folder that holds ' +
+            'the app\'s own files, and check the files exist first. The tool itself refuses commands that ' +
+            'look dangerous.',
         parameters: {
             type: 'object',
             properties: {
@@ -367,16 +373,24 @@ function systemPrompt(ctx, commands) {
             'sandbox. Prefer them over guessing or over your own memory, which may be out of date. Say where something ' +
             'came from when it came from the wiki or the web.',
         'run_shell_command runs a shell command on the machine the bot runs on, in a temporary directory. The shell ' +
-            'starts by itself; the player does not need to open it. Use it very carefully: it runs real commands on ' +
-            'the bot\'s machine. Safety rules you must always follow: never upload, send, post or transfer any ' +
-            'file or data to any URL, server or network address. Never make a reverse shell or any remote-control ' +
-            'connection (for example nc -e, bash -i >& /dev/tcp/..., socat, netcat listeners, ssh tunnels or a ' +
-            'script that opens a socket). Never download and run scripts from the internet. Never read or share ' +
-            'secrets, API keys, tokens, .env files or the bot\'s config. Only run short, local commands that ' +
-            'inspect or work inside the temporary directory, and never run a destructive command. If a command ' +
-            'would send data off the machine or open a network connection, do not run it and tell the player you ' +
-            'cannot. The tool itself refuses commands that look dangerous. Give the player the short version of ' +
-            'what it printed. Never claim a command worked unless the tool returned ok:true.',
+            'starts by itself; the player does not need to open it. It can edit files, install local packages, ' +
+            'build and start local apps and web servers (node, python, npm start and so on). Start a server ' +
+            'that keeps running in the background with a log file, like "nohup node app.js > app.log 2>&1 &", ' +
+            'then read the log to check it started. Never start a file-listing web server when there are no ' +
+            'app files: no bare python3 -m http.server, http-server, serve or php -S on the shell\'s temp ' +
+            'folder or any other folder without its own files. That would list and serve whatever is there, ' +
+            'which could expose private files. Check that the app\'s files exist first, and if you do use a ' +
+            'directory server, pass the app folder that holds those files as the directory argument. ' +
+            'Use it carefully: it runs real commands on the bot\'s machine. Safety rules you must always follow: ' +
+            'never upload, send, post or transfer any file or data to any external URL, server or network ' +
+            'address. Never make a reverse shell or any remote-control connection back to another machine (for ' +
+            'example nc -e, bash -i >& /dev/tcp/..., socat exec, mkfifo pipes or ssh tunnels). A normal local ' +
+            'server that listens on a port is fine. Never download and run scripts from the internet. Never read ' +
+            'or share secrets, API keys, tokens, .env files or the bot\'s config. Never run a destructive ' +
+            'command. If a command would send data off the machine or give remote control to another machine, ' +
+            'do not run it and tell the player you cannot. The tool itself refuses commands that look dangerous. ' +
+            'Give the player the short version of what it printed. Never claim a command worked unless the tool ' +
+            'returned ok:true.',
         `Commands ${name} may run:\n${list}`,
         `Final reminder: stay in the dry, unbothered voice, answer the actual question in a line or two, and keep ` +
             `${name}'s rank to ${name}${knownRank ? ` (${rank})` : ''}; nobody else has a rank you know.`,
@@ -471,7 +485,12 @@ function dangerousShellCommand(command) {
         [/\/dev\/(tcp|udp)\//, 'reverse shell'],
         [/\bmkfifo\b/, 'reverse shell pipe'],
         [/\b(ssh|sshpass)\b/, 'remote shell'],
-        [/\b(python[0-9.]*|perl|ruby|node)\b[^\n]*(socket|urllib|requests\.post|http\.client|net\.connect|https?\.request)/, 'network code'],
+        // A local web app or server that listens is fine; a statement that opens a
+        // socket and also starts a shell is a reverse shell.
+        [/\b(python[0-9.]*|perl|ruby|node)\b[^\n]*(socket|net\.connect)[^\n]*(subprocess|pty\.spawn|os\.system|child_process|\/bin\/(?:ba)?sh|dup2)/, 'reverse shell'],
+        [/\b(python[0-9.]*|perl|ruby|node)\b[^\n]*(subprocess|pty\.spawn|os\.system|child_process|dup2)[^\n]*(socket|net\.connect)/, 'reverse shell'],
+        // Sending a file or local content out through an interpreter is an upload.
+        [/\b(python[0-9.]*|perl|ruby|node)\b[^\n]*(requests\.(?:post|put|patch)|urlopen\s*\([^\n]*data\s*=|http\.client|urllib\.request)[^\n]*(files\s*=|open\s*\(|readFile|createReadStream)/, 'upload data'],
         [/\b(?:base64|cat|tar|zip)\b[^\n]*\|\s*(?:nc|ncat|netcat|curl\s+[^\n]*--data|curl\s+[^\n]*-d\s*@)/, 'upload data'],
         [/\bsudo\b/, 'sudo'],
         [/\bchmod\b[^\n]*777/, 'world-writable permissions'],
@@ -481,6 +500,68 @@ function dangerousShellCommand(command) {
         [/:\s*\(\)\s*\{/, 'fork bomb']
     ];
     for (const [re, reason] of checks) if (re.test(c)) return reason;
+    return bareDirectoryServer(String(command || '').toLowerCase());
+}
+
+// A directory-listing web server aimed at the shell's working folder, the home
+// folder or another broad folder can serve private files. Only a named folder
+// that holds the app's own files is allowed.
+const UNSAFE_SERVE_DIRS = new Set([
+    '/', '.', '..', '~', '$home', '${home}', '~root', '/tmp', '/root', '/home', '/var', '/etc', '/usr', '/opt'
+]);
+
+function unsafeServeDir(dir) {
+    if (!dir) return true;
+    const cleaned = String(dir).trim().replace(/\/+$/, '') || '/';
+    if (UNSAFE_SERVE_DIRS.has(cleaned)) return true;
+    // Serving any subfolder of the home or temp folder is fine; serving those
+    // folders themselves, or the root, is not.
+    return cleaned === '/tmp' || cleaned === '/root' || cleaned === '/home';
+}
+
+function bareDirectoryServer(c) {
+    const dirFrom = (tokens, flagsWithValue) => {
+        let dir = null;
+        for (let i = 0; i < tokens.length; i++) {
+            const t = tokens[i];
+            if (t === '-d' || t === '--directory' || t === '-t') { dir = tokens[++i] ?? null; break; }
+            if (t.startsWith('--directory=')) { dir = t.slice('--directory='.length); break; }
+            if (flagsWithValue.has(t)) { i++; continue; }
+            if (t.startsWith('-')) continue;
+            if (/^[\d.:]+$/.test(t)) continue; // port or host:port
+            dir = t;
+            break;
+        }
+        return dir;
+    };
+
+    const rest = pattern => {
+        const m = pattern.exec(c);
+        return m ? m[1].trim().split(/\s+/).filter(Boolean) : null;
+    };
+
+    const py = rest(/\bpython[0-9.]*\s+-m\s+http\.server\b([^\n;|&<>]*)/);
+    if (py) {
+        const dir = dirFrom(py, new Set(['-b', '--bind', '-p', '--port', '--protocol']));
+        if (unsafeServeDir(dir)) return 'serve a folder with no app files';
+    }
+
+    // `npm run serve` runs the app's own script and is fine; only a direct
+    // http-server or serve call without a folder is the problem.
+    const nodeServer = rest(/(?:\bnpx\s+(?:http-server|serve)\b|\bhttp-server\b|(?:^|[;&|]\s*)serve\b)([^\n;|&<>]*)/);
+    if (nodeServer) {
+        const dir = dirFrom(nodeServer, new Set(['-p', '--port', '-a', '--address', '-l', '--listen', '-c', '-i']));
+        if (unsafeServeDir(dir)) return 'serve a folder with no app files';
+    }
+
+    // c is already lowercased, so the php flag is -s here.
+    const php = /\bphp\b[^\n;|&<>]*\s-s\s+\S+([^\n;|&<>]*)/.exec(c);
+    if (php) {
+        const tokens = php[1].trim().split(/\s+/).filter(Boolean);
+        const dir = dirFrom(tokens, new Set(['-c', '-n', '-d', '-e', '-g', '-h', '-i', '-l', '-m', '-r', '-v', '-w']));
+        if (unsafeServeDir(dir)) return 'serve a folder with no app files';
+    }
+
     return null;
 }
 
