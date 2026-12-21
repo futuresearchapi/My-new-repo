@@ -1,8 +1,8 @@
 'use strict';
 
-// Owner only: make an authenticator-app enrollment for a player and send it to
-// them privately in Minecraft. The clickable message copies a standard
-// otpauth:// link (or the secret) to their clipboard, so no web page is needed.
+// Trusted+: make an authenticator-app enrollment for a player and send it to
+// them privately in Minecraft. The clickable message opens a standard
+// otpauth:// link in their authenticator app, so no web page is needed.
 // They add it to their authenticator app, then run `auth <6-digit code>` in
 // game. The code only works on the account it was issued to.
 
@@ -33,19 +33,19 @@ function sendLink(ctx, name, uuid, entry) {
         { text: '[Auth] ', color: 'aqua' },
         { text: `${entry.name}, you were given ${levelName(entry.rank)}. `, color: 'gray' },
         {
-            text: '[copy authenticator link]',
+            text: '[open authenticator app]',
             color: 'green',
             underlined: true,
-            click: { action: 'copy_to_clipboard', value: uri },
-            hover: { text: 'Click to copy the otpauth link, then add it to your authenticator app' }
+            click: { action: 'open_url', value: uri },
+            hover: { text: 'Click to open the otpauth link in your authenticator app' }
         },
         { text: ' or ', color: 'gray' },
         {
-            text: '[copy secret]',
+            text: '[copy]',
             color: 'green',
             underlined: true,
-            click: { action: 'copy_to_clipboard', value: entry.secret },
-            hover: { text: `Manual setup secret: ${entry.secret}` }
+            click: { action: 'copy_to_clipboard', value: uri },
+            hover: { text: 'Click to copy the otpauth link' }
         },
         { text: ' then run auth <6-digit code>.', color: 'gray' }
     ];
@@ -116,12 +116,8 @@ module.exports = {
             return ctx.reply(`&c[Auth] &fCould not send the auth link to ${name}.`);
         }
 
-        const prefix = ctx.prefix || '';
-        return ctx.reply(
-            `&a[Auth] &fSent a private authenticator link to &e${name}&f for &e${levelName(rank)}&f. ` +
-            `Tell them to add it to their authenticator app, then run &e${prefix}auth <6-digit code>&f. ` +
-            'The code only works on their own Minecraft account.'
-        );
+        // Only the recipient gets a message, not the player who ran the command.
+        return true;
     }
 };
 
