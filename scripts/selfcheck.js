@@ -5805,6 +5805,40 @@ async function main() {
         clicks.destroy();
     });
 
+    await check('a normal command does not execute any click token', async () => {
+        const { ClickTokens } = require('../src/clicktokens');
+        const ran = [];
+        const clicks = new ClickTokens({
+            logger,
+            uuidFor: () => null,
+            onCommand: (suggestion, clicker) => ran.push(`${clicker.name}:${suggestion}`)
+        });
+        const clickBot = { ...fakeBot, clickTokens: clicks };
+
+        config.chat.broadcastPublic = true;
+        try {
+            sent.length = 0;
+            await registry.dispatch({ bot: clickBot, parsed: parseChatLine('<Unranked> v:help') });
+            assert.ok(sent[0]?.startsWith('/bcmm '), 'a public command goes out as a broadcast');
+            const match = /<click:run_command:'(\/random value \d+\.\.\d+)'>/.exec(sent[0]);
+            assert.ok(match, 'the broadcast carries a click token');
+
+            // The bot sees its own broadcast line. It is not a click.
+            assert.strictEqual(clicks.handle(sent[0]), false);
+            await new Promise(resolve => setTimeout(resolve, 10));
+            assert.deepStrictEqual(ran, [], 'no click action ran');
+
+            // A real click by another player still runs as that player.
+            assert.strictEqual(clicks.handle(`Alex issued server command: ${match[1]}`), true);
+            await new Promise(resolve => setTimeout(resolve, 10));
+            assert.strictEqual(ran.length, 1, 'the real click ran once');
+            assert.match(ran[0], /^Alex:v:help\b/, 'the click ran as the player who clicked');
+        } finally {
+            config.chat.broadcastPublic = false;
+            clicks.destroy();
+        }
+    });
+
     await check('a click token only answers for the player it was sent to', async () => {
         const { ClickTokens } = require('../src/clicktokens');
         const clicks = new ClickTokens({ logger, uuidFor: () => null });
