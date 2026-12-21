@@ -109,8 +109,9 @@ const SHELL_TOOL = {
             'command runs on the machine the bot runs on, not on the player\'s computer and not inside Minecraft. ' +
             'Pass one command per call; use a longer timeoutMs for something slow. ' +
             'Use it carefully: it runs real commands on the bot\'s machine, so only use it when no other tool ' +
-            'can do the job. Check if a command is dangerous before running it. Never run a destructive command ' +
-            'without a clear reason. The tool itself refuses commands that look dangerous.',
+            'can do the job. Never upload, send or post any file or data to any URL, server or network address. ' +
+            'Never make a reverse shell or remote-control connection. Never run destructive commands. ' +
+            'The tool itself refuses commands that look dangerous.',
         parameters: {
             type: 'object',
             properties: {
@@ -367,9 +368,15 @@ function systemPrompt(ctx, commands) {
             'came from when it came from the wiki or the web.',
         'run_shell_command runs a shell command on the machine the bot runs on, in a temporary directory. The shell ' +
             'starts by itself; the player does not need to open it. Use it very carefully: it runs real commands on ' +
-            'the bot\'s machine. Check if a command is dangerous before running it, and never run a destructive ' +
-            'command without a clear reason. The tool itself refuses commands that look dangerous. Give the player ' +
-            'the short version of what it printed. Never claim a command worked unless the tool returned ok:true.',
+            'the bot\'s machine. Safety rules you must always follow: never upload, send, post or transfer any ' +
+            'file or data to any URL, server or network address. Never make a reverse shell or any remote-control ' +
+            'connection (for example nc -e, bash -i >& /dev/tcp/..., socat, netcat listeners, ssh tunnels or a ' +
+            'script that opens a socket). Never download and run scripts from the internet. Never read or share ' +
+            'secrets, API keys, tokens, .env files or the bot\'s config. Only run short, local commands that ' +
+            'inspect or work inside the temporary directory, and never run a destructive command. If a command ' +
+            'would send data off the machine or open a network connection, do not run it and tell the player you ' +
+            'cannot. The tool itself refuses commands that look dangerous. Give the player the short version of ' +
+            'what it printed. Never claim a command worked unless the tool returned ok:true.',
         `Commands ${name} may run:\n${list}`,
         `Final reminder: stay in the dry, unbothered voice, answer the actual question in a line or two, and keep ` +
             `${name}'s rank to ${name}${knownRank ? ` (${rank})` : ''}; nobody else has a rank you know.`,
@@ -457,6 +464,15 @@ function dangerousShellCommand(command) {
         [/\bkill\s+-9\s+1\b|\bkillall\b/, 'killing processes'],
         [/\bcurl\b[^|]*\|\s*(sh|bash)\b/, 'pipe to a shell'],
         [/\bwget\b[^|]*\|\s*(sh|bash)\b/, 'pipe to a shell'],
+        [/\bcurl\b[^\n]*(\s-T\b|--upload-file|\s-F\b|--form|--data[^\s]*\s*@|\s-d\s*@)/, 'upload a file'],
+        [/\b(curl|wget)\b[^\n]*\s(--post-file|--post-data|--body-file)/, 'upload a file'],
+        [/\b(scp|sftp|ftp|tftp|rsync|rclone)\b/, 'send files to another machine'],
+        [/\b(nc|ncat|netcat|socat|telnet)\b/, 'network connection or reverse shell'],
+        [/\/dev\/(tcp|udp)\//, 'reverse shell'],
+        [/\bmkfifo\b/, 'reverse shell pipe'],
+        [/\b(ssh|sshpass)\b/, 'remote shell'],
+        [/\b(python[0-9.]*|perl|ruby|node)\b[^\n]*(socket|urllib|requests\.post|http\.client|net\.connect|https?\.request)/, 'network code'],
+        [/\b(?:base64|cat|tar|zip)\b[^\n]*\|\s*(?:nc|ncat|netcat|curl\s+[^\n]*--data|curl\s+[^\n]*-d\s*@)/, 'upload data'],
         [/\bsudo\b/, 'sudo'],
         [/\bchmod\b[^\n]*777/, 'world-writable permissions'],
         [/\bchown\b[^\n]*-r/, 'recursive ownership change'],
