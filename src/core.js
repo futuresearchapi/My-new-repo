@@ -107,6 +107,14 @@ const POSITION_RETRIES = 20;
 const VERIFY_MS = 4000;
 const VERIFY_TIMEOUT_MS = 2500;
 const MINI_SETTLE_MS = 700;     // a fill needs a moment before it can be asked about
+// The core starts small and grows one side at a time when a burst needs more
+// blocks, then shrinks back when it is quiet again.
+const MIN_CORE_SIDE = 3;
+const RESIZE_GROW_RATIO = 0.75;
+const RESIZE_SHRINK_RATIO = 0.25;
+const RESIZE_COOLDOWN_MS = 250;
+const RESIZE_IDLE_MS = 300;
+const RESIZE_REFILL_MS = 100;
 
 // A chat message is checked by the server: a section sign (the colour code in
 // the core's name) makes it answer "Illegal characters in chat" and drop the
@@ -128,7 +136,11 @@ class Core {
         this.config = config || {};
         this.enabled = this.config.enabled !== false;
 
-        this.size = positive(this.config.area?.size, 9);
+        const configuredSize = positive(this.config.area?.size, 9);
+        this.maxSize = configuredSize;
+        this.minSize = Math.min(MIN_CORE_SIDE, this.maxSize);
+        this.dynamic = this.config.area?.dynamic !== false;
+        this.dims = { x: this.minSize, y: this.minSize, z: this.minSize };
         // The height every fill of the area lands on: underground, below what a
         // world is usually built on, so the cube is out of the way.
         this.y = Number.isFinite(Number(this.config.area?.y)) ? Number(this.config.area.y) : -30;
@@ -145,8 +157,13 @@ class Core {
         // chunk checks; a version without data must not break the core.
         this.chunkFactories = new Map();
         this.origin = { x: null, y: this.y, z: null };
-        this.bounds = { x: null, y: this.y + this.size - 1, z: null };
+        this.bounds = { x: null, y: this.y + this.dims.y - 1, z: null };
         this.cursor = 0;
+        this.resizing = false;
+        this.lastCommandAt = 0;
+        this.lastResizeAt = 0;
+        this.shrinkTimer = null;
+        this.resizeTimer = null;
         this.ready = false;
         this.everReady = false;
         // Set once the join has run its course for this connection: a position
@@ -293,7 +310,15 @@ class Core {
     }
 
     get volume() {
-        return this.size ** 3;
+        return this.dims.x * this.dims.y * this.dims.z;
+    }
+
+    get size() {
+        return Math.max(this.dims.x, this.dims.y, this.dims.z);
+    }
+
+    get shape() {
+        return `${this.dims.x}x${this.dims.y}x${this.dims.z}`;
     }
 
     logEvery(key, ms, level, ...args) {
@@ -308,7 +333,7 @@ class Core {
     status() {
         if (!this.enabled) return 'core is disabled in config';
         if (this.origin.x === null) return 'core not placed yet (no position seen)';
-        return `core ${this.size}^3, ` +
+        return `core ${this.shape}, ` +
             `${this.ready ? 'ready' : this.refilling ? 'refilling' : 'not ready'}, cursor ${this.cursor}/${this.volume}, ` +
             `name ${this.name ? this.name : 'none'}`;
     }
@@ -427,7 +452,7 @@ class Core {
 
         return [
             { text: 'core ', color: 'gray' },
-            { text: `${this.size}^3`, color: 'aqua' },
+            { text: this.shape, color: 'aqua' },
             { text: ', ', color: 'gray' },
             {
                 text: this.ready ? 'ready' : this.refilling ? 'refilling' : 'not ready',
@@ -451,17 +476,28 @@ class Core {
         if (!this.enabled) return false;
         if (!position || !Number.isFinite(position.x) || !Number.isFinite(position.z)) return false;
 
-        const x = Math.floor(position.x / this.size) * this.size;
-        const z = Math.floor(position.z / this.size) * this.size;
+        const grid = Math.max(1, this.maxSize);
+        const x = Math.floor(position.x / grid) * grid;
+        const z = Math.floor(position.z / grid) * grid;
+        const side = this.minSize;
 
+        this.dims = { x: side, y: side, z: side };
         this.origin = { x, y: this.y, z };
-        this.bounds = { x: x + this.size - 1, y: this.y + this.size - 1, z: z + this.size - 1 };
+        this.bounds = { x: x + side - 1, y: this.y + side - 1, z: z + side - 1 };
         this.cursor = 0;
         this.ready = false;
         this.ownChanges.clear();
         this.blocks.clear();
         // Timers for cells of the area being left behind mean nothing here.
         this.clearPendingCommands();
+        if (this.shrinkTimer) {
+            clearTimeout(this.shrinkTimer);
+            this.shrinkTimer = null;
+        }
+        if (this.resizeTimer) {
+            clearTimeout(this.resizeTimer);
+            this.resizeTimer = null;
+        }
         this.log.debug(`core area ${this.origin.x} ${this.origin.y} ${this.origin.z}`);
         return true;
     }
@@ -939,6 +975,7 @@ class Core {
                 mode: this.blockMode(),
                 flags: 0b101
             });
+            this.maybeShrink();
         }, this.commandTtlMs);
         timer.unref?.();
         this.clearTimers.set(key, timer);
@@ -992,8 +1029,10 @@ class Core {
         for (let attempt = 0; attempt < this.volume; attempt++) {
             const cell = this.nextCell();
             if (!cell) return null;
-            // Only skip blocks we positively know are dead.
+            // Only skip blocks we positively know are dead, and blocks that
+            // are still holding a command waiting for its ticks to finish.
             if (this.blocks.get(keyOf(cell)) === false) continue;
+            if (this.clearTimers.has(keyOf(cell))) continue;
 
             this.markOwn(cell);
 
@@ -1016,7 +1055,9 @@ class Core {
                 this.blocks.set(keyOf(cell), true);
                 this.lastLocation = cell;
                 this.scheduleClear(cell);
+                this.lastCommandAt = Date.now();
                 this.refillAfterRun();
+                this.noteDemand();
                 return cell;
             }
 
@@ -1320,13 +1361,157 @@ class Core {
     nextCell() {
         if (this.origin.x === null) return null;
         const index = this.cursor++ % this.volume;
-        const width = this.size;
-        const area = width * width;
+        const { x: width, y: height, z: depth } = this.dims;
+        const area = width * height;
 
         const x = this.origin.x + (index % width);
-        const y = this.origin.y + (Math.floor(index / width) % width);
-        const z = this.origin.z + Math.floor(index / area);
+        const y = this.origin.y + (Math.floor(index / width) % height);
+        const z = this.origin.z + Math.floor(index / area) % depth;
         return { x, y, z };
+    }
+
+    // The next shape when the core grows: one side at a time, in the order z,
+    // y, x, so 3x3x3 -> 3x3x4 -> 3x4x4 -> 4x4x4 -> 4x4x5.
+    nextGrowDims() {
+        const next = { ...this.dims };
+        if (next.x < next.y) next.x += 1;
+        else if (next.y < next.z) next.y += 1;
+        else next.z += 1;
+        if (next.x > this.maxSize || next.y > this.maxSize || next.z > this.maxSize) return null;
+        return next;
+    }
+
+    // The exact reverse: 4x4x5 -> 4x4x4 -> 3x4x4 -> 3x3x4 -> 3x3x3.
+    nextShrinkDims() {
+        const next = { ...this.dims };
+        if (next.z > next.y) next.z -= 1;
+        else if (next.x < next.y) next.y -= 1;
+        else if (next.x > this.minSize) next.x -= 1;
+        else return null;
+        if (next.x < this.minSize || next.y < this.minSize || next.z < this.minSize) return null;
+        return next;
+    }
+
+    grow() {
+        if (!this.enabled || !this.dynamic || this.resizing) return false;
+        const next = this.nextGrowDims();
+        if (!next) return false;
+        return this.resizeTo(next, 'grow');
+    }
+
+    shrink() {
+        if (!this.enabled || !this.dynamic || this.resizing) return false;
+        const next = this.nextShrinkDims();
+        if (!next) return false;
+        return this.resizeTo(next, 'shrink');
+    }
+
+    resizeTo(next, reason = 'resize') {
+        if (!next) return false;
+        const oldDims = { ...this.dims };
+        const oldBounds = { ...this.bounds };
+        const shrinking = next.x < oldDims.x || next.y < oldDims.y || next.z < oldDims.z;
+        const growing = next.x > oldDims.x || next.y > oldDims.y || next.z > oldDims.z;
+        if (!shrinking && !growing) return false;
+
+        this.resizing = true;
+        try {
+            if (shrinking && this.origin.x !== null) {
+                const clear = `fill ${this.origin.x} ${this.origin.y} ${this.origin.z} ` +
+                    `${oldBounds.x} ${oldBounds.y} ${oldBounds.z} minecraft:air`;
+                this.run(clear);
+                if (this.afterRunTimer) {
+                    clearTimeout(this.afterRunTimer);
+                    this.afterRunTimer = null;
+                }
+            }
+        } finally {
+            this.resizing = false;
+        }
+
+        this.dims = { ...next };
+        if (this.origin.x !== null) {
+            this.bounds = {
+                x: this.origin.x + next.x - 1,
+                y: this.origin.y + next.y - 1,
+                z: this.origin.z + next.z - 1
+            };
+        }
+        this.cursor = this.cursor % this.volume;
+        // Drop cells and timers that are outside the new, smaller area.
+        if (this.origin.x !== null) {
+            for (const id of [...this.blocks.keys()]) {
+                const [x, y, z] = id.split(':').map(Number);
+                if (!this.inside(x, y, z)) this.blocks.delete(id);
+            }
+            for (const [id, timer] of [...this.clearTimers]) {
+                const [x, y, z] = id.split(':').map(Number);
+                if (this.inside(x, y, z)) continue;
+                clearTimeout(timer);
+                this.clearTimers.delete(id);
+            }
+        }
+        this.lastResizeAt = Date.now();
+        this.logEvery('core-resize', 1000, 'debug',
+            `core resized to ${this.shape} (${reason})`);
+
+        const refillNow = () => {
+            if (!this.enabled || this.bot?.destroyed || this.origin.x === null) return;
+            this.refill('resize', { force: true });
+        };
+        if (shrinking) {
+            if (this.resizeTimer) clearTimeout(this.resizeTimer);
+            this.resizeTimer = setTimeout(() => {
+                this.resizeTimer = null;
+                refillNow();
+            }, RESIZE_REFILL_MS);
+            this.resizeTimer.unref?.();
+        } else {
+            refillNow();
+        }
+        this.scheduleShrinkCheck();
+        return true;
+    }
+
+    // A burst that fills most of the current area needs another side; one that
+    // has gone quiet gives a side back, but never below the starting cube.
+    noteDemand() {
+        if (!this.enabled || !this.dynamic || this.resizing || this.origin.x === null) return false;
+        const threshold = Math.max(1, Math.ceil(this.volume * RESIZE_GROW_RATIO));
+        if (this.clearTimers.size >= threshold) return this.grow();
+        return false;
+    }
+
+    scheduleShrinkCheck() {
+        if (this.shrinkTimer) clearTimeout(this.shrinkTimer);
+        this.shrinkTimer = null;
+        if (!this.enabled || !this.dynamic || this.origin.x === null) return false;
+        if (this.nextShrinkDims() === null) return false;
+        const now = Date.now();
+        const wait = Math.max(
+            RESIZE_COOLDOWN_MS - (now - this.lastResizeAt),
+            RESIZE_IDLE_MS - (now - this.lastCommandAt),
+            20
+        );
+        this.shrinkTimer = setTimeout(() => {
+            this.shrinkTimer = null;
+            if (!this.enabled || this.bot?.destroyed) return;
+            if (this.maybeShrink()) return;
+            if (this.clearTimers.size === 0 && !this.refilling) this.scheduleShrinkCheck();
+        }, wait);
+        this.shrinkTimer.unref?.();
+        return true;
+    }
+
+    maybeShrink() {
+        if (!this.enabled || !this.dynamic || this.resizing || this.origin.x === null) return false;
+        if (this.nextShrinkDims() === null) return false;
+        if (Date.now() - this.lastResizeAt < RESIZE_COOLDOWN_MS) return false;
+        if (Date.now() - this.lastCommandAt < RESIZE_IDLE_MS) return false;
+        if (this.refilling) return false;
+        const limit = Math.floor(this.volume * RESIZE_SHRINK_RATIO);
+        if (this.clearTimers.size > limit) return false;
+        return this.shrink();
     }
 
     inside(x, y, z) {
@@ -1550,9 +1735,9 @@ class Core {
     areaLoaded() {
         const position = this.bot?.position;
         if (!position || this.origin.x === null) return true; // cannot tell
-        const centerX = this.origin.x + (this.size - 1) / 2;
-        const centerZ = this.origin.z + (this.size - 1) / 2;
-        const radius = this.size + 32;
+        const centerX = this.origin.x + (this.dims.x - 1) / 2;
+        const centerZ = this.origin.z + (this.dims.z - 1) / 2;
+        const radius = Math.max(this.maxSize, this.dims.x, this.dims.z) + 32;
         return Math.abs(position.x - centerX) <= radius &&
             Math.abs(position.z - centerZ) <= radius;
     }
@@ -1680,7 +1865,7 @@ class Core {
         this.refilling = false;
         this.cursor = 0;
         this.origin = { x: null, y: this.y, z: null };
-        this.bounds = { x: null, y: this.y + this.size - 1, z: null };
+        this.bounds = { x: null, y: this.y + this.dims.y - 1, z: null };
         this.begin();
 
         // One command clears each of them, from the core that is here now. A
@@ -1892,8 +2077,18 @@ class Core {
         this.everReady = false;
         this.ready = false;
         this.refilling = false;
+        if (this.shrinkTimer) {
+            clearTimeout(this.shrinkTimer);
+            this.shrinkTimer = null;
+        }
+        if (this.resizeTimer) {
+            clearTimeout(this.resizeTimer);
+            this.resizeTimer = null;
+        }
+        this.resizing = false;
+        this.dims = { x: this.minSize, y: this.minSize, z: this.minSize };
         this.origin = { x: null, y: this.y, z: null };
-        this.bounds = { x: null, y: this.y + this.size - 1, z: null };
+        this.bounds = { x: null, y: this.y + this.dims.y - 1, z: null };
         this.cursor = 0;
         this.writeTokens = this.writeBurst;
         this.writeAt = Date.now();

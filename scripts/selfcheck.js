@@ -979,7 +979,8 @@ async function main() {
 
         assert.strictEqual(core.reset(), true);
         assert.deepStrictEqual(core.origin, { x: 32, y: 64, z: -16 });
-        assert.deepStrictEqual(core.bounds, { x: 47, y: 79, z: -1 });
+        assert.deepStrictEqual(core.bounds, { x: 34, y: 66, z: -14 });
+        assert.strictEqual(core.shape, '3x3x3', 'the core starts at 3x3x3');
 
         // The level comes from area.y alone: the area is filled at -30 however
         // high above it the bot stands.
@@ -990,11 +991,11 @@ async function main() {
         });
         assert.strictEqual(deep.reset(), true);
         assert.deepStrictEqual(deep.origin, { x: 32, y: -30, z: -16 });
-        assert.deepStrictEqual(deep.bounds, { x: 47, y: -15, z: -1 });
+        assert.deepStrictEqual(deep.bounds, { x: 34, y: -28, z: -14 });
         deep.destroy();
 
         core.refill('test');
-        assert.strictEqual(handed[0], 'fill 32 64 -16 47 79 -1 minecraft:repeating_command_block replace');
+        assert.strictEqual(handed[0], 'fill 32 64 -16 34 66 -14 minecraft:repeating_command_block replace');
         assert.deepStrictEqual(sent, [], 'a fill never goes out as chat');
 
         const first = core.run('say hello');
@@ -1013,7 +1014,7 @@ async function main() {
 
         // Our own writes must not look like damage, and neither may the fill.
         assert.strictEqual(core.onBlockChange({ location: first }), false);
-        assert.strictEqual(core.onBlockChange({ location: { x: 40, y: 70, z: -10 } }), false, 'the fill is not damage');
+        assert.strictEqual(core.onBlockChange({ location: { x: 33, y: 65, z: -15 } }), false, 'the fill is not damage');
 
         // Once the fill has landed, a real block change inside the core is damage.
         core.refilling = false;
@@ -1021,8 +1022,34 @@ async function main() {
         core.lastRefillAt = 0;
         core.ready = true;
         core.markAllAlive();
-        assert.strictEqual(core.onBlockChange({ location: { x: 40, y: 70, z: -10 } }), true);
-        assert.strictEqual(core.blocks.get('40:70:-10'), false);
+        assert.strictEqual(core.onBlockChange({ location: { x: 33, y: 65, z: -15 } }), true);
+        assert.strictEqual(core.blocks.get('33:65:-15'), false);
+        core.destroy();
+    });
+
+    await check('core grows and shrinks one side at a time', () => {
+        const core = new Core({
+            bot: {
+                position: { x: 0, y: 70, z: 0 },
+                chat: () => true,
+                write: () => true,
+                log: logger
+            },
+            config: { enabled: true, area: { size: 9, y: 64 }, refill: { enabled: true } },
+            logger
+        });
+        core.fillItem = { run: () => ({ x: 0, y: 63, z: 0 }), destroy: () => {} };
+        core.reset({ x: 0, y: 70, z: 0 });
+        assert.strictEqual(core.shape, '3x3x3', 'starts at the small cube');
+        const grown = [];
+        for (let i = 0; i < 4; i++) {
+            assert.strictEqual(core.grow(), true);
+            grown.push(core.shape);
+        }
+        assert.deepStrictEqual(grown, ['3x3x4', '3x4x4', '4x4x4', '4x4x5']);
+        for (let i = 0; i < 4; i++) assert.strictEqual(core.shrink(), true);
+        assert.strictEqual(core.shape, '3x3x3', 'shrinks back to the small cube');
+        assert.strictEqual(core.shrink(), false, 'never below the small cube');
         core.destroy();
     });
 
@@ -1070,7 +1097,7 @@ async function main() {
         // called alive while it is still empty.
         await new Promise(resolve => setTimeout(resolve, 700));
         assert.strictEqual(core.ready, true, 'the area fill has landed');
-        assert.strictEqual(core.aliveCount(), 4096, 'the whole area is standing');
+        assert.strictEqual(core.aliveCount(), 27, 'the whole 3x3x3 area is standing');
         assert.ok(writes.some(write => write.name === 'update_command_block'
             && String(write.payload.command).startsWith('fill ')),
         'the area fill went through the cube');
@@ -1170,7 +1197,8 @@ async function main() {
             'every command gets its own block');
         assert.strictEqual(writes.length, 40, 'one packet per command, nothing else');
         assert.ok(writes.every(write => write.name === 'update_command_block'));
-        assert.deepStrictEqual(handed, [], 'the mini core is not in the middle of a burst');
+        assert.ok(handed.every(text => text.startsWith('fill ')), 'only the growth fills go through the mini core');
+        assert.ok(core.shape !== '3x3x3', 'the burst grew the core');
         assert.deepStrictEqual(writes[0].payload, {
             location: cells[0], command: 'jumpscare bob 0', mode: 1, flags: 0b101
         });
@@ -1617,6 +1645,40 @@ async function main() {
         assert.strictEqual(stop.level, 'owner', 'the owner only');
         assert.deepStrictEqual(cleared, ['mini core', 'core'], 'the cube first, then the area');
         assert.strictEqual(code, 42, 'the code the workflow reads as stop');
+        assert.ok(replies.length, 'and it says so');
+    });
+
+    await check('restart clears both cores and exits non-zero for the supervisor', async () => {
+        const restart = require('../src/commands/restart');
+
+        const cleared = [];
+        const replies = [];
+        const ctx = {
+            args: [],
+            prefix: 'v\\',
+            reply: text => replies.push(text),
+            bot: {
+                core: {
+                    clear: () => (cleared.push('core'), true),
+                    fillItem: { clear: () => (cleared.push('mini core'), true) }
+                }
+            }
+        };
+
+        const realExit = process.exit;
+        let code = null;
+        process.exit = value => { code = value; };
+        try {
+            await restart.execute(ctx);
+            await new Promise(resolve => setTimeout(resolve, 1700));
+        } finally {
+            process.exit = realExit;
+        }
+
+        assert.strictEqual(restart.level, 'owner', 'the owner only');
+        assert.deepStrictEqual(cleared, ['mini core', 'core'], 'the cube first, then the area');
+        assert.notStrictEqual(code, 0, 'it exits so the supervisor starts a new process');
+        assert.notStrictEqual(code, 42, 'the stop code does not start another session');
         assert.ok(replies.length, 'and it says so');
     });
 
@@ -2626,7 +2688,7 @@ async function main() {
         modern.reset();
         assert.strictEqual(
             modern.fillCommand(),
-            "fill 0 64 0 8 72 8 minecraft:repeating_command_block{CustomName:{text:'vbot',color:'green'}} replace"
+            "fill 0 64 0 2 66 2 minecraft:repeating_command_block{CustomName:{text:'vbot',color:'green'}} replace"
         );
         assert.match(modern.status(), /name \{"text"/);
 
@@ -2634,7 +2696,7 @@ async function main() {
         legacy.reset();
         assert.strictEqual(
             legacy.fillCommand(),
-            'fill 0 64 0 8 72 8 minecraft:repeating_command_block{CustomName:\'{"text":"vbot","color":"green"}\'} replace'
+            'fill 0 64 0 2 66 2 minecraft:repeating_command_block{CustomName:\'{"text":"vbot","color":"green"}\'} replace'
         );
 
         // Without a name the fill stays plain.
@@ -2644,7 +2706,7 @@ async function main() {
             logger
         });
         plainCore.reset();
-        assert.strictEqual(plainCore.fillCommand(), 'fill 0 64 0 8 72 8 minecraft:repeating_command_block replace');
+        assert.strictEqual(plainCore.fillCommand(), 'fill 0 64 0 2 66 2 minecraft:repeating_command_block replace');
         assert.deepStrictEqual(named, [], 'fills never go out as chat');
 
         modern.destroy();
@@ -3907,7 +3969,7 @@ async function main() {
         // the way a fill leaves the bot.
         assert.strictEqual(core.refill('damaged', { force: true }), true);
         assert.strictEqual(used.length, 1);
-        assert.match(used[0], /^fill 0 64 0 8 72 8 /, 'the mini core carries the fill');
+        assert.match(used[0], /^fill 0 64 0 2 66 2 /, 'the mini core carries the fill');
         assert.deepStrictEqual(sent, [], 'nothing goes out as chat');
 
         core.refill('damaged', { force: true });
@@ -4200,7 +4262,7 @@ async function main() {
 
         const fills = sent.filter(line => line.startsWith('/fill ') || line.startsWith('fill '));
         assert.ok(fills.length >= 1, 'the area fill went out as a command line');
-        assert.ok(fills.some(line => /^\/?fill 0 64 0 3 67 3 /.test(line)),
+        assert.ok(fills.some(line => /^\/?fill 0 64 0 2 66 2 /.test(line)),
             `the main area is filled too: ${fills.join(' | ')}`);
         assert.deepStrictEqual(writes, [], 'no block write is used for a chat-only refill');
         core.destroy();
@@ -4238,7 +4300,7 @@ async function main() {
         core.onBlockChange({ location: { x: 1, y: 64, z: 1 } });
         await new Promise(resolve => setTimeout(resolve, 400));
         assert.ok(fills.length >= 1, 'damage should trigger a refill');
-        assert.match(fills[fills.length - 1], /^fill 0 64 0 3 67 3 /);
+        assert.match(fills[fills.length - 1], /^fill 0 64 0 2 66 2 /);
         assert.deepStrictEqual(sent, [], 'a refill never goes out as chat');
         core.destroy();
     });
