@@ -63,8 +63,8 @@ jobs:
 
       - name: Trust the host key
         env:
-          SFTP_HOST: ${{ secrets.SFTP_HOST || 'node001.infynix.de' }}
-          SFTP_PORT: ${{ secrets.SFTP_PORT || '43817' }}
+          SFTP_HOST: ${{ secrets.SFTP_HOST || 'sgp-one.enzonic.com' }}
+          SFTP_PORT: ${{ secrets.SFTP_PORT || '2022' }}
         run: |
           mkdir -p ~/.ssh
           ssh-keyscan -p "$SFTP_PORT" -H "$SFTP_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
@@ -99,9 +99,9 @@ jobs:
         env:
           MODE: ${{ steps.changes.outputs.mode }}
           LFTP_PASSWORD: ${{ secrets.SFTP_PASSWORD }}
-          SFTP_HOST: ${{ secrets.SFTP_HOST || 'node001.infynix.de' }}
-          SFTP_USER: ${{ secrets.SFTP_USER || 'vojtikvokoun.aa3cd431' }}
-          SFTP_PORT: ${{ secrets.SFTP_PORT || '43817' }}
+          SFTP_HOST: ${{ secrets.SFTP_HOST || 'sgp-one.enzonic.com' }}
+          SFTP_USER: ${{ secrets.SFTP_USER || 'vokounvojta03.94b1cd9f' }}
+          SFTP_PORT: ${{ secrets.SFTP_PORT || '2022' }}
           SFTP_PATH: ${{ secrets.SFTP_PATH || '.' }}
         run: |
           # The secret cannot be tested in a step `if` (workflows reject the
