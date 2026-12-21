@@ -825,6 +825,42 @@ async function main() {
         assert.match(replies[0], /authenticated as &eadmin/i);
     });
 
+    await check('authgen codes are TOTP, single-use and tied to the account', () => {
+        const os = require('node:os');
+        const path = require('node:path');
+        const fs = require('node:fs');
+        const { AuthSecrets, totpCode, STEP_MS } = require('../src/auth/totp');
+        const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'vbot-totp-')), 'auth-secrets.json');
+        try {
+            const secrets = new AuthSecrets({ file });
+            const entry = secrets.issue({
+                name: 'Alex',
+                uuid: '11111111-1111-3111-8111-111111111111',
+                rank: LEVEL.TRUSTED,
+                createdBy: 'Owner'
+            });
+            const now = Date.now();
+            const code = totpCode(entry.secret, Math.floor(now / STEP_MS));
+            const wrong = secrets.verifyCode('Alex', code, {
+                uuid: '22222222-2222-3222-8222-222222222222', requireUuid: true, now
+            });
+            assert.strictEqual(wrong.ok, false, 'a different account cannot use the code');
+            assert.strictEqual(wrong.reason, 'wrong_account');
+            const right = secrets.verifyCode('Alex', code, {
+                uuid: '11111111-1111-3111-8111-111111111111', requireUuid: true, now
+            });
+            assert.strictEqual(right.ok, true);
+            assert.strictEqual(right.entry.rank, LEVEL.TRUSTED);
+            const replay = secrets.verifyCode('Alex', code, {
+                uuid: '11111111-1111-3111-8111-111111111111', requireUuid: true, now
+            });
+            assert.strictEqual(replay.ok, false, 'a used code is refused');
+            assert.ok(new AuthSecrets({ file }).get('Alex'), 'the secret is saved on disk');
+        } finally {
+            fs.rmSync(path.dirname(file), { recursive: true, force: true });
+        }
+    });
+
     const bot = new Bot({
         server: { id: 'selfcheck', host: '127.0.0.1', port: 1, username: 'vbot', auth: 'offline' },
         config,

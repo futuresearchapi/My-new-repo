@@ -8,13 +8,14 @@ const minimessage = require('../minecraft/minimessage');
 const { cleanName } = require('../realname');
 
 class CommandRegistry {
-    constructor({ dir, config, permissions, store, logger, tokens = null }) {
+    constructor({ dir, config, permissions, store, logger, tokens = null, authSecrets = null }) {
         this.dir = dir;
         this.config = config;
         this.permissions = permissions;
         this.store = store;
         this.logger = logger;
         this.tokens = tokens;
+        this.authSecrets = authSecrets;
         // Wired after construction by index.js; commands like `servers` and
         // `netmsg` need every bot, not just the one they were typed on.
         this.manager = null;
@@ -353,6 +354,7 @@ class CommandRegistry {
             store: this.store,
             permissions: this.permissions,
             tokens: this.tokens,
+            authSecrets: this.authSecrets,
             logger: bot.log,
             username: parsed.username,
             // The account name behind the seen name, when they differ (a nick,

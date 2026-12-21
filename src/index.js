@@ -7,6 +7,7 @@ const { Logger } = require('./logger');
 const { Store } = require('./db');
 const { Permissions } = require('./permissions');
 const { Tokens } = require('./auth/tokens');
+const { AuthSecrets } = require('./auth/totp');
 const { CommandRegistry } = require('./commands');
 const { BotManager } = require('./bot/manager');
 const { attachConsole } = require('./console');
@@ -57,13 +58,19 @@ async function main() {
     const staleRanks = permissions.clearSessionRanks();
     if (staleRanks) logger.info(`cleared ${staleRanks} session rank(s) left by the last run`);
     const tokens = new Tokens({ keys: config.permissions.keys, logger });
+    // TOTP enrollment secrets from `authgen`; host-only, never in git.
+    const authSecrets = new AuthSecrets({
+        file: path.join(__dirname, '..', 'data', 'auth-secrets.json'),
+        logger
+    });
     const registry = new CommandRegistry({
         dir: path.join(__dirname, 'commands'),
         config,
         permissions,
         store,
         logger,
-        tokens
+        tokens,
+        authSecrets
     }).loadAll();
 
     // Installed before any socket exists: a first-connect failure must be

@@ -116,7 +116,7 @@ jobs:
           # or deleted, in a delta or in a full mirror.
           is_excluded() {
             case "$1" in
-              .git|.git/*|node_modules|node_modules/*|config.json|.env|data|data/*|*.log|.DS_Store)
+              .git|.git/*|node_modules|node_modules/*|config.json|.env|data|data/*|data/auth-secrets.json|*.log|.DS_Store)
                 return 0 ;;
             esac
             return 1
@@ -196,6 +196,7 @@ jobs:
             echo 'mirror -R --delete --ignore-time --parallel=4 ' \
               '--exclude-glob ".git/*" --exclude-glob "node_modules/*" ' \
               '--exclude-glob "config.json" --exclude-glob ".env" ' \
+              '--exclude-glob "data/auth-secrets.json" ' \
               '--exclude-glob "data/*" --exclude-glob "data" ' \
               '--exclude-glob "*.log" --exclude-glob ".DS_Store" . .'
             echo 'bye'
@@ -229,8 +230,10 @@ jobs:
             echo "open --env-password -u \"$SFTP_USER\" \"sftp://$SFTP_HOST:$SFTP_PORT\""
             echo "cd \"$SFTP_PATH\""
             # --delete makes the repo's data/ match the host, including removals.
-            # data/tor/ is in .gitignore, so git never commits or pushes it.
-            echo 'mirror --delete --ignore-time --parallel=4 "data" "data"'
+            # data/tor/ and data/auth-secrets.json are in .gitignore, and the
+            # secrets file is excluded here too, so it never leaves the host.
+            echo 'mirror --delete --ignore-time --parallel=4 ' \
+              '--exclude-glob "auth-secrets.json" "data" "data"'
             echo 'bye'
           } > "$RUNNER_TEMP/pull-data.lftp"
 

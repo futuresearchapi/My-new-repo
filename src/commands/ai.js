@@ -17,8 +17,9 @@ const { AIClient } = require('../ai');
 const { TOOLS: LOOKUP_TOOLS, run: runLookupTool } = require('../ai-tools');
 const { runInShell } = require('./shell');
 const { withNotice } = require('../notice');
-const { levelName } = require('../permissions');
+const { LEVEL, levelName } = require('../permissions');
 const { stripColors } = require('../minecraft/text');
+const tellraw = require('../minecraft/tellraw');
 
 const MAX_PROMPT = 500;
 const MAX_HISTORY = 20;
@@ -160,6 +161,28 @@ function playerAskedForOutput(prompt) {
     return ASKS_FOR_OUTPUT.test(String(prompt ?? ''));
 }
 
+// Recent Minecraft chat on this bot's server, so "what did they say earlier"
+// can be answered from the real lines.
+const CHAT_HISTORY_TOOL = {
+    type: 'function',
+    function: {
+        name: 'read_chat_history',
+        description:
+            'Read recent chat lines from this Minecraft server, newest last, with who said them and when. ' +
+            'Use it when the player asks what was said earlier, asks about chat history, or asks you to check ' +
+            'the chat. Pass count for how many recent lines to read (default 20, at most 100), player to keep ' +
+            'only one player\'s lines, and search to keep only lines containing some text.',
+        parameters: {
+            type: 'object',
+            properties: {
+                count: { type: 'number', description: 'How many recent lines to return. Default 20, at most 100.' },
+                player: { type: 'string', description: 'Only lines said by this player.' },
+                search: { type: 'string', description: 'Only lines containing this text, case-insensitive.' }
+            }
+        }
+    }
+};
+
 // Waiting needs the bot's own chat stream, not a lookup, so this tool lives
 // here rather than in ai-tools.
 const WAIT_TOOL = {
@@ -217,6 +240,30 @@ async function waitForChat(ctx, { from, match, timeoutMs } = {}) {
     });
 }
 
+function runChatHistory(ctx, { count, player, search } = {}) {
+    const log = Array.isArray(ctx.bot?.chatLog) ? ctx.bot.chatLog : [];
+    const wantedPlayer = String(player ?? '').trim().toLowerCase();
+    const wantedText = String(search ?? '').trim().toLowerCase();
+    let lines = log;
+    if (wantedPlayer) {
+        lines = lines.filter(entry => String(entry.username || '').toLowerCase() === wantedPlayer);
+    }
+    if (wantedText) {
+        lines = lines.filter(entry => String(entry.line || '').toLowerCase().includes(wantedText));
+    }
+    const limit = Math.min(100, Math.max(1, Math.floor(Number(count) || 20)));
+    const picked = lines.slice(-limit);
+    return {
+        ok: true,
+        count: picked.length,
+        lines: picked.map(entry => ({
+            at: new Date(entry.at).toISOString(),
+            from: entry.username || null,
+            message: entry.message
+        }))
+    };
+}
+
 // A reply may be a plain string or a tellraw component; the model only needs
 // the words, and colour codes are noise in a prompt.
 function plain(value) {
@@ -231,7 +278,7 @@ function commandsFor(ctx) {
     const registry = ctx.bot?.registry;
     if (!registry || typeof registry.listFor !== 'function') return [];
     return registry.listFor(ctx.level)
-        .filter(command => command.name !== 'ai')
+        .filter(command => command.name !== 'ai' && command.name !== 'aithink')
         .sort((a, b) => a.name.localeCompare(b.name));
 }
 
@@ -370,8 +417,9 @@ function systemPrompt(ctx, commands) {
             'read it when you are not sure instead of guessing.',
         'You can also look things up yourself: kaboom_wiki searches the Kaboom wiki at kaboom.wiki live and reads an ' +
             'article, web_search finds pages, web_fetch reads one, and run_code runs a short JavaScript snippet in a ' +
-            'sandbox. Prefer them over guessing or over your own memory, which may be out of date. Say where something ' +
-            'came from when it came from the wiki or the web.',
+            'sandbox. read_chat_history reads recent chat lines from this server, with who said them; call it when ' +
+            'the player asks what was said earlier or about chat history. Prefer them over guessing or over your ' +
+            'own memory, which may be out of date. Say where something came from when it came from the wiki or the web.',
         'run_shell_command runs a shell command on the machine the bot runs on, in a temporary directory. The shell ' +
             'starts by itself; the player does not need to open it. It can edit files, install local packages, ' +
             'build and start local apps and web servers (node, python, npm start and so on). Start a server ' +
@@ -617,6 +665,79 @@ async function runServerCommand(ctx, raw, wait = false) {
     };
 }
 
+function thinkingKeys(ctx) {
+    const bot = ctx.bot?.id || 'bot';
+    const keys = [];
+    if (ctx.uuid) keys.push(`${bot}:id:${String(ctx.uuid)}`);
+    const name = String(ctx.username || '').toLowerCase();
+    if (name) keys.push(`${bot}:name:${name}`);
+    return keys;
+}
+
+// The model's thinking for its latest reply, kept per player so the trusted
+// button can show it after the answer has gone out.
+const lastThinking = new Map();
+const THINKING_TTL_MS = 10 * 60 * 1000;
+const THINKING_MAX_CHARS = 3800;
+
+function rememberThinking(ctx, text) {
+    const body = String(text || '').trim().slice(0, THINKING_MAX_CHARS)
+        || 'The model did not return a thinking trace for this reply.';
+    const entry = { at: Date.now(), text: body };
+    const keys = thinkingKeys(ctx);
+    if (!keys.length) keys.push(`${ctx.bot?.id || 'bot'}:name:unknown`);
+    for (const key of keys) lastThinking.set(key, entry);
+    if (lastThinking.size > 500) {
+        const now = Date.now();
+        for (const [key, old] of lastThinking) {
+            if (now - old.at > THINKING_TTL_MS) lastThinking.delete(key);
+            if (lastThinking.size <= 500) break;
+        }
+        while (lastThinking.size > 500) lastThinking.delete(lastThinking.keys().next().value);
+    }
+}
+
+function thinkingFor(ctx) {
+    const now = Date.now();
+    for (const key of thinkingKeys(ctx)) {
+        const entry = lastThinking.get(key);
+        if (!entry) continue;
+        if (now - entry.at > THINKING_TTL_MS) {
+            lastThinking.delete(key);
+            continue;
+        }
+        return entry;
+    }
+    return null;
+}
+
+// The button is sent to the player alone, never broadcast, and only for
+// trusted and higher. The click token pins it to that player and the command
+// itself checks rank again.
+function sendThinkingButton(ctx) {
+    const bot = ctx.bot;
+    if (!bot || typeof bot.chat !== 'function') return;
+    if (!(ctx.level >= LEVEL.TRUSTED)) return;
+    const prefix = ctx.prefix || '';
+    const version = bot.client?.version || ctx.config?.minecraft?.version || null;
+    let component = [{
+        text: '[show thinking]',
+        color: 'dark_aqua',
+        underlined: true,
+        click: { action: 'suggest_command', value: `${prefix}aithink` },
+        hover: { text: 'Click to see the thinking behind this answer' }
+    }];
+    if (bot.clickTokens?.transform) {
+        component = bot.clickTokens.transform(component, 'ai', { player: ctx.username });
+    }
+    const target = ctx.self || ctx.username || '@p';
+    try {
+        bot.chat(tellraw.command(target, component, version));
+    } catch (error) {
+        ctx.logger?.debug?.(`thinking button failed: ${error?.message || error}`);
+    }
+}
+
 function historyFor(ctx) {
     const key = `${ctx.bot?.id || 'bot'}:${String(ctx.username || '').toLowerCase()}`;
     const history = conversations.get(key) ?? [];
@@ -694,6 +815,7 @@ module.exports = {
             for (const line of lines.slice(0, MAX_REPLY_LINES)) ctx.reply(TAG + line.slice(0, 1000));
         };
 
+        const traceParts = [];
         try {
             const answer = await withNotice(ctx, `${TAG}Thinking...`, () => ai.ask({
                 system: systemPrompt(ctx, commands),
@@ -704,12 +826,17 @@ module.exports = {
                     ...(commands.length ? [RUN_COMMAND_TOOL, HELP_TOOL] : []),
                     RUN_SERVER_TOOL,
                     SHELL_TOOL,
+                    CHAT_HISTORY_TOOL,
                     WAIT_TOOL,
                     ...LOOKUP_TOOLS
                 ],
                 // A line the model says on the way to a tool call is said now,
                 // so "hang on, checking" lands before the tool answers.
                 onText: say,
+                onTrace: part => {
+                    const text = String(part || '').trim();
+                    if (text) traceParts.push(text);
+                },
                 runTool: (name, args) => {
                     if (name === 'run_bot_command') {
                         return runBotCommand(ctx, args.command, args.visible === true, allowVisible);
@@ -721,16 +848,19 @@ module.exports = {
                         return runShellCommand(ctx, args.command, args.timeoutMs);
                     }
                     if (name === 'bot_command_help') return commandHelp(ctx, args.command);
+                    if (name === 'read_chat_history') return runChatHistory(ctx, args);
                     if (name === 'wait_for_chat') return waitForChat(ctx, args);
                     return runLookupTool(name, args);
                 }
             }));
 
             remember(key, prompt, answer);
+            rememberThinking(ctx, traceParts.join('\n'));
 
             const lines = String(answer).split(/\n+/).map(line => line.trim()).filter(Boolean);
             for (const line of lines.slice(0, MAX_REPLY_LINES)) ctx.reply(TAG + line.slice(0, 1000));
             if (!lines.length) ctx.reply(TAG + '...');
+            sendThinkingButton(ctx);
         } catch (error) {
             ctx.logger?.error?.(`ai command failed: ${error?.stack || error?.message || error}`);
             const reason = String(error?.message || error).slice(0, 180);
@@ -749,3 +879,5 @@ module.exports.runServerCommand = runServerCommand;
 module.exports.runShellCommand = runShellCommand;
 module.exports.commandHelp = commandHelp;
 module.exports.waitForChat = waitForChat;
+module.exports.runChatHistory = runChatHistory;
+module.exports.thinkingFor = thinkingFor;

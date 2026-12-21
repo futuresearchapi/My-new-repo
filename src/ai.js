@@ -41,6 +41,37 @@ function stripReasoning(value) {
     return marker === -1 ? text : text.slice(marker + '</think>'.length);
 }
 
+// The thinking trace, whichever way the endpoint sends it: a separate
+// reasoning_content field, a wrapped <think> tag, or text before a closing
+// marker inside content.
+function reasoningText(message) {
+    if (!message || typeof message !== 'object') return '';
+    const out = [];
+    for (const field of ['reasoning_content', 'reasoning', 'thinking']) {
+        const value = message[field];
+        if (typeof value === 'string' && value.trim()) out.push(value.trim());
+        else if (value && typeof value === 'object' && typeof value.content === 'string' && value.content.trim()) {
+            out.push(value.content.trim());
+        }
+    }
+
+    const content = String(message.content ?? '');
+    const tagPattern = /<(think|thinking|reasoning)>([\s\S]*?)<\/\1>/gi;
+    let match;
+    while ((match = tagPattern.exec(content))) {
+        if (match[2].trim()) out.push(match[2].trim());
+    }
+
+    const withoutTags = content.replace(tagPattern, '');
+    const marker = withoutTags.toLowerCase().lastIndexOf('</think>');
+    if (marker !== -1) {
+        const before = withoutTags.slice(0, marker).trim();
+        if (before) out.push(before);
+    }
+
+    return [...new Set(out)].join('\n').trim();
+}
+
 function cleanAnswer(value) {
     return String(value ?? '')
         .replace(/```[a-z]*\n?/gi, '')
@@ -335,7 +366,7 @@ class AIClient {
     // `runTool(name, args)` returns what the model is told the tool returned.
     // `examples` are real turns that set the voice; they sit before the history
     // and are never cut by the history window, so the persona cannot fade.
-    async ask({ system, question, history = [], examples = [], tools = [], runTool, onText, maxRounds }) {
+    async ask({ system, question, history = [], examples = [], tools = [], runTool, onText, onTrace, maxRounds }) {
         const messages = [
             { role: 'system', content: String(system || '') },
             ...examples,
@@ -354,6 +385,15 @@ class AIClient {
             } catch (error) {
                 if (usedTool) return `I ran that, but the model stopped answering: ${error.message}`;
                 throw error;
+            }
+
+            const thought = reasoningText(reply);
+            if (thought && typeof onTrace === 'function') {
+                try {
+                    onTrace(thought);
+                } catch {
+                    // A trace callback must never break the answer.
+                }
             }
 
             const calls = [
@@ -396,6 +436,13 @@ class AIClient {
                     result = { ok: false, error: error?.message || String(error) };
                 }
                 usedTool = true;
+                if (typeof onTrace === 'function') {
+                    try {
+                        onTrace(`used ${name} ${JSON.stringify(args).slice(0, 240)}`);
+                    } catch {
+                        // A trace callback must never break the answer.
+                    }
+                }
                 messages.push({
                     role: 'tool',
                     tool_call_id: call.id || `call_${round}`,
@@ -408,4 +455,4 @@ class AIClient {
     }
 }
 
-module.exports = { AIClient, DEFAULT_BASE_URL, DEFAULT_MODEL, readKeys, inlineCalls, stripReasoning };
+module.exports = { AIClient, DEFAULT_BASE_URL, DEFAULT_MODEL, readKeys, inlineCalls, stripReasoning, reasoningText };

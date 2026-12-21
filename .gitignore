@@ -15,6 +15,8 @@ config.json
 
 # Tor's DataDirectory and the torrc generated for it: machine state, not data.
 data/tor/
+# Authenticator-app secrets from `authgen`: host-only, never committed or backed up.
+data/auth-secrets.json
 
 # Written by the deploy workflow on the host, not part of the repo.
 build.json

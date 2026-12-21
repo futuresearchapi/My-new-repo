@@ -41,6 +41,8 @@ const { attachTabComplete } = require('../tabcomplete');
 const { randomName } = require('../config');
 
 const CHAT_PACKETS = ['chat', 'player_chat', 'profileless_chat', 'system_chat', 'disguised_chat'];
+// Recent chat lines kept in memory so the AI can read chat history on request.
+const CHAT_LOG_LIMIT = 200;
 
 // A vanished player is dropped from the tab list but not from a selector, so the
 // bot asks @a who is really online and reads the answer back out of chat.
@@ -230,6 +232,9 @@ class Bot extends EventEmitter {
         // bot with chat lines, and running a command for every one of them
         // crashes it. At most one dispatch per player every 500 ms.
         this.lastDispatchAt = new Map();
+        // The last CHAT_LOG_LIMIT chat lines, oldest first, for the AI's
+        // read_chat_history tool.
+        this.chatLog = [];
         // The server keeps the player "loading terrain" until the client says the
         // world is done; block placement is ignored until then.
         this.loadedSent = false;
@@ -761,6 +766,7 @@ class Bot extends EventEmitter {
             }
         }
 
+        this.recordChat(chat, parsed);
         this.emit('chat', { line: chat.line, ansi: chat.ansi, parsed, verified: chat.verified, real: chat.real });
 
         // The bot never runs commands on itself through chat (it uses the core
@@ -792,6 +798,22 @@ class Bot extends EventEmitter {
             this.registry
                 .dispatch({ bot: this, parsed, line: chat.line, verified: chat.verified, real: chat.real })
                 .catch(error => this.log.error(`command dispatch failed: ${error.stack || error.message}`));
+        }
+    }
+
+    // Keeps a bounded copy of recent chat for the AI. System lines are kept
+    // too, with no username, so "what happened in chat" can include them.
+    recordChat(chat, parsed) {
+        const line = stripColors(String(chat?.line || '')).replace(/\s+/g, ' ').trim().slice(0, 400);
+        if (!line) return;
+        this.chatLog.push({
+            at: Date.now(),
+            username: parsed?.username ? String(parsed.username).slice(0, 32) : null,
+            message: parsed?.message ? String(parsed.message).slice(0, 400) : line,
+            line
+        });
+        if (this.chatLog.length > CHAT_LOG_LIMIT) {
+            this.chatLog.splice(0, this.chatLog.length - CHAT_LOG_LIMIT);
         }
     }
 
