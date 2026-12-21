@@ -56,12 +56,20 @@ const game = {
     numberOfGuesses: 6
 };
 
-function startGame() {
+// Called once when a game finishes (win or loss), before the next game starts.
+let finishHandler = null;
+function setFinishHandler(handler) {
+    finishHandler = typeof handler === 'function' ? handler : null;
+}
+
+// maxGuesses lets a caller start one game with its own limit, without
+// changing the saved limit used by normal games.
+function startGame(maxGuesses) {
     const words = readWords();
     game.word = words[Math.floor(Math.random() * words.length)];
     game.guessedWord = '_'.repeat(game.word.length);
     game.incorrectGuesses = [];
-    game.remainingGuesses = game.numberOfGuesses;
+    game.remainingGuesses = Number.isInteger(maxGuesses) ? maxGuesses : game.numberOfGuesses;
 }
 
 game.numberOfGuesses = readMaxGuesses();
@@ -120,7 +128,16 @@ function handleChat({ bot, parsed, registry, prefix }) {
     registry.reply(bot, parsed.username, answer, 'hangman', null, '@a');
 
     if (isGameOver()) {
+        const won = game.guessedWord === game.word;
+        const word = game.word;
         registry.reply(bot, parsed.username, result(), 'hangman', null, '@a');
+        const handler = finishHandler;
+        finishHandler = null;
+        if (handler) {
+            try {
+                handler({ bot, username: parsed.username, uuid: parsed.uuid, won, word, registry });
+            } catch { /* a bad handler must not break the game */ }
+        }
         startGame();
     }
     // A guess is just a letter: it never doubles as a command.
@@ -132,6 +149,7 @@ module.exports = {
     guess,
     startGame,
     setMaxGuesses,
+    setFinishHandler,
     handleChat,
     isGameOver,
     result,

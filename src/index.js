@@ -15,6 +15,7 @@ const { createDiscordBridge } = require('./discord');
 const { discoverServers } = require('./discovery');
 const { loadEnv } = require('./env');
 const chatsync = require('./chatsync');
+const { AutoGame } = require('./autogame');
 
 // The AI key lives in .env, not in config.json. Loading it before the config
 // means VBOT_CONFIG there is honoured too.
@@ -81,6 +82,7 @@ async function main() {
     const manager = new BotManager({ config, store, permissions, registry, logger });
     // Commands such as `servers` and `netmsg` need every bot, not just their own.
     registry.manager = manager;
+    const autoGame = new AutoGame({ manager, registry, config, permissions, logger });
     manager.on('ready', bot => logger.info(`${bot.id} ready`));
     manager.on('disconnect', (bot, reason) => logger.warn(`${bot.id} disconnected: ${reason || 'unknown'}`));
     manager.on('failed', bot => logger.error(`${bot.id} stopped retrying`));
@@ -91,7 +93,9 @@ async function main() {
         } catch (error) {
             logger.debug(`chatspy/chatlink relay failed: ${error?.message || error}`);
         }
+        autoGame.noteChat(bot, event);
     });
+    autoGame.start();
 
     const bots = await manager.startAll();
     if (bots.length) {
@@ -115,6 +119,7 @@ async function main() {
         if (stopping) return;
         stopping = true;
         logger.info(`${signal} received, shutting down`);
+        autoGame.stop();
         consoleUI?.close();
         discord?.destroy();
         await manager.destroyAll();
