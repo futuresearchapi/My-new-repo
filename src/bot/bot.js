@@ -761,7 +761,7 @@ class Bot extends EventEmitter {
             }
         }
 
-        this.emit('chat', { line: chat.line, ansi: chat.ansi, parsed, verified: chat.verified });
+        this.emit('chat', { line: chat.line, ansi: chat.ansi, parsed, verified: chat.verified, real: chat.real });
 
         // The bot never runs commands on itself through chat (it uses the core
         // command blocks), so a line attributed to the bot's own name is its own

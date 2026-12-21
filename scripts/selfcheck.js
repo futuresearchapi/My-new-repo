@@ -8846,6 +8846,83 @@ async function main() {
         assert.ok(!sent.some(command => /^\/?execute\b/.test(command)), 'no car command uses execute');
     });
 
+    await check('chatspy and chatlink relay real player chat between servers', async () => {
+        const chatsync = require('../src/chatsync');
+        const { LEVEL } = require('../src/permissions');
+        const spy = require('../src/commands/chatspy');
+        const link = require('../src/commands/chatlink');
+        assert.strictEqual(registry.find('chatspy').level, LEVEL.TRUSTED, 'chatspy is trusted only');
+        assert.strictEqual(registry.find('chatlink').level, LEVEL.TRUSTED, 'chatlink is trusted only');
+        chatsync.reset();
+
+        const makeBot = id => {
+            const sent = [];
+            return {
+                id,
+                state: 'ready',
+                server: { id, host: `${id}.example`, port: 25565, username: `bot_${id}` },
+                sent,
+                chat: command => (sent.push(String(command)), true)
+            };
+        };
+        const a = makeBot('alpha');
+        const b = makeBot('beta');
+        const bots = new Map([[a.id, a], [b.id, b]]);
+        const manager = { bots };
+        const run = async (command, bot, args) => {
+            const replies = [];
+            await command.execute({
+                bot, bots, args,
+                prefix: 'v:',
+                reply: text => (replies.push(text), text)
+            });
+            return replies.join('\n');
+        };
+        const chat = (bot, username, message, real = true) => chatsync.handleChat(manager, bot, {
+            real,
+            verified: real,
+            parsed: { username, message },
+            line: `<${username}> ${message}`
+        });
+
+        // chatspy: beta's player chat shows on alpha, not the other way round.
+        await run(spy, a, ['beta']);
+        assert.deepStrictEqual(chatsync.spyList('alpha'), ['beta']);
+        assert.deepStrictEqual(chat(b, 'Steve', 'hello from beta'), ['alpha']);
+        assert.ok(a.sent.some(command => command.startsWith('/tellraw @a ') && command.includes('hello from beta')));
+        assert.strictEqual(b.sent.length, 0, 'the source server does not get its own spy line');
+
+        // System chat, tellraw and bot output are never relayed.
+        a.sent.length = 0;
+        assert.deepStrictEqual(chat(b, 'Steve', 'fake', false), [], 'unverified system chat is ignored');
+        assert.deepStrictEqual(chat(b, 'bot_beta', 'own output'), [], 'the bot own line is ignored');
+        assert.strictEqual(a.sent.length, 0);
+
+        // Turning spy off stops it.
+        await run(spy, a, ['off']);
+        a.sent.length = 0;
+        assert.deepStrictEqual(chat(b, 'Steve', 'after off'), []);
+
+        // chatlink: both servers see each other's player chat.
+        await run(link, a, ['beta']);
+        assert.deepStrictEqual(chatsync.linkList('alpha'), ['beta']);
+        assert.deepStrictEqual(chatsync.linkList('beta'), ['alpha']);
+        a.sent.length = 0;
+        b.sent.length = 0;
+        assert.deepStrictEqual(chat(a, 'Alex', 'one way'), ['beta']);
+        assert.deepStrictEqual(chat(b, 'Steve', 'other way'), ['alpha']);
+        assert.ok(b.sent.some(command => command.includes('one way')));
+        assert.ok(a.sent.some(command => command.includes('other way')));
+
+        // Unlinking stops both directions.
+        await run(link, a, ['off']);
+        a.sent.length = 0;
+        b.sent.length = 0;
+        assert.deepStrictEqual(chat(a, 'Alex', 'gone'), []);
+        assert.deepStrictEqual(chat(b, 'Steve', 'gone too'), []);
+        chatsync.reset();
+    });
+
     store.close();
 
     console.log(results.join('\n'));

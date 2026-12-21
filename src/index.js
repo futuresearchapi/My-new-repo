@@ -13,6 +13,7 @@ const { attachConsole } = require('./console');
 const { createDiscordBridge } = require('./discord');
 const { discoverServers } = require('./discovery');
 const { loadEnv } = require('./env');
+const chatsync = require('./chatsync');
 
 // The AI key lives in .env, not in config.json. Loading it before the config
 // means VBOT_CONFIG there is honoured too.
@@ -78,6 +79,11 @@ async function main() {
     manager.on('failed', bot => logger.error(`${bot.id} stopped retrying`));
     manager.on('chat', (bot, event) => {
         if (event.parsed) logger.debug(`[${bot.id}] ${event.parsed.username}: ${event.parsed.message}`);
+        try {
+            chatsync.handleChat(manager, bot, event);
+        } catch (error) {
+            logger.debug(`chatspy/chatlink relay failed: ${error?.message || error}`);
+        }
     });
 
     const bots = await manager.startAll();
