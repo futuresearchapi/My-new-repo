@@ -19,9 +19,9 @@ name: Deploy to host
 #
 # Repository secrets (Settings -> Secrets and variables -> Actions):
 #   SFTP_PASSWORD  required; without it the upload step is skipped
-#   SFTP_USER      optional, default qikseek.67c754e4
-#   SFTP_HOST      optional, default node001.infynix.de (host only, no sftp://)
-#   SFTP_PORT      optional, default 43817
+#   SFTP_USER      optional, default vokounvojta03.94b1cd9f
+#   SFTP_HOST      optional, default sgp-one.enzonic.com (host only, no sftp://)
+#   SFTP_PORT      optional, default 2022
 #   SFTP_PATH      optional remote directory, default . (the login home)
 
 on:
@@ -211,9 +211,9 @@ jobs:
       - name: Copy host data into the repo
         env:
           LFTP_PASSWORD: ${{ secrets.SFTP_PASSWORD }}
-          SFTP_HOST: ${{ secrets.SFTP_HOST || 'node001.infynix.de' }}
-          SFTP_USER: ${{ secrets.SFTP_USER || 'vojtikvokoun.aa3cd431' }}
-          SFTP_PORT: ${{ secrets.SFTP_PORT || '43817' }}
+          SFTP_HOST: ${{ secrets.SFTP_HOST || 'sgp-one.enzonic.com' }}
+          SFTP_USER: ${{ secrets.SFTP_USER || 'vokounvojta03.94b1cd9f' }}
+          SFTP_PORT: ${{ secrets.SFTP_PORT || '2022' }}
           SFTP_PATH: ${{ secrets.SFTP_PATH || '.' }}
         run: |
           if [ -z "$LFTP_PASSWORD" ]; then
