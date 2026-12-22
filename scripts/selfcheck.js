@@ -2262,6 +2262,50 @@ async function main() {
         assert.strictEqual(messages[messages.length - 1].content, 'hey');
     });
 
+    await check('the ai context is bigger, shared by all players, and has no config option', async () => {
+        const { historyFor, remember } = require('../src/commands/ai');
+        const config = loadConfig(examplePath);
+        assert.ok(!('historyMessages' in config.ai), 'no historyMessages config option');
+
+        // Two players on the same bot get the same conversation.
+        const bot = { id: 'shared-history-check' };
+        const alice = historyFor({ bot, username: 'alice' });
+        const bob = historyFor({ bot, username: 'bob' });
+        assert.strictEqual(alice.key, bob.key, 'the key does not depend on the player');
+        remember(alice.key, 'hi', 'hello');
+        assert.strictEqual(historyFor({ bot, username: 'bob' }).history.length, 2, 'bob sees what alice said');
+
+        // 50 turns (100 messages) are kept, and ask() sends all of them even
+        // when the old config key is still in the file.
+        for (let i = 0; i < 60; i++) remember(alice.key, `q${i}`, `a${i}`);
+        assert.strictEqual(historyFor({ bot, username: 'alice' }).history.length, 100);
+        assert.strictEqual(alice.key, historyFor({ bot, username: 'alice' }).key);
+
+        const { AIClient } = require('../src/ai');
+        const bodies = [];
+        const realFetch = global.fetch;
+        try {
+            global.fetch = async (url, options) => {
+                bodies.push(JSON.parse(options.body));
+                return new Response(JSON.stringify({
+                    choices: [{ message: { role: 'assistant', content: 'yo' } }]
+                }), { status: 200, headers: { 'content-type': 'application/json' } });
+            };
+            const client = new AIClient({
+                config: { model: 'test/model', historyMessages: 2 },
+                env: { NVIDIA_API_KEY: 'nvapi-test' }
+            });
+            await client.ask({
+                system: 'sys',
+                question: 'now',
+                history: historyFor({ bot, username: 'bob' }).history
+            });
+        } finally {
+            global.fetch = realFetch;
+        }
+        assert.strictEqual(bodies[0].messages.length, 1 + 100 + 1, 'all 100 messages of shared history are sent');
+    });
+
     await check('a tool call written as text still runs, and a cut-off reply is retried', async () => {
         const { AIClient, inlineCalls, stripReasoning } = require('../src/ai');
         const tools = [{

@@ -12,6 +12,7 @@
 const DEFAULT_BASE_URL = 'https://integrate.api.nvidia.com/v1';
 const DEFAULT_MODEL = 'nvidia/nemotron-3.5-lightning-30b-a3b';
 const KEY_COOLDOWN_MS = 60000;
+const MAX_HISTORY_MESSAGES = 100;
 
 function readKeys(env = process.env, name = 'NVIDIA_API_KEY') {
     const keys = [];
@@ -370,7 +371,7 @@ class AIClient {
         const messages = [
             { role: 'system', content: String(system || '') },
             ...examples,
-            ...history.slice(-Math.max(0, Number(this.config.historyMessages) || 20)),
+            ...history.slice(-MAX_HISTORY_MESSAGES),
             { role: 'user', content: String(question || '') }
         ];
 

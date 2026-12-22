@@ -22,7 +22,7 @@ const { stripColors } = require('../minecraft/text');
 const tellraw = require('../minecraft/tellraw');
 
 const MAX_PROMPT = 500;
-const MAX_HISTORY = 20;
+const MAX_HISTORY = 50;
 const MAX_REPLY_LINES = 8;
 // Only the tag is coloured; the answer itself sits in dark gray so it reads as
 // one aside in chat instead of competing with the server's own colours.
@@ -738,8 +738,9 @@ function sendThinkingButton(ctx) {
     }
 }
 
+// One shared conversation per bot: every player adds to it and reads from it.
 function historyFor(ctx) {
-    const key = `${ctx.bot?.id || 'bot'}:${String(ctx.username || '').toLowerCase()}`;
+    const key = `${ctx.bot?.id || 'bot'}`;
     const history = conversations.get(key) ?? [];
     return { key, history };
 }
@@ -765,7 +766,7 @@ module.exports = {
     description: 'Chat with the AI, and let it run bot commands for you',
     usage: 'ai <message>',
     level: 'public',
-    hover: 'reset: forget the conversation\nRemember the conversation per player and server\n' +
+    hover: 'reset: forget the shared conversation\nAll players on the server share one conversation\n' +
         'The AI runs commands for you and keeps their output to itself unless it decides you should see it',
 
     async execute(ctx) {
@@ -881,3 +882,5 @@ module.exports.commandHelp = commandHelp;
 module.exports.waitForChat = waitForChat;
 module.exports.runChatHistory = runChatHistory;
 module.exports.thinkingFor = thinkingFor;
+module.exports.historyFor = historyFor;
+module.exports.remember = remember;

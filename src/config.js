@@ -224,8 +224,7 @@ function defaults() {
             timeoutMs: 45000,
             // How many tool rounds one question gets, i.e. how many bot
             // commands the AI may run before it has to answer.
-            maxToolRounds: 4,
-            historyMessages: 12
+            maxToolRounds: 4
         },
         // Persistent per-server command loops (cloop).
         cloops: {
@@ -495,7 +494,6 @@ function loadConfig(configPath = process.env.VBOT_CONFIG || path.join(ROOT, 'con
     ai.maxTokens = Math.max(64, Math.floor(Number(ai.maxTokens) || 2000));
     ai.timeoutMs = Math.max(1000, Math.floor(Number(ai.timeoutMs) || 45000));
     ai.maxToolRounds = Math.min(12, Math.max(0, Math.floor(Number(ai.maxToolRounds) || 4)));
-    ai.historyMessages = Math.max(0, Math.floor(Number(ai.historyMessages) || 12));
 
     if (!isObject(config.tor)) config.tor = {};
     const tor = config.tor;
