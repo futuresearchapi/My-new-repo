@@ -21,17 +21,8 @@ function targetUuid(ctx, name) {
     return normalizeUuid(row?.uuid || ctx.bot?.uuidFor?.(name) || null);
 }
 
-function sendLink(ctx, name, uuid, entry) {
-    const accounts = ctx.bots instanceof Map ? [...ctx.bots.values()] : (ctx.bot ? [ctx.bot] : []);
-    const bot = accounts.find(candidate => candidate?.state === 'ready' && candidate.onlinePlayer?.(name));
-    if (!bot) return false;
-
-    const uri = otpauthUri({ name: entry.name, rank: levelName(entry.rank), secret: entry.secret });
-    const version = bot.client?.version || ctx.config?.minecraft?.version || null;
-    const target = uuid && tellraw.uuidSupported(version) ? tellraw.uuidSelector(uuid) : name;
-    const component = [
-        { text: '[Auth] ', color: 'aqua' },
-        { text: `${entry.name}, you were given ${levelName(entry.rank)}. `, color: 'gray' },
+function linkButtons(uri) {
+    return [
         {
             text: '[open authenticator app]',
             color: 'green',
@@ -46,7 +37,32 @@ function sendLink(ctx, name, uuid, entry) {
             underlined: true,
             click: { action: 'copy_to_clipboard', value: uri },
             hover: { text: 'Click to copy the otpauth link' }
-        },
+        }
+    ];
+}
+
+function runnerComponent(entry) {
+    const uri = otpauthUri({ name: entry.name, rank: levelName(entry.rank), secret: entry.secret });
+    return [
+        { text: '[Auth] ', color: 'aqua' },
+        { text: `You gave ${entry.name} ${levelName(entry.rank)}. `, color: 'gray' },
+        ...linkButtons(uri),
+        { text: ` then give it to ${entry.name}; they run auth <6-digit code>.`, color: 'gray' }
+    ];
+}
+
+function sendLink(ctx, name, uuid, entry) {
+    const accounts = ctx.bots instanceof Map ? [...ctx.bots.values()] : (ctx.bot ? [ctx.bot] : []);
+    const bot = accounts.find(candidate => candidate?.state === 'ready' && candidate.onlinePlayer?.(name));
+    if (!bot) return false;
+
+    const uri = otpauthUri({ name: entry.name, rank: levelName(entry.rank), secret: entry.secret });
+    const version = bot.client?.version || ctx.config?.minecraft?.version || null;
+    const target = uuid && tellraw.uuidSupported(version) ? tellraw.uuidSelector(uuid) : name;
+    const component = [
+        { text: '[Auth] ', color: 'aqua' },
+        { text: `${entry.name}, you were given ${levelName(entry.rank)}. `, color: 'gray' },
+        ...linkButtons(uri),
         { text: ' then run auth <6-digit code>.', color: 'gray' }
     ];
     try {
@@ -116,10 +132,13 @@ module.exports = {
             return ctx.reply(`&c[Auth] &fCould not send the auth link to ${name}.`);
         }
 
-        // Only the recipient gets a message, not the player who ran the command.
+        // The player who ran the command also gets the link, so they can hand
+        // the code to the recipient.
+        ctx.reply(runnerComponent(entry));
         return true;
     }
 };
 
 module.exports.targetUuid = targetUuid;
 module.exports.sendLink = sendLink;
+module.exports.runnerComponent = runnerComponent;

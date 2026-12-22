@@ -861,6 +861,53 @@ async function main() {
         }
     });
 
+    await check('authgen sends the code to the player who ran it too', async () => {
+        const { AuthSecrets, otpauthUri } = require('../src/auth/totp');
+        const authgen = require('../src/commands/authgen');
+        const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'vbot-totp-run-')), 'auth-secrets.json');
+        try {
+            const secrets = new AuthSecrets({ file });
+            const targetUuid = '11111111-1111-3111-8111-111111111111';
+            const sent = [];
+            const targetBot = {
+                id: 'main',
+                state: 'ready',
+                client: { version: '1.21.4' },
+                onlinePlayer: name => (name === 'Alex' ? { uuid: targetUuid } : null),
+                chat: command => (sent.push(command), true)
+            };
+            const replies = [];
+            await authgen.execute({
+                args: ['Alex', 'trusted'],
+                level: LEVEL.TRUSTED,
+                levelName: 'trusted',
+                prefix: 'v:',
+                authSecrets: secrets,
+                bots: new Map([['main', targetBot]]),
+                bot: targetBot,
+                config: { minecraft: { version: '1.21.4' } },
+                permissions: { levelFor: () => LEVEL.PUBLIC },
+                store: {},
+                username: 'Runner',
+                account: 'Runner',
+                uuid: '33333333-3333-3333-8333-333333333333',
+                logger,
+                reply: value => replies.push(value)
+            });
+            const entry = secrets.get('Alex');
+            assert.ok(entry, 'the secret was saved');
+            const uri = otpauthUri({ name: 'Alex', rank: 'trusted', secret: entry.secret });
+            assert.ok(sent.some(command => command.includes('otpauth://totp/')), 'the target gets the link');
+            assert.strictEqual(replies.length, 1, 'the runner gets one reply');
+            const links = (Array.isArray(replies[0]) ? replies[0] : [])
+                .filter(part => part?.click?.value === uri);
+            assert.strictEqual(links.length, 2, 'the runner gets the open and copy buttons');
+            assert.match(JSON.stringify(replies[0]), /You gave Alex trusted/);
+        } finally {
+            fs.rmSync(path.dirname(file), { recursive: true, force: true });
+        }
+    });
+
     const bot = new Bot({
         server: { id: 'selfcheck', host: '127.0.0.1', port: 1, username: 'vbot', auth: 'offline' },
         config,
