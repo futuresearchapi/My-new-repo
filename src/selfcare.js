@@ -23,6 +23,10 @@ const CREATIVE_MAX_TRIES = 8;
 // Two packets in the same tick cannot produce two commands: an ask that is
 // forced by a packet still has to clear this.
 const MIN_ASK_GAP_MS = 1000;
+// How long an op or creative ask gets to show up before it counts as failed.
+// Failures are counted by fast mode to spot a filter that spams deop and
+// gamemode spectator; a single ask that lands in time does not count.
+const ASK_RESULT_MS = 1200;
 // Vanish is a plugin command: a server without it never confirms, so the ask
 // backs off and then stops instead of firing every tick.
 const VANISH_RETRY_START_MS = 5000;
@@ -266,6 +270,8 @@ class SelfCare {
 
     askOp({ immediate = false } = {}) {
         if (!this.ready) return;
+        // Fast mode sends its own op and creative spam without checking state.
+        if (this.bot.fastMode?.active) return;
         if (this.hasOp()) {
             if (this.opLevel === 0) this.opLevel = 1;
             return;
@@ -286,6 +292,9 @@ class SelfCare {
         this.lastOpAt = Date.now();
         if (this.opTries === 1) this.log.info('no op: asking for it');
         this.runChat('op @s[type=player]');
+        this.later(() => {
+            if (!this.hasOp()) this.noteAskFailure('op');
+        }, ASK_RESULT_MS);
 
         const delay = this.retryDelay(this.opTries, OP_RETRY_START_MS, OP_RETRY_CAP_MS);
         this.later(() => {
@@ -296,6 +305,7 @@ class SelfCare {
 
     ensureCreative({ immediate = false } = {}) {
         if (!this.ready || !this.creative) return;
+        if (this.bot.fastMode?.active) return;
         if (this.gamemode === 1) {
             this.creativeRequested = false;
             this.creativeTries = 0;
@@ -334,6 +344,9 @@ class SelfCare {
         this.lastCreativeAt = Date.now();
         this.creativeRequested = true;
         this.runChat('gamemode creative');
+        this.later(() => {
+            if (this.gamemode !== 1) this.noteAskFailure('creative');
+        }, ASK_RESULT_MS);
 
         this.later(() => {
             this.creativeRequested = false;
@@ -341,6 +354,15 @@ class SelfCare {
                 this.ensureCreative();
             }
         }, RETRY_MS);
+    }
+
+    // One op or creative ask did not take. Fast mode watches these and turns
+    // on after five failures in a short window.
+    noteAskFailure(kind) {
+        const fast = this.bot.fastMode;
+        if (!fast || fast.active) return false;
+        this.log?.debug?.(`${kind} ask failed while filtered; fast mode counts it`);
+        return fast.noteFailure(kind);
     }
 
     // --- spy, vanish, mute --------------------------------------------------
@@ -645,6 +667,9 @@ class SelfCare {
 
     tick() {
         if (!this.ready || !this.enabled) return;
+        // Fast mode owns op and creative during a filter and runs normal
+        // commands in chat; self care waits until the filter has gone.
+        if (this.bot.fastMode?.active) return;
         // Op is what makes creative and the core possible at all, and it is the
         // one thing that must not wait for a gamemode the server may never send.
         if (this.opLevel === 0 && !this.opRequested) this.askOp();

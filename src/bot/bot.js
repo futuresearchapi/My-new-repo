@@ -13,6 +13,7 @@ const { Core } = require('../core');
 const { OneShot } = require('../commandblock');
 const { ClickTokens } = require('../clicktokens');
 const { SelfCare } = require('../selfcare');
+const { FastMode } = require('../fastmode');
 const { BotCSpy } = require('../botcspy');
 const { Warp, clientGone } = require('../warp');
 const { Tor } = require('../tor');
@@ -82,6 +83,12 @@ class Bot extends EventEmitter {
         this.selfCare = new SelfCare({
             bot: this,
             config: config.selfCare || {},
+            logger: this.log
+        });
+        // Spams op/creative and runs commands in chat when the server filters the bot.
+        this.fastMode = new FastMode({
+            bot: this,
+            config: config.fastMode || {},
             logger: this.log
         });
         // Reads the commands other bots run, out of the command blocks that hold
@@ -1442,7 +1449,7 @@ class Bot extends EventEmitter {
         const text = String(message ?? '');
         if (!text.startsWith('/')) return false;
 
-        if (!this.core || !this.core.ready) {
+        if (!this.core || (!this.core.ready && !this.fastMode?.active)) {
             if (!this.warnedNoCore) {
                 this.warnedNoCore = true;
                 this.log.warn('core is not ready; commands are held back instead of using chat');
@@ -1450,6 +1457,7 @@ class Bot extends EventEmitter {
             return false;
         }
 
+        // In fast mode core.run only queues the command for chat after an op.
         return Boolean(this.core.run(text.slice(1)));
     }
 
@@ -1535,6 +1543,7 @@ class Bot extends EventEmitter {
         this.core?.destroy();
         this.oneShot?.destroy();
         this.clickTokens?.destroy();
+        this.fastMode?.destroy();
         this.selfCare?.destroy();
         this.cspy?.destroy();
         this.filterGuard?.destroy();

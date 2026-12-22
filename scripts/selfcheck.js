@@ -9047,6 +9047,112 @@ async function main() {
         chatsync.reset();
     });
 
+    await check('fast mode uses no core and runs commands in chat after op', async () => {
+        const { EventEmitter } = require('node:events');
+        const { FastMode } = require('../src/fastmode');
+        const bot = new EventEmitter();
+        bot.state = 'ready';
+        bot.client = {};
+        bot.server = { username: 'VBot' };
+        bot.destroyed = false;
+        bot.position = { x: 0, y: 64, z: 0 };
+        const sent = [];
+        const writes = [];
+        bot.sendChat = text => (sent.push(text), true);
+        bot.write = (name, payload) => (writes.push({ name, payload }), true);
+        bot.log = logger;
+        const fast = new FastMode({ bot, config: { spamMs: 10000, settleMs: 10 }, logger: null });
+        bot.fastMode = fast;
+        bot.core = new Core({
+            bot,
+            config: { enabled: true, area: { size: 3, y: 64, dynamic: false }, refill: { enabled: true } },
+            logger
+        });
+        bot.selfCare = { opLevel: 0, gamemode: 3 };
+
+        for (let i = 0; i < 4; i++) assert.strictEqual(fast.noteFailure('op', 1000 + i), false);
+        assert.strictEqual(fast.noteFailure('op', 1005), true, 'the fifth failure turns fast mode on');
+        assert.strictEqual(fast.active, true);
+        assert.strictEqual(bot.core.fastMode, true, 'the core is switched off');
+        clearInterval(fast.spamTimer);
+        fast.spamTimer = null;
+
+        // The core takes no fill and no command write while fast mode is on.
+        writes.length = 0;
+        assert.strictEqual(bot.core.refill('test'), false, 'no core fill in fast mode');
+        assert.strictEqual(writes.length, 0, 'no core packet in fast mode');
+        const queued = bot.core.run('say hi');
+        assert.strictEqual(queued.queued, true, 'a normal command is queued');
+        assert.strictEqual(fast.entries.length, 1);
+        assert.strictEqual(writes.length, 0, 'core.run wrote nothing');
+
+        // One tick sends one chat line: op first, then the queued command on
+        // the next tick, and it only counts as done after the settle time.
+        sent.length = 0;
+        bot.selfCare = { opLevel: 4, gamemode: 1 };
+        fast.lastChatKind = 'op';
+        fast.opProofAt = Date.now();
+        fast.spam();
+        assert.strictEqual(sent.length, 1, 'one chat line per tick');
+        assert.strictEqual(sent[0], '/say hi', 'the command runs in chat right after op');
+        assert.strictEqual(fast.entries.length, 1, 'it stays queued until confirmed');
+        fast.processPending(fast.pending.sentAt + 300);
+        assert.strictEqual(fast.entries.length, 0, 'the settled command is cleared');
+        assert.strictEqual(fast.status().commands, 1);
+
+        // A failure line means it did not run: it retries, then waits for the
+        // core when it fails too many times, without blocking the next one.
+        sent.length = 0;
+        bot.core.run('say fail');
+        for (let i = 0; i < 20 && !fast.entries[0].deferred; i++) {
+            if (fast.pending) {
+                bot.emit('chat', { line: 'You do not have permission to use this command' });
+                fast.processPending();
+            } else {
+                fast.spam();
+            }
+        }
+        assert.strictEqual(fast.pending, null, 'no retry is pending after the last failure');
+        assert.strictEqual(fast.entries[0].deferred, true, 'a command that never runs waits for the core');
+        fast.lastChatKind = 'op';
+        sent.length = 0;
+        fast.spam();
+        assert.ok(!sent.includes('/say fail'), 'a deferred command is not spammed');
+
+        bot.core.run('say next');
+        sent.length = 0;
+        for (let i = 0; i < 4 && !fast.pending; i++) fast.spam();
+        assert.ok(sent.includes('/say next'), 'the next command still runs');
+        fast.processPending(fast.pending.sentAt + 300);
+        assert.strictEqual(fast.entries.length, 1, 'only the deferred command is left');
+
+        // When the filter stops, fast mode turns off and the core drains the rest.
+        bot.selfCare = { opLevel: 4, gamemode: 1 };
+        fast.cleanSince = null;
+        const cleanAt = Date.now();
+        assert.strictEqual(fast.checkFilterGone(cleanAt), false);
+        assert.strictEqual(fast.checkFilterGone(cleanAt + fast.settleMs + 1), true, 'clean state ends fast mode');
+        assert.strictEqual(fast.active, false);
+        assert.strictEqual(bot.core.fastMode, false, 'the core is normal again');
+        await new Promise(resolve => setTimeout(resolve, 80));
+        assert.strictEqual(fast.entries.length, 0, 'the held command is drained through the core');
+        assert.ok(writes.some(w => w.name === 'update_command_block'), 'the core took the queued command');
+        fast.destroy();
+    });
+
+    await check('fast mode blocks spam and privileged commands', async () => {
+        const fastBot = { ...fakeBot, fastMode: { active: true } };
+        sent.length = 0;
+        await registry.dispatch({ bot: fastBot, parsed: parseChatLine('<Steve> v:car'), verified: true, real: true });
+        assert.ok(sent.some(line => /blocked/i.test(line) && line.includes('car')), 'car is blocked in fast mode');
+        sent.length = 0;
+        await registry.dispatch({ bot: fastBot, parsed: parseChatLine('<Steve> v:portalgun'), verified: true, real: true });
+        assert.ok(sent.some(line => /blocked/i.test(line) && line.includes('portal')), 'portalgun is blocked in fast mode');
+        sent.length = 0;
+        await registry.dispatch({ bot: fastBot, parsed: parseChatLine('<Steve> v:tab'), verified: true, real: true });
+        assert.ok(sent.some(line => /blocked/i.test(line) && line.includes('tab')), 'trusted commands are blocked in fast mode');
+    });
+
     store.close();
 
     console.log(results.join('\n'));
