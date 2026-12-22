@@ -9102,7 +9102,7 @@ async function main() {
         chatsync.reset();
     });
 
-    await check('rainbownick sets only the runner own name in rainbow hex through sudo', async () => {
+    await check('rainbownick sets only the runner own name in rainbow hex through nick', async () => {
         const out = [];
         const runner = { ...fakeBot, chat: text => (out.push(String(text)), true) };
         await registry.dispatch({
@@ -9111,14 +9111,35 @@ async function main() {
             verified: true
         });
 
-        const sudo = out.find(line => line.startsWith('/sudo '));
-        assert.ok(sudo, 'the nick goes out through sudo');
-        assert.match(sudo, /^\/sudo Steve nick /, 'runs the nick as the player who asked, not the name typed');
-        const nick = sudo.slice('/sudo Steve nick '.length);
+        // The nick is run as the runner first, without /sudo.
+        const direct = out.find(line => line.startsWith('/nick '));
+        assert.ok(direct, 'the nick goes out through /nick');
+        assert.match(direct, /^\/nick Steve /, 'runs the nick as the player who asked, not the name typed');
+        assert.ok(!out.some(line => line.startsWith('/sudo ')), 'sudo is only the fallback');
+        const nick = direct.slice('/nick Steve '.length);
         const parts = nick.match(/&#[0-9a-f]{6}./g) || [];
         assert.strictEqual(parts.length, 'Notch'.length, 'one hex color per letter');
         assert.strictEqual(parts.map(part => part.slice(8)).join(''), 'Notch', 'the typed name is kept');
         assert.ok(new Set(parts.map(part => part.slice(2, 8))).size > 1, 'the letters form a gradient');
+
+        // A refused /nick falls back to /sudo as the same player.
+        const { EventEmitter } = require('node:events');
+        const deniedOut = [];
+        const denied = Object.assign(new EventEmitter(), fakeBot, {
+            chat: text => (deniedOut.push(String(text)), true)
+        });
+        setTimeout(() => denied.emit('chat', {
+            line: 'You do not have permission to use this command.',
+            parsed: { username: 'Server', message: 'You do not have permission to use this command.' }
+        }), 20);
+        await registry.dispatch({
+            bot: denied,
+            parsed: parseChatLine('<Steve> v:rainbownick Notch'),
+            verified: true
+        });
+        const sudo = deniedOut.find(line => line.startsWith('/sudo '));
+        assert.ok(sudo, 'a refused nick falls back to sudo');
+        assert.match(sudo, /^\/sudo Steve nick /);
 
         const empty = [];
         const emptyBot = { ...fakeBot, chat: text => (empty.push(String(text)), true) };
@@ -9132,7 +9153,7 @@ async function main() {
         assert.match(usage, /rainbownick <name>/);
     });
 
-    await check('bruhify shows an animated rainbow actionbar and clears it', async () => {
+    await check('bruhify shows an animated rainbow actionbar to everyone and clears it', async () => {
         const out = [];
         const player = { ...fakeBot, chat: text => (out.push(String(text)), true) };
 
@@ -9143,6 +9164,7 @@ async function main() {
         });
         const first = out.find(line => line.startsWith('/title ') && line.includes(' actionbar '));
         assert.ok(first, 'the first actionbar title is sent');
+        assert.match(first, /^\/title @a actionbar /, 'the title goes to every player');
         assert.match(first, /"text":"h"/);
         assert.ok(first.includes('"text":"o"'), 'the whole text is in the title');
         assert.ok(/"color":"#[0-9a-f]{6}"/.test(first), 'the letters carry rainbow hex colors');
@@ -9152,6 +9174,7 @@ async function main() {
         await new Promise(resolve => setTimeout(resolve, 260));
         const second = out.find(line => line.startsWith('/title ') && line.includes(' actionbar '));
         assert.ok(second && second !== first, 'the title animates over time');
+        assert.ok(out.filter(line => line.startsWith('/title ')).length >= 2, 'several frames go out per second');
 
         // Running it again replaces the old loop with the new text.
         out.length = 0;
@@ -9165,7 +9188,9 @@ async function main() {
         const frames = out.filter(line => line.startsWith('/title ') && line.includes(' actionbar '));
         assert.ok(frames.length > 0 && frames.every(line => !line.includes('"text":"h"')),
             'only the new title loops, not the old one');
-        assert.ok(frames.length <= 4, 'two loops would double the frames');
+        // About ten frames a second: 450 ms is one frame from the command and
+        // four from the loop, and two loops would send twice as many.
+        assert.ok(frames.length >= 4 && frames.length <= 6, `one loop of frames (got ${frames.length})`);
 
         // No arguments stops the loop and clears the actionbar.
         out.length = 0;
@@ -9176,6 +9201,7 @@ async function main() {
         });
         const cleared = out.find(line => line.startsWith('/title ') && line.includes(' actionbar '));
         assert.ok(cleared, 'clearing sends an empty actionbar');
+        assert.match(cleared, /^\/title @a actionbar /);
         assert.match(cleared, /"text":""/);
         out.length = 0;
         await new Promise(resolve => setTimeout(resolve, 350));

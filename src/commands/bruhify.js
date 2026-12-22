@@ -1,14 +1,15 @@
 'use strict';
 
-// `bruhify <text>` shows the text above the player's hotbar (the action bar) in
-// a rainbow that cycles over time. Running it again replaces the old title, and
-// running it with no arguments clears it. The timer lives on the bot so each
-// player has one loop at most.
+// `bruhify <text>` shows the text above everyone's hotbar (the action bar) in a
+// rainbow that cycles over time. Running it again replaces the old title, and
+// running it with no arguments clears it. One loop runs per bot, because the
+// title is sent to @a and there is nothing per player to keep apart.
 
 const tellraw = require('../minecraft/tellraw');
 
-const TICK_MS = 200;
-const OFFSET_STEP = 25;
+// Ten frames a second looks like a smooth slide on the client.
+const TICK_MS = 100;
+const OFFSET_STEP = 10;
 const CHAR_STEP = 25;
 
 function hslToHex(h, s, l) {
@@ -36,67 +37,58 @@ function rainbowParts(text, offset) {
     }));
 }
 
-function loopsFor(bot) {
-    if (!(bot.bruhTitles instanceof Map)) bot.bruhTitles = new Map();
-    return bot.bruhTitles;
+// Everyone on the server reads the same title, so one command reaches them all.
+const TARGET = '@a';
+
+function stopLoop(bot) {
+    if (bot.bruhifyTimer) clearInterval(bot.bruhifyTimer);
+    bot.bruhifyTimer = null;
 }
 
 module.exports = {
     name: 'bruhify',
-    description: 'Show rainbow text above your hotbar (no text clears it)',
+    description: 'Show rainbow text above everyone\'s hotbar (no text clears it)',
     usage: 'bruhify [text]',
     level: 'public',
 
     async execute(ctx) {
         const bot = ctx.bot;
         const version = bot?.client?.version || ctx.client?.version || ctx.config?.minecraft?.version || null;
-        const target = ctx.self || ctx.username || '@p';
-        const key = String(ctx.uuid || ctx.username || target).toLowerCase();
-        const loops = loopsFor(bot);
 
-        // Replace an older loop for this player before anything new is sent.
-        if (loops.has(key)) {
-            clearInterval(loops.get(key));
-            loops.delete(key);
-        }
+        // An older loop goes before anything new is sent, so two loops never
+        // fight over the same action bar.
+        stopLoop(bot);
 
         const text = String(ctx.argString ?? (ctx.args || []).join(' ')).trim();
         if (!text) {
-            const sent = ctx.run(`title ${target} actionbar ${tellraw.payload({ text: '' }, version)}`);
+            const sent = ctx.run(`title ${TARGET} actionbar ${tellraw.payload({ text: '' }, version)}`);
             if (sent === false) return ctx.reply('Core is not ready; the title was not cleared.');
-            return ctx.reply('Cleared the title above your hotbar.');
+            return ctx.reply('Cleared the title above the hotbar.');
         }
 
         let offset = 0;
         const send = () => {
             if (bot.destroyed) {
-                stop();
+                stopLoop(bot);
                 return;
             }
-            const ok = ctx.run(`title ${target} actionbar ${tellraw.payload(rainbowParts(text, offset), version)}`);
+            const ok = ctx.run(`title ${TARGET} actionbar ${tellraw.payload(rainbowParts(text, offset), version)}`);
             if (ok === false) {
-                stop();
+                stopLoop(bot);
                 return;
             }
             offset = (offset + OFFSET_STEP) % 360;
         };
-        let timer = null;
-        const stop = () => {
-            if (timer) clearInterval(timer);
-            timer = null;
-            loops.delete(key);
-        };
 
         // The first frame goes out with the command; only a frame the core
         // accepted starts the repeat.
-        const first = ctx.run(`title ${target} actionbar ${tellraw.payload(rainbowParts(text, 0), version)}`);
+        const first = ctx.run(`title ${TARGET} actionbar ${tellraw.payload(rainbowParts(text, 0), version)}`);
         if (first === false) return ctx.reply('Core is not ready; the title was not shown.');
 
         offset = OFFSET_STEP;
-        timer = setInterval(send, TICK_MS);
-        timer.unref?.();
-        loops.set(key, timer);
+        bot.bruhifyTimer = setInterval(send, TICK_MS);
+        bot.bruhifyTimer.unref?.();
 
-        return ctx.reply(`Showing "${text}" above your hotbar.`);
+        return ctx.reply(`Showing "${text}" above the hotbar for everyone.`);
     }
 };

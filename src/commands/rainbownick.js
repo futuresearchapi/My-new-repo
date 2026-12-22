@@ -2,12 +2,18 @@
 
 // `rainbownick <name>` gives the player who ran it a rainbow name of their own.
 // The gradient is built here, one hex colour per letter over a random slice of
-// the rainbow, and set through Essentials' /nick as that player with /sudo, so
-// a player can only ever change themselves.
+// the rainbow. The nick is set with Essentials' /nick on the player themselves
+// first; /sudo is only the way in when the server refuses that.
+
+const { stripColors } = require('../minecraft/text');
 
 const NAME_MAX = 16;
 const ARC_MIN = 40;
 const ARC_MAX = 140;
+// How long a refusal is waited for. A server answers a command at once, and a
+// line that never comes means the nick went through.
+const REFUSED_WAIT_MS = 500;
+const REFUSED = /permission|not allowed|unknown command|incorrect argument|usage:/i;
 
 function hslToHex(h, s, l) {
     const c = (1 - Math.abs(2 * l - 1)) * s;
@@ -25,6 +31,29 @@ function hslToHex(h, s, l) {
     return [r, g, b]
         .map(value => Math.round((value + m) * 255).toString(16).padStart(2, '0'))
         .join('');
+}
+
+// Resolves true when the server answers the command with a refusal.
+function refused(bot, ms = REFUSED_WAIT_MS) {
+    if (!bot || typeof bot.on !== 'function' || typeof bot.off !== 'function') return Promise.resolve(false);
+
+    return new Promise(resolve => {
+        let done = false;
+        const finish = value => {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            bot.off('chat', onChat);
+            resolve(value);
+        };
+        const onChat = event => {
+            const line = stripColors(String(event?.line ?? event?.parsed?.message ?? '')).trim();
+            if (line && REFUSED.test(line)) finish(true);
+        };
+        const timer = setTimeout(() => finish(false), ms);
+        timer.unref?.();
+        bot.on('chat', onChat);
+    });
 }
 
 module.exports = {
@@ -63,8 +92,16 @@ module.exports = {
         });
         const nick = chars.map((char, index) => `&#${colors[index]}${char}`).join('');
 
-        const sent = ctx.run(`sudo ${target} nick ${nick}`);
+        // The bot nicks the player itself. That works when it may change the
+        // nick of another player, and it leaves no /sudo line behind.
+        const sent = ctx.run(`nick ${target} ${nick}`);
         if (sent === false) return ctx.reply('Core is not ready; your name was not changed.');
+
+        // Only a refusal the server shows puts the /sudo form in play.
+        if (await refused(ctx.bot)) {
+            const sudo = ctx.run(`sudo ${target} nick ${nick}`);
+            if (sudo === false) return ctx.reply('Core is not ready; your name was not changed.');
+        }
 
         return ctx.reply([
             { text: 'Your name is now ', color: 'gray' },
