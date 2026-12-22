@@ -901,7 +901,10 @@ async function main() {
             assert.strictEqual(replies.length, 1, 'the runner gets one reply');
             const links = (Array.isArray(replies[0]) ? replies[0] : [])
                 .filter(part => part?.click?.value === uri);
-            assert.strictEqual(links.length, 2, 'the runner gets the open and copy buttons');
+            assert.strictEqual(links.length, 1, 'the runner gets the copy button');
+            assert.strictEqual(links[0].click.action, 'copy_to_clipboard');
+            assert.ok(!sent.some(command => command.includes('open_url')),
+                'no open_url button breaks the tellraw');
             assert.match(JSON.stringify(replies[0]), /You gave Alex trusted/);
         } finally {
             fs.rmSync(path.dirname(file), { recursive: true, force: true });
