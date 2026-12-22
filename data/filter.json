@@ -100,7 +100,9 @@
         "uuids": [],
         "ips": [],
         "regex": null,
-        "mutes": []
+        "mutes": [],
+        "reasons": {},
+        "methods": {}
     },
     "yesrat": {
         "enabled": true,
