@@ -96,7 +96,7 @@ function verifyTotp(secret, code, { now = Date.now() } = {}) {
 }
 
 function otpauthUri({ name, rank = null, secret, issuer = 'vbot' }) {
-    const label = `${issuer}:${name}${rank ? ` (${rank})` : ''}`;
+    const label = `${issuer}${rank ? ` (${rank})` : ''}: ${name}`;
     const params = new URLSearchParams({
         secret,
         issuer,

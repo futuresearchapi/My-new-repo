@@ -897,6 +897,7 @@ async function main() {
             const entry = secrets.get('Alex');
             assert.ok(entry, 'the secret was saved');
             const uri = otpauthUri({ name: 'Alex', rank: 'trusted', secret: entry.secret });
+            assert.ok(uri.startsWith('otpauth://totp/vbot%20(trusted)%3A%20Alex?'), 'label is vbot (rank): name');
             assert.ok(sent.some(command => command.includes('otpauth://totp/')), 'the target gets the link');
             assert.strictEqual(replies.length, 1, 'the runner gets one reply');
             const parts = Array.isArray(replies[0]) ? replies[0] : [];
