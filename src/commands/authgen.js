@@ -1,10 +1,9 @@
 'use strict';
 
 // Trusted+: make an authenticator-app enrollment for a player and send it to
-// them privately in Minecraft. The clickable message copies a standard
-// otpauth:// link, which they add to their authenticator app, so no web page
-// is needed. The link is copied, not opened: Minecraft refuses open_url
-// buttons whose URL is not http or https, and that breaks the whole message.
+// them privately in Minecraft. The clickable message can copy the standard
+// otpauth:// link, or open it through https://linkopen.app/1/<encoded link>,
+// because Minecraft refuses open_url buttons whose URL is not http or https.
 // They add it to their authenticator app, then run `auth <6-digit code>` in
 // game. The code only works on the account it was issued to.
 
@@ -26,11 +25,19 @@ function targetUuid(ctx, name) {
 function linkButtons(uri) {
     return [
         {
-            text: '[copy authenticator link]',
+            text: '[open authenticator app]',
+            color: 'green',
+            underlined: true,
+            click: { action: 'open_url', value: `https://linkopen.app/1/${encodeURIComponent(uri)}` },
+            hover: { text: 'Click to open the otpauth link in your authenticator app' }
+        },
+        { text: ' or ', color: 'gray' },
+        {
+            text: '[copy]',
             color: 'green',
             underlined: true,
             click: { action: 'copy_to_clipboard', value: uri },
-            hover: { text: 'Click to copy the otpauth link, then add it to your authenticator app' }
+            hover: { text: 'Click to copy the otpauth link' }
         }
     ];
 }

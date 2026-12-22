@@ -899,12 +899,16 @@ async function main() {
             const uri = otpauthUri({ name: 'Alex', rank: 'trusted', secret: entry.secret });
             assert.ok(sent.some(command => command.includes('otpauth://totp/')), 'the target gets the link');
             assert.strictEqual(replies.length, 1, 'the runner gets one reply');
-            const links = (Array.isArray(replies[0]) ? replies[0] : [])
-                .filter(part => part?.click?.value === uri);
-            assert.strictEqual(links.length, 1, 'the runner gets the copy button');
-            assert.strictEqual(links[0].click.action, 'copy_to_clipboard');
-            assert.ok(!sent.some(command => command.includes('open_url')),
-                'no open_url button breaks the tellraw');
+            const parts = Array.isArray(replies[0]) ? replies[0] : [];
+            const open = parts.find(part => part?.click?.action === 'open_url');
+            const copy = parts.find(part => part?.click?.action === 'copy_to_clipboard');
+            assert.strictEqual(open?.click?.value,
+                `https://linkopen.app/1/${encodeURIComponent(uri)}`,
+                'the open button goes through linkopen with the encoded otpauth link');
+            assert.strictEqual(copy?.click?.value, uri, 'the copy button carries the otpauth link');
+            assert.ok(sent.some(command => command.includes('https://linkopen.app/1/'))
+                && sent.some(command => command.includes('copy_to_clipboard')),
+                'the target gets both buttons');
             assert.match(JSON.stringify(replies[0]), /You gave Alex trusted/);
         } finally {
             fs.rmSync(path.dirname(file), { recursive: true, force: true });
