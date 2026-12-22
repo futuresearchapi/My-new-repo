@@ -1,0 +1,7 @@
+{
+    "enabled": true,
+    "joinLimit": 5,
+    "joinWindowMs": 10000,
+    "spamLimit": 8,
+    "spamWindowMs": 5000
+}

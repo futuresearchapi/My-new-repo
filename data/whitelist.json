@@ -106,5 +106,23 @@
         "players": [],
         "uuids": [],
         "ips": []
+    },
+    "clickbyte": {
+        "enabled": false,
+        "players": [],
+        "uuids": [],
+        "ips": []
+    },
+    "dfngboom": {
+        "enabled": false,
+        "players": [],
+        "uuids": [],
+        "ips": []
+    },
+    "devspacereturn": {
+        "enabled": false,
+        "players": [],
+        "uuids": [],
+        "ips": []
     }
 }
