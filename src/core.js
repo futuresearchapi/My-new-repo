@@ -258,6 +258,9 @@ class Core {
         this.queries = new Map();
         // Log throttling to avoid console spam under load.
         this._lastLog = new Map();
+        // Fast mode switches the core off completely: commands and fills wait
+        // until the filter has gone.
+        this.fastMode = false;
     }
 
     // Whether the mini core is the bot's single oneshot block instead of a cube.
@@ -510,6 +513,9 @@ class Core {
     // is what `core refill` asks for.
     refill(reason = 'manual', { force = false, minIntervalMs = REFILL_MIN_INTERVAL_MS, chatOnly = false } = {}) {
         if (!this.enabled || !this.refillEnabled) return false;
+        // Fast mode leaves the core alone: no fill and no block write until
+        // the filter stops and fast mode turns off again.
+        if (this.fastMode) return false;
         // A join teleport is on its way: filling here would build the core at the
         // spawn the bot is leaving, so the area waits until it lands.
         if (this.joining) return false;
@@ -608,7 +614,12 @@ class Core {
                 if (make) {
                     if (!chatOnly) miniCell = this.writeIntoSurvivor(make) || mini.run(make);
                     built = Boolean(miniCell);
-                    if (!built && this.chatFill(make, reason, { force: chatOnly })) {
+                    // Fill mode does not need a block in the hand: when there is
+                    // no core block to run the cube's /fill yet, chat is the
+                    // only way to put the first cube down. Without this the
+                    // fill method waited forever for a block that could not
+                    // exist until the cube was built.
+                    if (!built && this.chatFill(make, reason, { force: chatOnly, allow: mini.method === 'fill' })) {
                         built = true;
                         viaChat = true;
                     }
@@ -851,7 +862,7 @@ class Core {
     // area can be rebuilt several times a second: each write lands in a command
     // block and runs on the next tick, which is as fast as the server goes.
     startSpam({ intervalMs, durationMs } = {}) {
-        if (!this.enabled || !this.refillEnabled) return false;
+        if (!this.enabled || !this.refillEnabled || this.fastMode) return false;
         if (this.spamTimer) return false;
         if (this.origin.x === null && !this.reset()) return false;
 
@@ -1000,6 +1011,13 @@ class Core {
         const text = String(command || '').trim().replace(/^\//, '');
         if (!text) return null;
 
+        // During fast mode the core is not used: the command goes into fast
+        // mode's queue and is run in chat right after an op.
+        if (this.fastMode) {
+            if (!this.bot?.fastMode?.queue?.(text)) return null;
+            return { x: null, y: null, z: null, queued: true };
+        }
+
         if (this.origin.x === null && !this.reset()) return null;
 
         if (!this.areaLoaded()) {
@@ -1090,9 +1108,10 @@ class Core {
     // own and no surviving core block could take it, and only once every
     // CHAT_FILL_MS, so a server that ignores chat does not get one per retry.
     // `force` is for a refill that was asked for by name: the caller wants every
-    // fill it makes to go out, not one per throttle window.
-    chatFill(command, reason = 'refill', { force = false, main = false } = {}) {
-        if (!this.chatFallback || this.joining) return false;
+    // fill it makes to go out, not one per throttle window. `allow` lets a path
+    // that has no other way out use chat even when chatFallback is off.
+    chatFill(command, reason = 'refill', { force = false, main = false, allow = false } = {}) {
+        if (!(this.chatFallback || allow) || this.joining) return false;
         if (typeof this.bot?.sendChat !== 'function') return false;
         // A chat line over the limit is cut by the server, and the whole client
         // is dropped for it. Never send one.
@@ -1126,6 +1145,12 @@ class Core {
         this.logEvery('chat-run', CHAT_RUN_MS * 20, 'warn',
             'no core block accepted the command; it went out as chat until one does');
         return { x: null, y: null, z: null, chat: true };
+    }
+
+    // Fast mode turns the whole core off while the filter is active.
+    setFastMode(on) {
+        this.fastMode = Boolean(on);
+        return this.fastMode;
     }
 
     // Listens for the reply to a block NBT query. The packet is called
@@ -1268,7 +1293,7 @@ class Core {
     runTracked(command, { delay = null, timeout = 3000 } = {}) {
         this.lastLocation = null;
         const cell = this.run(command);
-        if (!cell) return Promise.resolve(null);
+        if (!cell || cell.queued) return Promise.resolve(null);
 
         // The refill run() has just queued waits for the output to be read: it
         // would put a fresh command in the block before the query could answer.
@@ -1904,7 +1929,7 @@ class Core {
     startWatchdog() {
         if (this.watchdog || !this.enabled || !this.refillEnabled) return;
         this.watchdog = setInterval(() => {
-            if (!this.enabled || this.refilling || this.spamTimer) return;
+            if (!this.enabled || this.refilling || this.spamTimer || this.fastMode) return;
             if (this.origin.x === null && !this.reset()) return;
             if (!this.areaLoaded()) {
                 this.relocate('watchdog');
@@ -1943,7 +1968,7 @@ class Core {
     startHeightWatch() {
         if (this.heightTimer || !this.enabled || !this.joinRtp) return;
         this.heightTimer = setInterval(() => {
-            if (!this.enabled || this.joining || this.bot?.destroyed) return;
+            if (!this.enabled || this.joining || this.bot?.destroyed || this.fastMode) return;
             // A game can put the bot high on purpose (spleef builds at y=310),
             // so the height watch stays out of the way while one runs.
             if (this.bot?.gameActive === true) return;
@@ -2069,6 +2094,8 @@ class Core {
             this.heightTimer = null;
         }
         this.ownChanges.clear();
+        // Fast mode belongs to the connection.
+        this.fastMode = false;
         // Nothing may write after the connection that could carry it is gone.
         this.clearPendingCommands();
         // A reconnect rebuilds the core: the old blocks may be gone, and a stale

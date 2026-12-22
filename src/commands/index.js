@@ -7,6 +7,11 @@ const tellraw = require('../minecraft/tellraw');
 const minimessage = require('../minecraft/minimessage');
 const { cleanName } = require('../realname');
 
+// Fast mode does not use the core and only runs normal commands after an op in
+// chat. Commands that spawn command loops or entities wait, together with
+// every command above public rank.
+const FAST_MODE_BLOCKED = new Set(['portal', 'portalgun', 'pg', 'car']);
+
 class CommandRegistry {
     constructor({ dir, config, permissions, store, logger, tokens = null, authSecrets = null }) {
         this.dir = dir;
@@ -239,6 +244,13 @@ class CommandRegistry {
         if (!command) {
             play('unknown');
             reply(`Unknown command "${label}". Try ${prefix}help`);
+            return true;
+        }
+
+        // The server is filtering the bot: keep the flood commands and the
+        // privileged ones off until fast mode is over.
+        if (bot.fastMode?.active && (command.level > LEVEL.PUBLIC || FAST_MODE_BLOCKED.has(command.name))) {
+            reply(`Fast mode is on; ${command.name} is blocked for now.`);
             return true;
         }
 
