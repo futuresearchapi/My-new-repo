@@ -9047,6 +9047,86 @@ async function main() {
         chatsync.reset();
     });
 
+    await check('rainbownick sets only the runner own name in rainbow hex through sudo', async () => {
+        const out = [];
+        const runner = { ...fakeBot, chat: text => (out.push(String(text)), true) };
+        await registry.dispatch({
+            bot: runner,
+            parsed: parseChatLine('<Steve> v:rainbownick Notch'),
+            verified: true
+        });
+
+        const sudo = out.find(line => line.startsWith('/sudo '));
+        assert.ok(sudo, 'the nick goes out through sudo');
+        assert.match(sudo, /^\/sudo Steve nick /, 'runs the nick as the player who asked, not the name typed');
+        const nick = sudo.slice('/sudo Steve nick '.length);
+        const parts = nick.match(/&#[0-9a-f]{6}./g) || [];
+        assert.strictEqual(parts.length, 'Notch'.length, 'one hex color per letter');
+        assert.strictEqual(parts.map(part => part.slice(8)).join(''), 'Notch', 'the typed name is kept');
+        assert.ok(new Set(parts.map(part => part.slice(2, 8))).size > 1, 'the letters form a gradient');
+
+        const empty = [];
+        const emptyBot = { ...fakeBot, chat: text => (empty.push(String(text)), true) };
+        await registry.dispatch({
+            bot: emptyBot,
+            parsed: parseChatLine('<Steve> v:rainbownick'),
+            verified: true
+        });
+        assert.ok(!empty.some(line => line.startsWith('/sudo ')), 'no name means no sudo');
+        const usage = empty.filter(line => line.startsWith('/tellraw ')).map(decodeReply).join(' ');
+        assert.match(usage, /rainbownick <name>/);
+    });
+
+    await check('bruhify shows an animated rainbow actionbar and clears it', async () => {
+        const out = [];
+        const player = { ...fakeBot, chat: text => (out.push(String(text)), true) };
+
+        await registry.dispatch({
+            bot: player,
+            parsed: parseChatLine('<Steve> v:bruhify hello'),
+            verified: true
+        });
+        const first = out.find(line => line.startsWith('/title ') && line.includes(' actionbar '));
+        assert.ok(first, 'the first actionbar title is sent');
+        assert.match(first, /"text":"h"/);
+        assert.ok(first.includes('"text":"o"'), 'the whole text is in the title');
+        assert.ok(/"color":"#[0-9a-f]{6}"/.test(first), 'the letters carry rainbow hex colors');
+
+        // The loop sends a new frame with the colors moved along.
+        out.length = 0;
+        await new Promise(resolve => setTimeout(resolve, 260));
+        const second = out.find(line => line.startsWith('/title ') && line.includes(' actionbar '));
+        assert.ok(second && second !== first, 'the title animates over time');
+
+        // Running it again replaces the old loop with the new text.
+        out.length = 0;
+        await registry.dispatch({
+            bot: player,
+            parsed: parseChatLine('<Steve> v:bruhify bye'),
+            verified: true
+        });
+        out.length = 0;
+        await new Promise(resolve => setTimeout(resolve, 450));
+        const frames = out.filter(line => line.startsWith('/title ') && line.includes(' actionbar '));
+        assert.ok(frames.length > 0 && frames.every(line => !line.includes('"text":"h"')),
+            'only the new title loops, not the old one');
+        assert.ok(frames.length <= 4, 'two loops would double the frames');
+
+        // No arguments stops the loop and clears the actionbar.
+        out.length = 0;
+        await registry.dispatch({
+            bot: player,
+            parsed: parseChatLine('<Steve> v:bruhify'),
+            verified: true
+        });
+        const cleared = out.find(line => line.startsWith('/title ') && line.includes(' actionbar '));
+        assert.ok(cleared, 'clearing sends an empty actionbar');
+        assert.match(cleared, /"text":""/);
+        out.length = 0;
+        await new Promise(resolve => setTimeout(resolve, 350));
+        assert.strictEqual(out.filter(line => line.startsWith('/title ')).length, 0, 'the loop stopped');
+    });
+
     store.close();
 
     console.log(results.join('\n'));
