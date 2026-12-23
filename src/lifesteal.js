@@ -5,6 +5,8 @@
 // the bot reads the base value through its core and writes the new value back.
 // Players are targeted with the same uuid selector private replies use.
 
+const fs = require('node:fs');
+const path = require('node:path');
 const { normalizeUuid } = require('./minecraft/uuid');
 const { stripColors } = require('./minecraft/text');
 const tellraw = require('./minecraft/tellraw');
@@ -47,10 +49,58 @@ function parseAttributeValue(output) {
 }
 
 class Lifesteal {
-    constructor({ bot, logger }) {
+    constructor({ bot, storePath, logger }) {
         this.bot = bot;
+        this.storePath = storePath;
         this.log = logger;
         this.queue = Promise.resolve();
+    }
+
+    loadAll() {
+        try {
+            if (!fs.existsSync(this.storePath)) return {};
+            const raw = fs.readFileSync(this.storePath, 'utf8');
+            if (!raw.trim()) return {};
+            const parsed = JSON.parse(raw);
+            return parsed && typeof parsed === 'object' ? parsed : {};
+        } catch (error) {
+            this.log?.warn?.(`lifesteal: could not read ${this.storePath} (${error.message})`);
+            return {};
+        }
+    }
+
+    saveAll(all) {
+        fs.mkdirSync(path.dirname(this.storePath), { recursive: true });
+        fs.writeFileSync(this.storePath, `${JSON.stringify(all, null, 4)}\n`, 'utf8');
+    }
+
+    getServerData() {
+        const all = this.loadAll();
+        const raw = all[this.bot.id];
+        return { enabled: Boolean(raw && raw.enabled === true) };
+    }
+
+    updateServerData(updateFn) {
+        const all = this.loadAll();
+        const data = this.getServerData();
+        updateFn(data);
+        all[this.bot.id] = { ...(all[this.bot.id] || {}), enabled: data.enabled === true };
+        this.saveAll(all);
+        return { enabled: all[this.bot.id].enabled === true };
+    }
+
+    isEnabled() {
+        return this.getServerData().enabled;
+    }
+
+    on() {
+        this.updateServerData(data => { data.enabled = true; });
+        return true;
+    }
+
+    off() {
+        this.updateServerData(data => { data.enabled = false; });
+        return true;
     }
 
     playerFor(name) {
@@ -108,6 +158,7 @@ class Lifesteal {
 
     // Reads a system chat line. Returns true when it was a player kill.
     noteLine(line) {
+        if (!this.isEnabled()) return false;
         const parsed = parseDeathMessage(line);
         if (!parsed) return false;
         if (!this.isPlayer(parsed.killer)) return false;

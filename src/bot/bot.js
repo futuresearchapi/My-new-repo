@@ -173,7 +173,11 @@ class Bot extends EventEmitter {
         });
         this.portalGuns = new PortalGuns({ bot: this, logger: this.log });
         this.cars = new Cars({ bot: this, logger: this.log });
-        this.lifesteal = new Lifesteal({ bot: this, logger: this.log });
+        this.lifesteal = new Lifesteal({
+            bot: this,
+            storePath: path.join(dataDir, 'lifesteal.json'),
+            logger: this.log
+        });
         attachTabComplete(this);
 
         this.client = null;
