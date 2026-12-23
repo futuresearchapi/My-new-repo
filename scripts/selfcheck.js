@@ -1791,6 +1791,34 @@ async function main() {
             'say Steve uuid-steve',
             'say Alex uuid-alex'
         ]);
+
+        // $tab: the server is asked to complete the rest, and the command runs
+        // once for every answer it gives.
+        const asked = [];
+        bot.tabComplete = async text => {
+            asked.push(text);
+            return ['Steve', 'Alex'];
+        };
+
+        sent.length = 0;
+        await cb.execute(ctxFor('say $tab'));
+        assert.deepStrictEqual(asked, ['say'], 'the placeholder is not part of the tab request');
+        assert.deepStrictEqual(sent, ['say Steve', 'say Alex'], 'one run per completion');
+        assert.match(replies.at(-1), /2 completion\(s\)/, 'the reply counts the completions');
+
+        sent.length = 0;
+        bot.tabComplete = async () => [];
+        await cb.execute(ctxFor('say $tab'));
+        assert.strictEqual(sent.length, 0);
+        assert.match(replies.at(-1), /No completions/);
+
+        sent.length = 0;
+        bot.tabComplete = async () => ['Steve'];
+        await cb.execute(ctxFor('effect give $tab minecraft:speed $name'));
+        assert.deepStrictEqual(sent, [
+            'effect give Steve minecraft:speed Steve',
+            'effect give Steve minecraft:speed Alex'
+        ], 'a completion and a per-player placeholder work together');
     });
 
     await check('the mini core is taken away in one fill of air', async () => {
