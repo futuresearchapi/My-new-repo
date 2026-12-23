@@ -164,9 +164,7 @@
     },
     "chipboom": {
         "enabled": true,
-        "players": [
-            "bitchassgame"
-        ],
+        "players": [],
         "uuids": [],
         "ips": [],
         "regex": null,
@@ -196,9 +194,7 @@
     },
     "dfngboom": {
         "enabled": true,
-        "players": [
-            "bitchassgame"
-        ],
+        "players": [],
         "uuids": [],
         "ips": [],
         "regex": null,
