@@ -1518,6 +1518,46 @@ async function main() {
         assert.deepStrictEqual(saved.beta.ips.slice().sort(), expected, '--all reaches every configured server');
     });
 
+    await check('filter regex set with --all writes every configured server', async () => {
+        const { Filter } = require('../src/filter');
+        const command = require('../src/commands/filter');
+        const storePath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'vbot-filter-')), 'filter.json');
+        const bot = {
+            id: 'alpha',
+            server: { username: 'vbot' },
+            online: new Map(),
+            core: { volume: 1, run: () => true },
+            config: { minecraft: { servers: [{ id: 'alpha' }, { id: 'beta' }] } },
+            store: { ipsFor: () => [] },
+            ipLookup: { ipFor: () => null }
+        };
+        const filter = new Filter({ bot, storePath, logger });
+        filter.sweep = () => true;
+
+        const replies = [];
+        const run = args => command.execute({
+            args,
+            prefix: 'v\\',
+            bot: { filter },
+            reply: text => (replies.push(text), text)
+        });
+
+        await run(['regex', 'set', '^bot', '--all']);
+        assert.match(replies.at(-1), /Filter regex set to \^bot on every server/);
+        let saved = JSON.parse(fs.readFileSync(storePath, 'utf8'));
+        assert.strictEqual(saved.alpha.regex, '^bot', 'this server');
+        assert.strictEqual(saved.beta.regex, '^bot', '--all reaches every configured server');
+
+        await run(['regex', 'set', '^ally']);
+        saved = JSON.parse(fs.readFileSync(storePath, 'utf8'));
+        assert.strictEqual(saved.alpha.regex, '^ally', 'without --all only this server changes');
+        assert.strictEqual(saved.beta.regex, '^bot');
+
+        await run(['regex', 'set', '[', '--all']);
+        assert.strictEqual(replies.at(-1), 'Invalid regex.');
+        assert.strictEqual(JSON.parse(fs.readFileSync(storePath, 'utf8')).beta.regex, '^bot', 'an invalid regex writes nothing');
+    });
+
     await check('filter keeps each target\'s punishment method in the store', async () => {
         const { Filter } = require('../src/filter');
         const command = require('../src/commands/filter');

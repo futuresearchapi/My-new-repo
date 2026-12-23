@@ -609,14 +609,13 @@ class Filter {
         return true;
     }
 
-    setRegex(regex) {
-        let ok = false;
-        this.updateServerData(d => {
-            if (typeof regex !== 'string' || !regex.trim()) d.regex = null;
-            else { try { new RegExp(regex); } catch { ok = false; return; } d.regex = regex.trim(); }
-            ok = true;
-        });
-        if (ok) this.sweep(); return ok;
+    // The same regex on one server, or with `--all` on every configured one.
+    setRegex(regex, all = false) {
+        const value = typeof regex === 'string' && regex.trim() ? regex.trim() : null;
+        if (value) { try { new RegExp(value); } catch { return false; } }
+        const apply = d => { d.regex = value; };
+        if (all) this.updateEveryServerData(apply); else this.updateServerData(apply);
+        this.sweep(); return true;
     }
     getRegex() { return this.getServerData().regex; }
     removeRegex() { this.updateServerData(d => { d.regex = null; }); return true; }

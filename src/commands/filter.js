@@ -302,7 +302,8 @@ module.exports = {
             if (op === 'set') {
                 const r = args.slice(2).join(' ').trim();
                 if (!r) return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
-                return ctx.reply(f.setRegex(r) ? `Filter regex set to ${f.getRegex()}` : 'Invalid regex.');
+                const scope = all ? ' on every server' : '';
+                return ctx.reply(f.setRegex(r, all) ? `Filter regex set to ${f.getRegex()}${scope}` : 'Invalid regex.');
             }
             if (op === 'remove' || op === 'clear' || op === 'off') {
                 f.removeRegex();
