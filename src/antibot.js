@@ -221,8 +221,9 @@ class Antibot {
         if (now - lastMute < MUTE_COOLDOWN_MS) return false;
         this.lastMute.set(key, now);
         this.chatTimes.set(key, []);
+        try { bot.chat(`/deop ${clean}`); } catch { /* best effort */ }
         try { bot.chat(`/mute ${clean} 1h spam bot detected`); } catch { /* best effort */ }
-        this.log?.warn?.(`antibot: muted ${clean} for spam (${list.length} messages in ${settings.spamWindowMs}ms)`);
+        this.log?.warn?.(`antibot: deopped and muted ${clean} for spam (${list.length} messages in ${settings.spamWindowMs}ms)`);
         return true;
     }
 
