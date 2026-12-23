@@ -1,20 +1,27 @@
 {
     "kbpw": {
         "enabled": true,
-        "players": [],
-        "uuids": [],
-        "ips": [],
-        "regex": null,
-        "mutes": []
-    },
-    "blackbox": {
-        "enabled": true,
-        "players": [],
+        "players": [
+            "bitchassgame"
+        ],
         "uuids": [],
         "ips": [],
         "regex": null,
         "mutes": [],
-        "reasons": {}
+        "reasons": {},
+        "methods": {}
+    },
+    "blackbox": {
+        "enabled": true,
+        "players": [
+            "bitchassgame"
+        ],
+        "uuids": [],
+        "ips": [],
+        "regex": null,
+        "mutes": [],
+        "reasons": {},
+        "methods": {}
     },
     "chipmunk": {
         "enabled": true,
@@ -43,12 +50,15 @@
     },
     "norat": {
         "enabled": true,
-        "players": [],
+        "players": [
+            "bitchassgame"
+        ],
         "uuids": [],
         "ips": [],
         "regex": null,
         "mutes": [],
-        "reasons": {}
+        "reasons": {},
+        "methods": {}
     },
     "yesnorat": {
         "enabled": true,
@@ -77,13 +87,15 @@
     "hceboom": {
         "enabled": true,
         "players": [
-            "4a4like"
+            "4a4like",
+            "bitchassgame"
         ],
         "uuids": [],
         "ips": [],
         "regex": null,
         "mutes": [],
-        "reasons": {}
+        "reasons": {},
+        "methods": {}
     },
     "kakaboom": {
         "enabled": true,
@@ -96,7 +108,9 @@
     },
     "kaboom": {
         "enabled": true,
-        "players": [],
+        "players": [
+            "bitchassgame"
+        ],
         "uuids": [],
         "ips": [],
         "regex": null,
@@ -114,35 +128,51 @@
     },
     "noratalt": {
         "enabled": true,
-        "players": [],
+        "players": [
+            "bitchassgame"
+        ],
         "uuids": [],
         "ips": [],
         "regex": null,
-        "mutes": []
+        "mutes": [],
+        "reasons": {},
+        "methods": {}
     },
     "chayaboom": {
         "enabled": true,
-        "players": [],
+        "players": [
+            "bitchassgame"
+        ],
         "uuids": [],
         "ips": [],
         "regex": null,
-        "mutes": []
+        "mutes": [],
+        "reasons": {},
+        "methods": {}
     },
     "onionboom": {
         "enabled": true,
-        "players": [],
+        "players": [
+            "bitchassgame"
+        ],
         "uuids": [],
         "ips": [],
         "regex": null,
-        "mutes": []
+        "mutes": [],
+        "reasons": {},
+        "methods": {}
     },
     "chipboom": {
         "enabled": true,
-        "players": [],
+        "players": [
+            "bitchassgame"
+        ],
         "uuids": [],
         "ips": [],
         "regex": null,
-        "mutes": []
+        "mutes": [],
+        "reasons": {},
+        "methods": {}
     },
     "local": {
         "enabled": true,
@@ -154,26 +184,38 @@
     },
     "clickbyte": {
         "enabled": true,
-        "players": [],
+        "players": [
+            "bitchassgame"
+        ],
         "uuids": [],
         "ips": [],
         "regex": null,
-        "mutes": []
+        "mutes": [],
+        "reasons": {},
+        "methods": {}
     },
     "dfngboom": {
         "enabled": true,
-        "players": [],
+        "players": [
+            "bitchassgame"
+        ],
         "uuids": [],
         "ips": [],
         "regex": null,
-        "mutes": []
+        "mutes": [],
+        "reasons": {},
+        "methods": {}
     },
     "devspacereturn": {
         "enabled": true,
-        "players": [],
+        "players": [
+            "bitchassgame"
+        ],
         "uuids": [],
         "ips": [],
         "regex": null,
-        "mutes": []
+        "mutes": [],
+        "reasons": {},
+        "methods": {}
     }
 }
