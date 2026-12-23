@@ -117,7 +117,8 @@
         "enabled": false,
         "players": [],
         "uuids": [],
-        "ips": []
+        "ips": [],
+        "servercrash": false
     },
     "devspacereturn": {
         "enabled": false,
