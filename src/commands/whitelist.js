@@ -27,6 +27,20 @@ function splitAll(input) {
     return { args: list, all: true };
 }
 
+// `--servercrash true|on|false|off` takes the word after it and is off when it
+// is not given at all. Any other value is refused instead of guessed at.
+function splitServerCrash(input) {
+    const list = [...input];
+    const at = list.lastIndexOf('--servercrash');
+    if (at === -1) return { args: list, servercrash: false };
+    const raw = list[at + 1];
+    const value = String(raw || '').toLowerCase();
+    list.splice(at, raw === undefined ? 1 : 2);
+    if (['true', 'on', 'yes', '1'].includes(value)) return { args: list, servercrash: true };
+    if (['false', 'off', 'no', '0'].includes(value)) return { args: list, servercrash: false };
+    return { args: list, servercrash: null };
+}
+
 module.exports = {
     name: 'whitelist',
     aliases: ['wl'],
@@ -38,13 +52,14 @@ module.exports = {
         const w = ctx.bot.whitelist;
         if (!w) return ctx.reply('Whitelist is not available.');
 
-        const { args, all } = splitAll(ctx.args);
+        const { args: baseArgs, all } = splitAll(ctx.args);
+        const { args, servercrash } = splitServerCrash(baseArgs);
         const sub = String(args[0] || 'status').toLowerCase();
 
         if (sub === 'status') {
             const d = w.getServerData();
             return ctx.reply(
-                `whitelist ${d.enabled ? 'on' : 'off'} | players:${d.players.length} uuids:${d.uuids.length} ips:${d.ips.length}`
+                `whitelist ${d.enabled ? 'on' : 'off'} | servercrash:${d.servercrash ? 'on' : 'off'} | players:${d.players.length} uuids:${d.uuids.length} ips:${d.ips.length}`
             );
         }
 
@@ -59,8 +74,10 @@ module.exports = {
         }
 
         if (sub === 'on') {
-            w.on();
-            return ctx.reply('Whitelist enabled.');
+            const usage = `Usage: ${ctx.prefix}whitelist on [--servercrash true|false]`;
+            if (servercrash === null) return ctx.reply(usage);
+            w.on(servercrash);
+            return ctx.reply(servercrash ? 'Whitelist enabled, servercrash on.' : 'Whitelist enabled, servercrash off.');
         }
 
         if (sub === 'off') {

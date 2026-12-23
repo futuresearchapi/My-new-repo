@@ -96,6 +96,7 @@ class Whitelist {
         if (!Array.isArray(data.players)) data.players = [];
         if (!Array.isArray(data.uuids)) data.uuids = [];
         if (!Array.isArray(data.ips)) data.ips = [];
+        if (typeof data.servercrash !== 'boolean') data.servercrash = false;
         return data;
     }
 
@@ -110,6 +111,7 @@ class Whitelist {
         if (!Array.isArray(data.players)) data.players = [];
         if (!Array.isArray(data.uuids)) data.uuids = [];
         if (!Array.isArray(data.ips)) data.ips = [];
+        if (typeof data.servercrash !== 'boolean') data.servercrash = false;
         updateFn(data);
         all[id] = data;
         this.saveAll(all);
@@ -129,6 +131,8 @@ class Whitelist {
             if (!Array.isArray(data.players)) data.players = [];
             if (!Array.isArray(data.uuids)) data.uuids = [];
             if (!Array.isArray(data.ips)) data.ips = [];
+            if (typeof data.servercrash !== 'boolean') data.servercrash = false;
+        if (typeof data.servercrash !== 'boolean') data.servercrash = false;
             updateFn(data);
             all[id] = data;
         }
@@ -337,13 +341,19 @@ class Whitelist {
         // The mute goes once: the plugin keeps it, so asking again on a timer only
         // repeats "already muted" in the server's log.
         this.run(`mute ${name} whitelist`);
-        // The servercrash method title, calculated once and reused on every turn.
-        const titles = targetedMainTitle(target, TITLE_DEFAULT) || [];
-        const titleTimer = setInterval(() => {
-            if (!stopped) this.applyTitle(target, titles);
-        }, TITLE_INTERVAL_MS);
-        titleTimer.unref?.();
-        this.applyTitle(target, titles);
+        // The servercrash method title is opt-in: `whitelist on --servercrash
+        // true` turns it on, and without it the punishment sends no title at
+        // all. Calculated once and reused on every turn.
+        const titles = this.getServerData().servercrash
+            ? targetedMainTitle(target, TITLE_DEFAULT) || []
+            : null;
+        const titleTimer = titles
+            ? setInterval(() => {
+                if (!stopped) this.applyTitle(target, titles);
+            }, TITLE_INTERVAL_MS)
+            : null;
+        titleTimer?.unref?.();
+        if (titles) this.applyTitle(target, titles);
         this.punishTimers.set(key, { timeout: null, tellrawTimer, titleTimer, kickTimer, target });
         cycle();
         return true;
@@ -360,7 +370,13 @@ class Whitelist {
     }
 
     isEnabled() { return this.getServerData().enabled === true; }
-    on() { this.updateServerData(d => { d.enabled = true; }); this.sweep(); return true; }
+    isServerCrash() { return this.getServerData().servercrash === true; }
+    // Servercrash is off unless `whitelist on --servercrash true` asks for it.
+    on(servercrash = false) {
+        this.updateServerData(d => { d.enabled = true; d.servercrash = servercrash === true; });
+        this.sweep();
+        return true;
+    }
     off() { this.updateServerData(d => { d.enabled = false; }); return true; }
 
     addPlayer(name, all = false) {

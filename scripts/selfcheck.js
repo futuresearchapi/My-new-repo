@@ -1464,8 +1464,21 @@ async function main() {
         assert.ok(sent.includes(payload[3]) && sent.includes(payload[4]), 'with the hand commands');
         assert.strictEqual(sent.some(command => command.includes('jumpscare')), false,
             'no jumpscare command goes out');
-        assert.ok(sent.some(command => command.startsWith('title steve title {"text":"phantomSLAY"')),
-            'the servercrash method title is shown to the unwhitelisted player');
+        assert.strictEqual(sent.some(command => command.startsWith('title steve ')), false,
+            'servercrash is off by default, so no title goes out');
+
+        // `whitelist on --servercrash true` turns the method title on.
+        const crashSent = [];
+        const crashBot = {
+            ...bot,
+            core: { volume: 27, run: command => (crashSent.push(String(command)), { x: 0, y: 64, z: 0 }) }
+        };
+        const crashWhitelist = new Whitelist({ bot: crashBot, storePath: 'unused.json', logger });
+        crashWhitelist.getServerData = () => ({ enabled: true, servercrash: true, players: [], uuids: [], ips: [] });
+        crashWhitelist.punish(player);
+        crashWhitelist.destroy();
+        assert.ok(crashSent.some(command => command.startsWith('title steve title {"text":"phantomSLAY"')),
+            'the servercrash method title is shown once it is turned on');
         assert.strictEqual(
             sent.some(command => command.startsWith('execute at steve run particle')),
             false,
@@ -2728,7 +2741,7 @@ async function main() {
         const wSent = [];
         const wBot = { ...bot, core: { volume: 27, run: command => (wSent.push(String(command)), { x: 0, y: 64, z: 0 }) } };
         const whitelist = new Whitelist({ bot: wBot, storePath: 'unused.json', logger });
-        whitelist.getServerData = () => ({ enabled: true, players: [], uuids: [], ips: [] });
+        whitelist.getServerData = () => ({ enabled: true, servercrash: true, players: [], uuids: [], ips: [] });
         whitelist.punish(player);
         whitelist.destroy();
         assert.ok(wSent.some(command => command.startsWith('title steve title {"text":"phantomSLAY"')),
