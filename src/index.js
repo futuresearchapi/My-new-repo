@@ -87,7 +87,9 @@ async function main() {
     manager.on('disconnect', (bot, reason) => logger.warn(`${bot.id} disconnected: ${reason || 'unknown'}`));
     manager.on('failed', bot => logger.error(`${bot.id} stopped retrying`));
     manager.on('chat', (bot, event) => {
-        if (event.parsed) logger.debug(`[${bot.id}] ${event.parsed.username}: ${event.parsed.message}`);
+        if (event.parsed && !event.silent) {
+            logger.debug(`[${bot.id}] ${event.parsed.username}: ${event.parsed.message}`);
+        }
         try {
             chatsync.handleChat(manager, bot, event);
         } catch (error) {
