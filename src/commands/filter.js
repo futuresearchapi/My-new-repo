@@ -116,8 +116,8 @@ module.exports = {
         }
 
         if (sub === 'clear' || sub === 'reset' || sub === 'clearall') {
-            f.clearAll();
-            return ctx.reply('Cleared all filter data (players, uuids, ips, regex, mutes).');
+            f.clearAll(all);
+            return ctx.reply(`Cleared all filter data (players, uuids, ips, regex, mutes)${all ? ' on every server' : ''}.`);
         }
 
         if (sub === 'clear-uuid' || sub === 'clearuuid') {

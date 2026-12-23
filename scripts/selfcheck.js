@@ -1558,6 +1558,51 @@ async function main() {
         assert.strictEqual(JSON.parse(fs.readFileSync(storePath, 'utf8')).beta.regex, '^bot', 'an invalid regex writes nothing');
     });
 
+    await check('filter clear with --all empties every configured server', async () => {
+        const { Filter } = require('../src/filter');
+        const command = require('../src/commands/filter');
+        const storePath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'vbot-filter-')), 'filter.json');
+        const bot = {
+            id: 'alpha',
+            server: { username: 'vbot' },
+            online: new Map(),
+            core: { volume: 1, run: () => true },
+            config: { minecraft: { servers: [{ id: 'alpha' }, { id: 'beta' }] } },
+            store: { ipsFor: () => [] },
+            ipLookup: { ipFor: () => null }
+        };
+        const filter = new Filter({ bot, storePath, logger });
+        filter.sweep = () => true;
+
+        const replies = [];
+        const run = args => command.execute({
+            args,
+            prefix: 'v\\',
+            bot: { filter },
+            reply: text => (replies.push(text), text)
+        });
+
+        // Both servers start with a name, a regex and a reason.
+        await run(['add', 'steve', 'spam', '--all']);
+        await run(['regex', 'set', '^bot', '--all']);
+
+        await run(['clear', '--all']);
+        assert.match(replies.at(-1), /Cleared all filter data .*on every server/);
+        let saved = JSON.parse(fs.readFileSync(storePath, 'utf8'));
+        for (const id of ['alpha', 'beta']) {
+            assert.deepStrictEqual(saved[id].players, [], `${id} keeps no players`);
+            assert.strictEqual(saved[id].regex, null, `${id} keeps no regex`);
+            assert.deepStrictEqual(saved[id].reasons, {}, `${id} keeps no reasons`);
+        }
+
+        // Without the flag only the current server is emptied.
+        await run(['add', 'alex']);
+        await run(['clear']);
+        saved = JSON.parse(fs.readFileSync(storePath, 'utf8'));
+        assert.deepStrictEqual(saved.alpha.players, [], 'this server is emptied');
+        assert.deepStrictEqual(Object.keys(saved.beta), Object.keys(saved.alpha), 'the other server keeps its shape');
+    });
+
     await check('filter keeps each target\'s punishment method in the store', async () => {
         const { Filter } = require('../src/filter');
         const command = require('../src/commands/filter');

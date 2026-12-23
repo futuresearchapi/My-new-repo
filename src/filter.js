@@ -641,8 +641,9 @@ class Filter {
     listMutes() { return (this.getServerData().mutes || []).map(t => String(t).trim()).filter(Boolean); }
     clearMutes() { this.updateServerData(d => { d.mutes = []; }); return true; }
 
-    clearAll() {
-        this.updateServerData(d => {
+    // This server alone, or with `--all` every configured one.
+    clearAll(all = false) {
+        const apply = d => {
             d.players = [];
             d.uuids = [];
             d.ips = [];
@@ -650,7 +651,8 @@ class Filter {
             d.mutes = [];
             d.reasons = {};
             d.methods = {};
-        });
+        };
+        if (all) this.updateEveryServerData(apply); else this.updateServerData(apply);
         return true;
     }
 
