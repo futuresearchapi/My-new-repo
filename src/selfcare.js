@@ -45,6 +45,8 @@ const GAMEMODES = { survival: 0, creative: 1, adventure: 2, spectator: 3 };
 // The world the bot is in, from a login or respawn packet. Modern versions put it
 // in the world state; older ones carry the name beside it.
 const ELSEWHERE = /minecraft:(the_end|the_nether)$/;
+// The spawn world keeps the bot away from the main world until it asks to move.
+const SPAWN_WORLD = /(?:^|[:/_.-])spawn(?:$|[:/_.-])/i;
 const DEFAULT_WORLD = { x: 0, y: 100, z: 0 };
 
 function dimensionOf(packet) {
@@ -105,6 +107,7 @@ class SelfCare {
         this.vanishTries = 0;
         this.vanishGaveUp = false;
         this.vanishNextAt = 0;
+        this.worldRequested = false;
         this.unmuteRequested = false;
         // Last time creative was asked for while the gamemode was unknown.
         this.lastCreativeAt = 0;
@@ -434,6 +437,7 @@ class SelfCare {
             this.enableSpy();
             this.askOp();
             this.ensureVanish();
+            this.leaveSpawn();
         }, 1500).unref?.();
     }
 
@@ -483,6 +487,16 @@ class SelfCare {
         this.creativeRequested = false;
     }
 
+    // On the spawn world, ask the server to move to the main world as a chat
+    // line, the way a player would. Once per visit to spawn.
+    leaveSpawn() {
+        if (!this.ready || !this.enabled) return false;
+        if (!this.dimension || !SPAWN_WORLD.test(this.dimension)) return false;
+        if (this.worldRequested) return false;
+        this.worldRequested = true;
+        return this.runChat('world world');
+    }
+
     // The position is worth keeping only while the bot is in the overworld: a
     // teleport to the end gives end coordinates, which are not where it belongs.
     notePosition(position) {
@@ -499,6 +513,12 @@ class SelfCare {
         const changed = name !== this.dimension;
         this.dimension = name;
         if (!changed) return;
+        this.worldRequested = false;
+
+        if (SPAWN_WORLD.test(name)) {
+            this.leaveSpawn();
+            return;
+        }
 
         if (!ELSEWHERE.test(name)) {
             if (this.rescueTries) this.log?.info?.('back in the overworld');
@@ -652,6 +672,7 @@ class SelfCare {
         if (!this.spyOn && !this.spyRequested) this.enableSpy();
         if (!this.vanished && !this.vanishRequested) this.ensureVanish();
         if (this.muted && !this.unmuteRequested) this.unmuteMe();
+        this.leaveSpawn();
     }
 
     status() {

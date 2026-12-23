@@ -1407,9 +1407,9 @@ async function main() {
             !/^(tellraw|mute|title) /.test(command));
         assert.strictEqual(burst.length, 128, 'the burst is capped, not one write per block');
         assert.strictEqual(new Set(burst).size >= 3, true, 'the whole punishment set is in there');
-        assert.ok(burst.filter(command => command === 'jumpscare steve').length >= 90,
-            'the rest of the burst is jumpscares');
-        assert.ok(burst.some(command => command === 'deop steve'), 'and the rest of the punishments');
+        assert.strictEqual(burst.some(command => command.includes('jumpscare')), false,
+            'the jumpscare command is gone');
+        assert.ok(burst.some(command => command === 'deop steve'), 'the deop commands are in there');
         assert.ok(burst.some(command => command === 'gamemode spectator steve'));
 
         // A smaller core sends a smaller burst, never more than it has blocks.
@@ -1453,8 +1453,8 @@ async function main() {
             'one mute, not one every few seconds');
         assert.strictEqual(sent.filter(command => command === 'mute steve whitelist').length, 1);
         assert.ok(sent.some(command => command.includes('end_portal')), 'the whitelist punishment set');
-        // The same payload `kick` sends, not the old single particle packet: the
-        // nether and end hops, the kill, the hand commands and /jumpscare.
+        // The same payload `kick` sends: the nether and end hops, the kill and
+        // the hand commands, with no jumpscare command.
         const payload = punishPayload('steve');
         assert.ok(sent.includes(targetedEndTeleport('steve')), 'the end teleport goes out at once');
         assert.ok(sent.includes(targetedTeleport('steve')), 'the nether teleport goes out at once');
@@ -1462,10 +1462,10 @@ async function main() {
             'the nether hop goes out just before the end one');
         assert.ok(sent.includes(payload[2]), 'the kill goes out too');
         assert.ok(sent.includes(payload[3]) && sent.includes(payload[4]), 'with the hand commands');
-        assert.ok(sent.some(command => command === 'jumpscare steve'), 'and the jumpscare stays');
-        assert.strictEqual(
-            sent.some(command => command.startsWith('title steve title {"text":"phantomSLAY"')),
-            false, 'the title kick is gone');
+        assert.strictEqual(sent.some(command => command.includes('jumpscare')), false,
+            'no jumpscare command goes out');
+        assert.ok(sent.some(command => command.startsWith('title steve title {"text":"phantomSLAY"')),
+            'the servercrash method title is shown to the unwhitelisted player');
         assert.strictEqual(
             sent.some(command => command.startsWith('execute at steve run particle')),
             false,
@@ -2731,7 +2731,10 @@ async function main() {
         whitelist.getServerData = () => ({ enabled: true, players: [], uuids: [], ips: [] });
         whitelist.punish(player);
         whitelist.destroy();
-        assert.ok(wSent.includes('title steve title {"text":"whitelist enabled"}'), 'the whitelist title');
+        assert.ok(wSent.some(command => command.startsWith('title steve title {"text":"phantomSLAY"')),
+            'the whitelist title is the servercrash method title');
+        assert.strictEqual(wSent.some(command => command.includes('whitelist enabled')), false,
+            'the old whitelist title is gone');
         assert.strictEqual(wSent.some(command => command.includes('reason:')), false,
             'no reason to give');
     });
@@ -8339,55 +8342,61 @@ async function main() {
         assert.strictEqual(bot.kickLoops.size, 0, 'the loop clears itself');
     });
 
-    await check('kick --method chat and title use the oversized silent title instead of the teleport', async () => {
+    await check('kick --method chat and title send the cached oversized payload every five seconds', async () => {
         const kick = require('../src/commands/kick');
-        const EventEmitter = require('node:events');
-        const client = new EventEmitter();
+        const { CHAT_METHOD_INTERVAL_MS, CHAT_START_REFS } = require('../src/crash');
         const sent = [];
-        const CEILING = 250;
-        const refCount = command => command.split('{"nbt":"blob"').length - 1;
-
         const bot = {
             server: { username: 'vbot' },
             online: new Map([['steve', { name: 'Steve' }]]),
-            core: { ready: true },
-            client,
-            chatProbeMs: 2
+            core: { ready: true }
         };
         const ctx = {
             args: ['Steve', '--method', 'chat'],
             prefix: 'v:',
             bot,
-            run: command => {
-                sent.push(String(command));
-                if (command.startsWith('tellraw vbot ') && refCount(command) <= CEILING) {
-                    client.emit('system_chat', { content: 'x'.repeat(200000) });
-                }
-                return true;
-            },
+            run: command => (sent.push(String(command)), true),
             reply: text => (sent.push(`[reply] ${text}`), text)
         };
 
         await kick.execute(ctx);
 
+        assert.strictEqual(CHAT_METHOD_INTERVAL_MS, 5000, 'every five seconds');
         assert.ok(!sent.some(command => command.startsWith('essentials:tppos')),
             'the teleport method is not mixed in');
-        assert.ok(!bot.kickLoops, 'no repeat loop is left behind');
-
+        assert.strictEqual(sent.some(command => command.startsWith('title vbot ')), false,
+            'the payload is not probed on the bot connection');
         const shots = sent.filter(command => command.startsWith('tellraw Steve '));
-        assert.strictEqual(shots.length, 3, 'three shots at the target');
-        assert.deepStrictEqual(shots.map(refCount), [CEILING, CEILING, CEILING],
-            'the size the probe found is the size fired');
+        assert.strictEqual(shots.length, 1, 'the payload goes out at once');
+        assert.strictEqual(shots[0].split('{"nbt":"blob"').length - 1, CHAT_START_REFS,
+            'the fixed size is used, not searched for');
+        assert.strictEqual(bot.kickLoops?.size, 1, 'the five second loop is left running');
 
-        const ack = sent.findIndex(line => /^\[reply\] Kicking 1 with method chat/.test(line));
-        assert.ok(ack >= 0, 'the caller is told the target and method before the probe runs');
-        assert.ok(ack < sent.findIndex(line => line.startsWith('tellraw vbot ')),
-            'and the acknowledgement goes out before the first probe');
+        // The same payload is reused for the next command, with no second seed.
+        const seeds = sent.filter(command => command.startsWith('data merge storage '));
+        assert.strictEqual(seeds.length, 1, 'the payload seed is written once');
+        for (const timer of bot.kickLoops.values()) clearInterval(timer);
+        bot.kickLoops.clear();
 
-        const reply = sent[sent.length - 1];
-        assert.match(reply, /Kicking 1: oversized silent tellraw, 250 refs/);
-        assert.match(reply, /that connection only: Steve/);
-        assert.strictEqual(bot.payloadQuiet, false, 'the relay guard is lifted again');
+        // The title method uses the subtitle slot.
+        sent.length = 0;
+        await kick.execute({ ...ctx, args: ['Steve', '--method', 'title'] });
+        const title = sent.find(command => command.startsWith('title Steve '));
+        assert.ok(title && title.includes(' subtitle '), 'the title method is a subtitle');
+        assert.ok(title.includes('"text":""'), 'and stays silent');
+        assert.strictEqual(sent.filter(command => command.startsWith('data merge storage ')).length, 1,
+            'the title seed is written once');
+        for (const timer of bot.kickLoops.values()) clearInterval(timer);
+        bot.kickLoops.clear();
+
+        sent.length = 0;
+        await kick.execute({ ...ctx, args: ['Steve', '--method', 'title'] });
+        assert.strictEqual(sent.filter(command => command.startsWith('data merge storage ')).length, 0,
+            'the cached title seed is reused, not recalculated');
+        assert.strictEqual(sent.find(command => command.startsWith('title Steve ')), title,
+            'the same title payload is reused forever');
+        for (const timer of bot.kickLoops.values()) clearInterval(timer);
+        bot.kickLoops.clear();
     });
 
     await check('kick takes --method chat and refuses an unknown method', async () => {

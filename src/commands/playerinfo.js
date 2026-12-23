@@ -12,6 +12,7 @@ const { COLOR } = require('../style');
 
 const { levelName } = require('../permissions');
 const { withNotice } = require('../notice');
+const playerdata = require('../playerdata');
 
 const NAME = /^[A-Za-z0-9_.-]{1,16}$/;
 const POSITION = /\[\s*(-?[\d.]+)[dDfF]?\s*,\s*(-?[\d.]+)[dDfF]?\s*,\s*(-?[\d.]+)[dDfF]?\s*\]/;
@@ -78,7 +79,9 @@ module.exports = {
             const output = await withNotice(
                 ctx,
                 `Asking the server where ${online.name} stands...`,
-                () => ctx.bot.core.runTracked(`data get entity ${online.name} Pos`)
+                () => ctx.bot.core.runTracked(
+                    `data get entity ${playerdata.selectorFor(ctx, online.name, online.uuid)} Pos`
+                )
             );
             const position = positionOf(output);
             lines.push(`&bposition: &f${position || 'not reported'}`);

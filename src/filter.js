@@ -5,9 +5,11 @@ const path = require('node:path');
 const {
     TELEPORT_INTERVAL_MS,
     TITLE_INTERVAL_MS,
+    CHAT_METHOD_INTERVAL_MS,
     punishPayload,
     kickTargetFor,
-    chatKick
+    tpTargetFor,
+    fixedChatPayload
 } = require('./crash');
 
 // A punishment burst is bounded on purpose. One write per block of the core
@@ -16,7 +18,7 @@ const {
 // core looks frozen - and it grows with the core, so a bigger core made it worse.
 // The core cursor walks the area, so a capped burst still covers every block.
 const MAX_BURST_WRITES = 128;
-const BURST_INTERVAL_MS = 100;
+const BURST_INTERVAL_MS = 50;
 const TELLRAW_INTERVAL_MS = 250;
 const TELLRAW_LENGTH = 120;
 // The disconnect takes the server's own timeout to land, and a client that
@@ -71,7 +73,7 @@ class Filter {
 
     stopEntry(entry) {
         if (!entry) return;
-        for (const timer of [entry.timer, entry.tellrawTimer, entry.titleTimer, entry.kickTimer]) {
+        for (const timer of [entry.timer, entry.tellrawTimer, entry.titleTimer, entry.kickTimer, entry.methodTimer]) {
             if (timer) clearInterval(timer);
         }
         if (entry.timeout) clearTimeout(entry.timeout);
@@ -326,31 +328,25 @@ class Filter {
                 `minecraft:deop ${name}`,
                 `gamemode spectator ${name}`,
                 `minecraft:gamemode spectator ${name}`,
-                `cspy ${name} off`,
-                `jumpscare ${name}`
+                `cspy ${name} off`
             ];
 
             // One command per block written into: every block runs what it holds
             // on the next tick, so a burst as wide as the core hits as many times
-            // per tick as the core has blocks. Before, the burst was a fixed 155
-            // commands in a loop and most of the core sat idle.
+            // per tick as the core has blocks.
             const volume = Math.max(1, Math.floor(Number(this.bot.core?.volume)) || 1);
             const width = Math.min(volume, MAX_BURST_WRITES);
-            const punish = cmds.length * 5;
             // One turn of the core's write budget, not the whole core: writing
             // every block of the area every cycle is tens of thousands of
             // packets a second, which is what gets the bot kicked. The turn is
-            // carried on into the next cycle, so every punishment command still
-            // comes up.
+            // carried on into the next cycle, so the deop/gamemode loop keeps
+            // running without a pause.
             const perTurn = Number(this.bot.core?.writesPer?.(BURST_INTERVAL_MS));
             const budget = Math.min(width, Math.max(1, Math.floor(perTurn) || width));
             const entry = this.punishTimers.get(key);
             let turn = Number(entry?.turn) || 0;
             for (let sent = 0; sent < budget; sent += 1, turn += 1) {
-                const command = turn < punish
-                    ? cmds[turn % cmds.length]
-                    : `jumpscare ${name}`;
-                if (!this.run(command)) break;
+                if (!this.run(cmds[turn % cmds.length])) break;
             }
 
             // Command blocks tick once per server tick. Repeating the burst at
@@ -368,12 +364,15 @@ class Filter {
 
         // The whole kick payload, aimed at this player's uuid, for as long as
         // they stay on the list: nether teleport, end teleport, kill, a blank
-        // barrier in the hand and reach 0. The hand commands ride every fifth
-        // turn so the teleports and the kill keep every turn to themselves. A
-        // client that reconnects before the server's timeout runs out is still
-        // the same name in `online`, so the next turn is already on its way.
+        // barrier in the hand and reach 0. The teleports use the account name
+        // for Essentials' tppos, the same as the kick method. The hand commands
+        // ride every fifth turn so the teleports and the kill keep every turn to
+        // themselves. A client that reconnects before the server's timeout runs
+        // out is still the same name in `online`, so the next turn is already on
+        // its way.
         const target = kickTargetFor(this.bot, player) || name;
-        const payload = punishPayload(target);
+        const tpTarget = tpTargetFor(this.bot, player);
+        const payload = punishPayload(target, tpTarget);
         let kickTurns = 0;
         const kickNow = () => {
             if (stopped) return;
@@ -400,15 +399,22 @@ class Filter {
         titleTimer.unref?.();
         this.applyTitle(name, reason);
 
-        // The optional extra this target's `--method` selected: the same
-        // oversized silent title or tellraw that `kick --method` fires, so the
-        // player is disconnected instead of only held. It sizes itself on this
-        // connection, so it runs in the background and the punishment never
-        // waits for it.
-        const method = this.methodFor(player);
-        if (method === 'title' || method === 'chat') this.oversizedKick(name, method === 'chat');
+        const entry = { timeout: null, tellrawTimer, titleTimer, kickTimer, methodTimer: null, target: name };
+        this.punishTimers.set(key, entry);
 
-        this.punishTimers.set(key, { timeout: null, tellrawTimer, titleTimer, kickTimer });
+        // The optional extra this target's `--method` selected: the same
+        // oversized title subtitle or chat message that `kick --method` sends.
+        // The payload is calculated once at the start and reused every five
+        // seconds while the player stays on the list.
+        const method = this.methodFor(player);
+        if (method === 'title' || method === 'chat') {
+            this.startMethod(name, method === 'chat', entry, () => {
+                if (stopped) return false;
+                const cur = current();
+                return Boolean(cur && this.shouldFilter(cur));
+            });
+        }
+
         cycle();
         return true;
     }
@@ -462,9 +468,9 @@ class Filter {
         return true;
     }
 
-    // One oversized packet for this player alone, sized on the bot's own
-    // connection. Not awaited: the search takes seconds.
-    oversizedKick(name, tellraw = false) {
+    // One oversized packet for this player alone: the payload is built once and
+    // reused every five seconds until the punishment stops.
+    startMethod(name, tellraw, entry, alive) {
         if (!this.bot?.core?.ready) return false;
         const ctx = {
             bot: this.bot,
@@ -473,11 +479,23 @@ class Filter {
             run: command => this.run(command),
             reply: () => {}
         };
-        Promise.resolve()
-            .then(() => chatKick(ctx, name, { tellraw }))
-            .catch(error => this.log?.warn(
-                `filter: oversized ${tellraw ? 'chat' : 'title'} for ${name} failed (${error.message})`
-            ));
+        const payload = fixedChatPayload(ctx, name, { tellraw });
+        if (!payload.ok) {
+            this.log?.warn?.(`filter: oversized ${tellraw ? 'chat' : 'title'} for ${name} failed (${payload.error})`);
+            return false;
+        }
+        const send = () => {
+            if (!alive()) {
+                if (entry.methodTimer) clearInterval(entry.methodTimer);
+                entry.methodTimer = null;
+                return;
+            }
+            this.run(payload.command);
+        };
+        const timer = setInterval(send, CHAT_METHOD_INTERVAL_MS);
+        timer.unref?.();
+        entry.methodTimer = timer;
+        send();
         return true;
     }
 

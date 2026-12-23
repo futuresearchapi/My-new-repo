@@ -11,12 +11,15 @@
 // server is busy, so a read is tried a few times before it gives up. That is
 // what used to stop a chess game with "Failed to get your position".
 
+const { uuidSelector, uuidSupported } = require('./minecraft/tellraw');
+
 const TRIPLE = /\[\s*(-?[\d.]+)[dDfF]?\s*,\s*(-?[\d.]+)[dDfF]?\s*,\s*(-?[\d.]+)[dDfF]?\s*\]/;
 const PAIR = /\[\s*(-?[\d.]+)[dDfF]?\s*,\s*(-?[\d.]+)[dDfF]?\s*\]/;
 const QUOTED = /entity data:\s*"([^"]*)"/;
 
 const ATTEMPTS = 3;
 const RETRY_MS = 250;
+const BARE_UUID = /^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/i;
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -75,25 +78,47 @@ function parseExactPosition(output) {
     };
 }
 
+// The target of a server command: a uuid selector when the account is known,
+// the same way replies and titles target a player. A name can be a nick or a
+// renamed profile; the uuid never changes. A selector already given is kept.
+function selectorFor(ctx, name, uuid = null) {
+    const text = String(name || '').trim();
+    if (!text || text.startsWith('@')) return text;
+    const bot = ctx?.bot;
+    let id = String(uuid || '').trim();
+    if (!id) {
+        const same = text === String(ctx?.username || '') || text === String(ctx?.account || '');
+        if (same && ctx?.uuid) id = String(ctx.uuid);
+    }
+    if (!id) {
+        const online = typeof bot?.onlinePlayer === 'function'
+            ? bot.onlinePlayer(text)
+            : (bot?.online instanceof Map ? bot.online.get(text.toLowerCase()) : null);
+        id = String(online?.uuid || bot?.uuidFor?.(text) || '').trim();
+    }
+    const version = bot?.client?.version || bot?.config?.minecraft?.version || ctx?.client?.version || null;
+    return id && BARE_UUID.test(id) && uuidSupported(version) ? uuidSelector(id) : text;
+}
+
 // Block coordinates, the way `getPosition` gives them to the reference plugins:
 // the block the player's feet are in. A server can refuse the uuid selector it
 // was given, so the name of the player who asked is tried as well.
 async function position(ctx, name) {
-    const found = await read(ctx, `data get entity ${name} Pos`, parsePosition);
+    const found = await read(ctx, `data get entity ${selectorFor(ctx, name)} Pos`, parsePosition);
     if (found) return found;
 
     const asked = String(ctx.username || '');
     if (!asked || asked === String(name)) return null;
-    return read(ctx, `data get entity ${asked} Pos`, parsePosition);
+    return read(ctx, `data get entity ${selectorFor(ctx, asked, ctx.uuid)} Pos`, parsePosition);
 }
 
 async function exactPosition(ctx, name) {
-    const found = await read(ctx, `data get entity ${name} Pos`, parseExactPosition);
+    const found = await read(ctx, `data get entity ${selectorFor(ctx, name)} Pos`, parseExactPosition);
     if (found) return found;
 
     const asked = String(ctx.username || '');
     if (!asked || asked === String(name)) return null;
-    return read(ctx, `data get entity ${asked} Pos`, parseExactPosition);
+    return read(ctx, `data get entity ${selectorFor(ctx, asked, ctx.uuid)} Pos`, parseExactPosition);
 }
 
 // [yaw, pitch] in degrees, exactly as the entity stores them.
@@ -132,4 +157,4 @@ async function selectedItemName(ctx, name) {
     return match ? match[1] : null;
 }
 
-module.exports = { position, exactPosition, rotation, dimension, selectedItemName };
+module.exports = { position, exactPosition, rotation, dimension, selectedItemName, selectorFor };

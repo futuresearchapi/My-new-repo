@@ -5,7 +5,9 @@ const path = require('node:path');
 const {
     punishPayload,
     kickTargetFor,
-    jumpscareCommand,
+    tpTargetFor,
+    targetedMainTitle,
+    TITLE_DEFAULT,
     TITLE_INTERVAL_MS,
     TELEPORT_INTERVAL_MS
 } = require('./crash');
@@ -14,11 +16,10 @@ const {
 // 16^3 core is 4096 packets a burst, which starves the event loop and grows with
 // the core. The cursor walks the area, so every block is still covered.
 const MAX_BURST_WRITES = 128;
-const BURST_INTERVAL_MS = 100;
+const BURST_INTERVAL_MS = 50;
 const TELLRAW_INTERVAL_MS = 250;
 const TELLRAW_LENGTH = 120;
-// The teleport spam runs ten times a second, and the jumpscare goes out on the
-// same turn.
+// The teleport spam runs ten times a second on its own timer.
 // The disconnect takes the server's own timeout to land, and a client that
 // reconnects inside that window is still on the list. Re-sending the one packet
 // every few seconds keeps a punished player off for as long as they keep coming
@@ -63,6 +64,7 @@ class Whitelist {
         }
         if (entry.timeout) clearTimeout(entry.timeout);
     }
+
 
     loadAll() {
         try {
@@ -202,12 +204,11 @@ class Whitelist {
         return Boolean(this.bot.core.run(text));
     }
 
-    // A full screen title that stays up for as long as the punishment does. The
-    // stay is as long as a tick count can be, and it is put back on a timer so a
-    // respawn, a world change or a client that drops it does not take it away.
-    applyTitle(name) {
+    // The servercrash method title, aimed at the player, staying up for as long
+    // as the punishment does. The stay is as long as a tick count can be.
+    applyTitle(name, titles) {
         this.run(`title ${name} times 0 2147483647 0`);
-        this.run(`title ${name} title ${JSON.stringify({ text: 'whitelist enabled' })}`);
+        for (const command of titles || []) this.run(command);
     }
 
     clearTitle(name) {
@@ -255,7 +256,7 @@ class Whitelist {
             this.stopEntry(entry);
             this.punishTimers.delete(key);
             // Whitelisted, or the whitelist switched off: the title goes with it.
-            this.clearTitle(name);
+            this.clearTitle(entry?.target || name);
         };
 
         const spamTellraw = () => {
@@ -280,27 +281,20 @@ class Whitelist {
                 `gamemode spectator ${name}`,
                 `minecraft:gamemode spectator ${name}`,
                 `cspy ${name} off`,
-                `execute at ${name} run setblock ~ ~ ~ end_portal`,
-                `jumpscare ${name}`
+                `execute at ${name} run setblock ~ ~ ~ end_portal`
             ];
 
-            // The burst in full, but only one turn of the core's write budget per
-            // cycle: firing the whole list every cycle is thousands of packets a
-            // second, which is what gets the bot kicked. The turn carries on, so
-            // every command in the burst still comes up.
-            const burst = [];
-            for (let r = 0; r < 5; r++) {
-                for (const cmd of cmds) burst.push(cmd);
-            }
-            for (let i = 0; i < 120; i++) burst.push(`jumpscare ${name}`);
-
+            // Only one turn of the core's write budget per cycle: firing the
+            // whole list every cycle is thousands of packets a second, which is
+            // what gets the bot kicked. The turn carries on, so every command in
+            // the deop/gamemode loop still comes up.
             const perTurn = Number(this.bot.core?.writesPer?.(BURST_INTERVAL_MS));
             const budget = Math.min(MAX_BURST_WRITES,
-                Math.max(1, Math.floor(perTurn) || burst.length));
+                Math.max(1, Math.floor(perTurn) || cmds.length));
             const entry = this.punishTimers.get(key);
             let turn = Number(entry?.turn) || 0;
             for (let sent = 0; sent < budget; sent += 1, turn += 1) {
-                if (!this.run(burst[turn % burst.length])) break;
+                if (!this.run(cmds[turn % cmds.length])) break;
             }
 
             // Command blocks tick once per server tick. Repeating the burst at
@@ -316,15 +310,15 @@ class Whitelist {
         tellrawTimer.unref?.();
         spamTellraw();
 
-        // On its own loop so it does not wait for a turn of the burst: the whole
-        // kick payload, aimed at this player's uuid - nether teleport, end
-        // teleport, kill, a blank barrier in the hand and reach 0 - plus
-        // /jumpscare, for as long as they are on the list. The hand commands ride
+        // On its own loop so it does not wait for a turn of the burst: the same
+        // tppos payload the kick method sends, aimed at this player's uuid -
+        // nether teleport, end teleport, kill, a blank barrier in the hand and
+        // reach 0 - for as long as they are on the list. The hand commands ride
         // every fifth turn. A rejoin inside the server's timeout window is still
         // the same name in `online`, so the next turn is already queued.
         const target = kickTargetFor(this.bot, player) || name;
-        const payload = punishPayload(target);
-        const scare = jumpscareCommand(name);
+        const tpTarget = tpTargetFor(this.bot, player);
+        const payload = punishPayload(target, tpTarget);
         let kickTurns = 0;
         const kickNow = () => {
             if (stopped) return;
@@ -335,7 +329,6 @@ class Whitelist {
             for (const command of (whole ? payload : payload.slice(0, 3))) {
                 if (!this.run(command)) break;
             }
-            if (scare) this.run(scare);
         };
         const kickTimer = setInterval(kickNow, TELEPORT_INTERVAL_MS);
         kickTimer.unref?.();
@@ -344,12 +337,14 @@ class Whitelist {
         // The mute goes once: the plugin keeps it, so asking again on a timer only
         // repeats "already muted" in the server's log.
         this.run(`mute ${name} whitelist`);
+        // The servercrash method title, calculated once and reused on every turn.
+        const titles = targetedMainTitle(target, TITLE_DEFAULT) || [];
         const titleTimer = setInterval(() => {
-            if (!stopped) this.applyTitle(name);
+            if (!stopped) this.applyTitle(target, titles);
         }, TITLE_INTERVAL_MS);
         titleTimer.unref?.();
-        this.applyTitle(name);
-        this.punishTimers.set(key, { timeout: null, tellrawTimer, titleTimer, kickTimer });
+        this.applyTitle(target, titles);
+        this.punishTimers.set(key, { timeout: null, tellrawTimer, titleTimer, kickTimer, target });
         cycle();
         return true;
     }
