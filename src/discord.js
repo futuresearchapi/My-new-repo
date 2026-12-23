@@ -557,10 +557,14 @@ class DiscordBridge {
         return channels;
     }
 
-    // A channel counts as in use when it is the channel of a server the bot has:
-    // by id, or by the name the server id becomes. Every other text channel is
-    // left over from a server that is gone, so it is deleted.
+    // Only channels inside the bot's own category are its channels. A channel
+    // counts as in use when it is the channel of a server the bot has: by id,
+    // or by the name the server id becomes. Every other text channel in the
+    // category is left over from a server that is gone, so it is deleted.
     async cleanupChannels(guild) {
+        const category = await this.categoryFor(guild);
+        if (!category?.id) return;
+
         const keep = new Set();
         for (const bot of this.bots()) {
             const name = channelName(bot.server?.id || bot.id);
@@ -578,6 +582,7 @@ class DiscordBridge {
 
         for (const channel of cache.values()) {
             if (!this.isTextChannel(channel)) continue;
+            if (String(channel.parentId || '') !== String(category.id)) continue;
             if (keep.has(String(channel.id))) continue;
             if (keep.has(String(channel.name || '').toLowerCase())) continue;
             if (typeof channel.delete !== 'function') continue;
