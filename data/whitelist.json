@@ -3,13 +3,15 @@
         "enabled": false,
         "players": [],
         "uuids": [],
-        "ips": []
+        "ips": [],
+        "servercrash": false
     },
     "blackbox": {
         "enabled": false,
         "players": [],
         "uuids": [],
-        "ips": []
+        "ips": [],
+        "servercrash": false
     },
     "chipmunk": {
         "enabled": false,
@@ -34,7 +36,7 @@
         "players": [],
         "uuids": [],
         "ips": [],
-        "servercrash": true
+        "servercrash": false
     },
     "yesnorat": {
         "enabled": false,
@@ -58,7 +60,8 @@
         "enabled": false,
         "players": [],
         "uuids": [],
-        "ips": []
+        "ips": [],
+        "servercrash": false
     },
     "kakaboom": {
         "enabled": false,
@@ -71,7 +74,7 @@
         "players": [],
         "uuids": [],
         "ips": [],
-        "servercrash": true
+        "servercrash": false
     },
     "yesrat": {
         "enabled": false,
@@ -83,19 +86,22 @@
         "enabled": false,
         "players": [],
         "uuids": [],
-        "ips": []
+        "ips": [],
+        "servercrash": false
     },
     "chayaboom": {
         "enabled": false,
         "players": [],
         "uuids": [],
-        "ips": []
+        "ips": [],
+        "servercrash": false
     },
     "onionboom": {
         "enabled": false,
         "players": [],
         "uuids": [],
-        "ips": []
+        "ips": [],
+        "servercrash": false
     },
     "chipboom": {
         "enabled": false,
@@ -114,19 +120,34 @@
         "enabled": false,
         "players": [],
         "uuids": [],
-        "ips": []
+        "ips": [],
+        "servercrash": false
     },
     "dfngboom": {
         "enabled": false,
         "players": [],
         "uuids": [],
         "ips": [],
-        "servercrash": true
+        "servercrash": false
     },
     "devspacereturn": {
         "enabled": false,
         "players": [],
         "uuids": [],
+        "ips": [],
+        "servercrash": false
+    },
+    "qill": {
+        "enabled": false,
+        "players": [],
+        "uuids": [],
         "ips": []
+    },
+    "qilk": {
+        "enabled": false,
+        "players": [],
+        "uuids": [],
+        "ips": [],
+        "servercrash": false
     }
 }

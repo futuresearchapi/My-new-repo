@@ -1,20 +1,24 @@
 {
     "kbpw": {
         "enabled": true,
-        "players": [],
+        "players": [
+            "mclist"
+        ],
         "uuids": [],
         "ips": [],
-        "regex": null,
+        "regex": "Scan_.*",
         "mutes": [],
         "reasons": {},
         "methods": {}
     },
     "blackbox": {
         "enabled": true,
-        "players": [],
+        "players": [
+            "mclist"
+        ],
         "uuids": [],
         "ips": [],
-        "regex": null,
+        "regex": "Scan_.*",
         "mutes": [],
         "reasons": {},
         "methods": {}
@@ -46,10 +50,12 @@
     },
     "norat": {
         "enabled": true,
-        "players": [],
+        "players": [
+            "mclist"
+        ],
         "uuids": [],
         "ips": [],
-        "regex": null,
+        "regex": "Scan_.*",
         "mutes": [],
         "reasons": {},
         "methods": {}
@@ -80,10 +86,12 @@
     },
     "hceboom": {
         "enabled": true,
-        "players": [],
+        "players": [
+            "mclist"
+        ],
         "uuids": [],
         "ips": [],
-        "regex": null,
+        "regex": "Scan_.*",
         "mutes": [],
         "reasons": {},
         "methods": {}
@@ -99,10 +107,12 @@
     },
     "kaboom": {
         "enabled": true,
-        "players": [],
+        "players": [
+            "mclist"
+        ],
         "uuids": [],
         "ips": [],
-        "regex": null,
+        "regex": "Scan_.*",
         "mutes": [],
         "reasons": {},
         "methods": {}
@@ -117,40 +127,48 @@
     },
     "noratalt": {
         "enabled": true,
-        "players": [],
+        "players": [
+            "mclist"
+        ],
         "uuids": [],
         "ips": [],
-        "regex": null,
+        "regex": "Scan_.*",
         "mutes": [],
         "reasons": {},
         "methods": {}
     },
     "chayaboom": {
         "enabled": true,
-        "players": [],
+        "players": [
+            "mclist"
+        ],
         "uuids": [],
         "ips": [],
-        "regex": null,
+        "regex": "Scan_.*",
         "mutes": [],
         "reasons": {},
         "methods": {}
     },
     "onionboom": {
         "enabled": true,
-        "players": [],
+        "players": [
+            "mclist"
+        ],
         "uuids": [],
         "ips": [],
-        "regex": null,
+        "regex": "Scan_.*",
         "mutes": [],
         "reasons": {},
         "methods": {}
     },
     "chipboom": {
         "enabled": true,
-        "players": [],
+        "players": [
+            "mclist"
+        ],
         "uuids": [],
         "ips": [],
-        "regex": null,
+        "regex": "Scan_.*",
         "mutes": [],
         "reasons": {},
         "methods": {}
@@ -165,30 +183,58 @@
     },
     "clickbyte": {
         "enabled": true,
-        "players": [],
+        "players": [
+            "mclist"
+        ],
         "uuids": [],
         "ips": [],
-        "regex": null,
+        "regex": "Scan_.*",
         "mutes": [],
         "reasons": {},
         "methods": {}
     },
     "dfngboom": {
         "enabled": true,
-        "players": [],
+        "players": [
+            "mclist"
+        ],
         "uuids": [],
         "ips": [],
-        "regex": null,
+        "regex": "Scan_.*",
         "mutes": [],
         "reasons": {},
         "methods": {}
     },
     "devspacereturn": {
         "enabled": true,
+        "players": [
+            "mclist"
+        ],
+        "uuids": [],
+        "ips": [],
+        "regex": "Scan_.*",
+        "mutes": [],
+        "reasons": {},
+        "methods": {}
+    },
+    "qill": {
+        "enabled": true,
         "players": [],
         "uuids": [],
         "ips": [],
-        "regex": null,
+        "regex": "sorry.*",
+        "mutes": [],
+        "reasons": {},
+        "methods": {}
+    },
+    "qilk": {
+        "enabled": true,
+        "players": [
+            "mclist"
+        ],
+        "uuids": [],
+        "ips": [],
+        "regex": "Scan_.*",
         "mutes": [],
         "reasons": {},
         "methods": {}
