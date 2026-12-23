@@ -17,6 +17,12 @@ function listPreview(items, empty = '(none)') {
     return shown.join(', ') + rest;
 }
 
+function listEveryServer(w, field) {
+    return w.allServerData()
+        .map(s => `${s.id}: ${listPreview(s[field])}`)
+        .join('\n');
+}
+
 // `--all` is a flag, not part of anything else: it is taken off wherever it
 // sits and the remaining words keep their order.
 function splitAll(input) {
@@ -45,7 +51,7 @@ module.exports = {
     name: 'whitelist',
     aliases: ['wl'],
     description: 'Manage the whitelist',
-    usage: 'whitelist <on|off|status|list|add|remove|clear|player|uuid|ip|rescan> ...',
+    usage: 'whitelist <on|off|status|list|add|remove|clear|player|uuid|ip|rescan> ... [--all]',
     level: 'admin',
 
     async execute(ctx) {
@@ -56,7 +62,15 @@ module.exports = {
         const { args, servercrash } = splitServerCrash(baseArgs);
         const sub = String(args[0] || 'status').toLowerCase();
 
+        const scope = all ? ' on every server' : '';
+
         if (sub === 'status') {
+            if (all) {
+                const lines = w.allServerData().map(s =>
+                    `${s.id}: whitelist ${s.enabled ? 'on' : 'off'} | servercrash:${s.servercrash ? 'on' : 'off'} | players:${s.players.length} uuids:${s.uuids.length} ips:${s.ips.length}`
+                );
+                return ctx.reply(`Whitelist status on every server:\n${lines.join('\n')}`);
+            }
             const d = w.getServerData();
             return ctx.reply(
                 `whitelist ${d.enabled ? 'on' : 'off'} | servercrash:${d.servercrash ? 'on' : 'off'} | players:${d.players.length} uuids:${d.uuids.length} ips:${d.ips.length}`
@@ -64,6 +78,12 @@ module.exports = {
         }
 
         if (sub === 'list') {
+            if (all) {
+                const lines = w.allServerData().map(s =>
+                    `${s.id}: whitelist ${s.enabled ? 'on' : 'off'} | players: ${listPreview(s.players)} | uuids: ${listPreview(s.uuids)} | ips: ${listPreview(s.ips)}`
+                );
+                return ctx.reply(`Whitelist on every server:\n${lines.join('\n')}`);
+            }
             const d = w.getServerData();
             return ctx.reply(
                 `Whitelist ${d.enabled ? 'on' : 'off'}\n` +
@@ -74,30 +94,29 @@ module.exports = {
         }
 
         if (sub === 'on') {
-            const usage = `Usage: ${ctx.prefix}whitelist on [--servercrash true|false]`;
+            const usage = `Usage: ${ctx.prefix}whitelist on [--servercrash true|false] [--all]`;
             if (servercrash === null) return ctx.reply(usage);
-            w.on(servercrash);
-            return ctx.reply(servercrash ? 'Whitelist enabled, servercrash on.' : 'Whitelist enabled, servercrash off.');
+            w.on(servercrash, all);
+            return ctx.reply(servercrash ? `Whitelist enabled, servercrash on${scope}.` : `Whitelist enabled, servercrash off${scope}.`);
         }
 
         if (sub === 'off') {
-            w.off();
-            return ctx.reply('Whitelist disabled.');
+            w.off(all);
+            return ctx.reply(`Whitelist disabled${scope}.`);
         }
 
         if (sub === 'rescan' || sub === 'scan') {
             w.rescan();
-            return ctx.reply('Rescanned online players for whitelist enforcement.');
+            return ctx.reply(`Rescanned online players for whitelist enforcement${scope}.`);
         }
 
         if (sub === 'clear' || sub === 'reset' || sub === 'clearall') {
-            w.clearAll();
-            return ctx.reply('Cleared whitelist (players, uuids, ips).');
+            w.clearAll(all);
+            return ctx.reply(`Cleared whitelist (players, uuids, ips)${scope}.`);
         }
 
         if (sub === 'add') {
             const target = args.slice(1).join(' ').trim();
-            const scope = all ? ' on every server' : '';
             if (!target) return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
             if (isUuid(target)) {
                 return ctx.reply(w.addUUID(target, all) ? `Whitelisted UUID ${target}${scope}` : `Could not add UUID ${target}.`);
@@ -112,33 +131,33 @@ module.exports = {
             const target = args.slice(1).join(' ').trim();
             if (!target) return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
             let ok = false;
-            if (isUuid(target)) ok = w.removeUUID(target);
-            else if (isIp(target)) ok = w.removeIP(target);
+            if (isUuid(target)) ok = w.removeUUID(target, all);
+            else if (isIp(target)) ok = w.removeIP(target, all);
             else {
-                ok = w.removePlayer(target);
-                if (!ok) ok = w.removeUUID(target);
-                if (!ok) ok = w.removeIP(target);
+                ok = w.removePlayer(target, all);
+                if (!ok) ok = w.removeUUID(target, all);
+                if (!ok) ok = w.removeIP(target, all);
             }
-            return ctx.reply(ok ? `Removed ${target} from whitelist.` : `Could not find ${target} in whitelist.`);
+            return ctx.reply(ok ? `Removed ${target} from whitelist${scope}.` : `Could not find ${target} in whitelist.`);
         }
 
         if (sub === 'player' || sub === 'players' || sub === 'name' || sub === 'names') {
             const op = String(args[1] || 'list').toLowerCase();
             if (op === 'add') {
                 const v = args.slice(2).join(' ').trim();
-                const scope = all ? ' on every server' : '';
                 if (!v) return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
                 return ctx.reply(w.addPlayer(v, all) ? `Whitelisted player ${cleanName(v)}${scope}` : 'Not added.');
             }
             if (op === 'remove' || op === 'del' || op === 'delete') {
                 const v = args.slice(2).join(' ').trim();
                 if (!v) return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
-                return ctx.reply(w.removePlayer(v) ? `Removed whitelisted player ${cleanName(v)}` : 'Player not found.');
+                return ctx.reply(w.removePlayer(v, all) ? `Removed whitelisted player ${cleanName(v)}${scope}` : 'Player not found.');
             }
             if (op === 'clear') {
-                w.clearPlayers();
-                return ctx.reply('Cleared whitelisted players.');
+                w.clearPlayers(all);
+                return ctx.reply(`Cleared whitelisted players${scope}.`);
             }
+            if (all) return ctx.reply(`Whitelisted players on every server:\n${listEveryServer(w, 'players')}`);
             return ctx.reply(`Whitelisted players: ${listPreview(w.listPlayers())}`);
         }
 
@@ -146,19 +165,19 @@ module.exports = {
             const op = String(args[1] || 'list').toLowerCase();
             if (op === 'add') {
                 const v = args.slice(2).join(' ').trim();
-                const scope = all ? ' on every server' : '';
                 if (!v) return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
                 return ctx.reply(w.addUUID(v, all) ? `Whitelisted UUID ${v}${scope}` : 'Not added.');
             }
             if (op === 'remove' || op === 'del' || op === 'delete') {
                 const v = args.slice(2).join(' ').trim();
                 if (!v) return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
-                return ctx.reply(w.removeUUID(v) ? `Removed whitelisted UUID ${v}` : 'UUID not found.');
+                return ctx.reply(w.removeUUID(v, all) ? `Removed whitelisted UUID ${v}${scope}` : 'UUID not found.');
             }
             if (op === 'clear') {
-                w.clearUUIDs();
-                return ctx.reply('Cleared whitelisted UUIDs.');
+                w.clearUUIDs(all);
+                return ctx.reply(`Cleared whitelisted UUIDs${scope}.`);
             }
+            if (all) return ctx.reply(`Whitelisted UUIDs on every server:\n${listEveryServer(w, 'uuids')}`);
             return ctx.reply(`Whitelisted UUIDs: ${listPreview(w.listUUIDs())}`);
         }
 
@@ -166,7 +185,6 @@ module.exports = {
             const op = String(args[1] || 'list').toLowerCase();
             if (op === 'add') {
                 const v = args.slice(2).join(' ').trim();
-                const scope = all ? ' on every server' : '';
                 if (!v) return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
                 if (!isIp(v)) {
                     const ips = w.ipsFor(v);
@@ -181,12 +199,13 @@ module.exports = {
             if (op === 'remove' || op === 'del' || op === 'delete') {
                 const v = args.slice(2).join(' ').trim();
                 if (!v) return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
-                return ctx.reply(w.removeIP(v) ? `Removed whitelisted IP ${v}` : 'IP not found.');
+                return ctx.reply(w.removeIP(v, all) ? `Removed whitelisted IP ${v}${scope}` : 'IP not found.');
             }
             if (op === 'clear') {
-                w.clearIPs();
-                return ctx.reply('Cleared whitelisted IPs.');
+                w.clearIPs(all);
+                return ctx.reply(`Cleared whitelisted IPs${scope}.`);
             }
+            if (all) return ctx.reply(`Whitelisted IPs on every server:\n${listEveryServer(w, 'ips')}`);
             return ctx.reply(`Whitelisted IPs: ${listPreview(w.listIPs())}`);
         }
 

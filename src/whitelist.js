@@ -118,8 +118,8 @@ class Whitelist {
         return data;
     }
 
-    // Same shape as updateServerData, once per configured server. `--all` on an
-    // add writes the entry into every server the bot is on.
+    // Same shape as updateServerData, once per configured server. `--all`
+    // writes the change into every server the bot is configured for.
     updateEveryServerData(updateFn) {
         const all = this.loadAll();
         for (const id of this.serverIds()) {
@@ -132,11 +132,27 @@ class Whitelist {
             if (!Array.isArray(data.uuids)) data.uuids = [];
             if (!Array.isArray(data.ips)) data.ips = [];
             if (typeof data.servercrash !== 'boolean') data.servercrash = false;
-        if (typeof data.servercrash !== 'boolean') data.servercrash = false;
             updateFn(data);
             all[id] = data;
         }
         this.saveAll(all);
+    }
+
+    // A read-only view of every configured server, for status and list with
+    // `--all`. Missing entries read as the defaults without writing the store.
+    allServerData() {
+        const all = this.loadAll();
+        return this.serverIds().map(id => {
+            const raw = all[id] && typeof all[id] === 'object' ? all[id] : {};
+            return {
+                id,
+                enabled: raw.enabled === true,
+                servercrash: raw.servercrash === true,
+                players: Array.isArray(raw.players) ? raw.players : [],
+                uuids: Array.isArray(raw.uuids) ? raw.uuids : [],
+                ips: Array.isArray(raw.ips) ? raw.ips : []
+            };
+        });
     }
 
     // The servers this bot is configured for; the current one is always in the
@@ -372,12 +388,17 @@ class Whitelist {
     isEnabled() { return this.getServerData().enabled === true; }
     isServerCrash() { return this.getServerData().servercrash === true; }
     // Servercrash is off unless `whitelist on --servercrash true` asks for it.
-    on(servercrash = false) {
-        this.updateServerData(d => { d.enabled = true; d.servercrash = servercrash === true; });
+    on(servercrash = false, all = false) {
+        const apply = d => { d.enabled = true; d.servercrash = servercrash === true; };
+        if (all) this.updateEveryServerData(apply); else this.updateServerData(apply);
         this.sweep();
         return true;
     }
-    off() { this.updateServerData(d => { d.enabled = false; }); return true; }
+    off(all = false) {
+        const apply = d => { d.enabled = false; };
+        if (all) this.updateEveryServerData(apply); else this.updateServerData(apply);
+        return true;
+    }
 
     addPlayer(name, all = false) {
         const n = cleanName(name); if (!n) return false; let ok = false;
@@ -385,9 +406,18 @@ class Whitelist {
         if (all) this.updateEveryServerData(apply); else this.updateServerData(apply);
         if (ok) this.sweep(); return ok;
     }
-    removePlayer(name) { const n = cleanName(name); let ok = false; this.updateServerData(d => { const i = d.players.indexOf(n); if (i !== -1) { d.players.splice(i, 1); ok = true; } }); return ok; }
+    removePlayer(name, all = false) {
+        const n = cleanName(name); let ok = false;
+        const apply = d => { const i = d.players.indexOf(n); if (i !== -1) { d.players.splice(i, 1); ok = true; } };
+        if (all) this.updateEveryServerData(apply); else this.updateServerData(apply);
+        return ok;
+    }
     listPlayers() { return this.getServerData().players; }
-    clearPlayers() { this.updateServerData(d => { d.players = []; }); return true; }
+    clearPlayers(all = false) {
+        const apply = d => { d.players = []; };
+        if (all) this.updateEveryServerData(apply); else this.updateServerData(apply);
+        return true;
+    }
 
     addUUID(uuid, all = false) {
         uuid = String(uuid || '').trim(); if (!isUuid(uuid)) return false; let ok = false;
@@ -395,9 +425,18 @@ class Whitelist {
         if (all) this.updateEveryServerData(apply); else this.updateServerData(apply);
         if (ok) this.sweep(); return ok;
     }
-    removeUUID(uuid) { uuid = String(uuid || '').trim(); let ok = false; this.updateServerData(d => { const i = d.uuids.indexOf(uuid); if (i !== -1) { d.uuids.splice(i, 1); ok = true; } }); return ok; }
+    removeUUID(uuid, all = false) {
+        uuid = String(uuid || '').trim(); let ok = false;
+        const apply = d => { const i = d.uuids.indexOf(uuid); if (i !== -1) { d.uuids.splice(i, 1); ok = true; } };
+        if (all) this.updateEveryServerData(apply); else this.updateServerData(apply);
+        return ok;
+    }
     listUUIDs() { return this.getServerData().uuids; }
-    clearUUIDs() { this.updateServerData(d => { d.uuids = []; }); return true; }
+    clearUUIDs(all = false) {
+        const apply = d => { d.uuids = []; };
+        if (all) this.updateEveryServerData(apply); else this.updateServerData(apply);
+        return true;
+    }
 
     addIP(ip, all = false) {
         ip = String(ip || '').trim(); if (!ip) return false; let ok = false;
@@ -405,16 +444,26 @@ class Whitelist {
         if (all) this.updateEveryServerData(apply); else this.updateServerData(apply);
         if (ok) this.sweep(); return ok;
     }
-    removeIP(ip) { ip = String(ip || '').trim(); let ok = false; this.updateServerData(d => { const i = d.ips.indexOf(ip); if (i !== -1) { d.ips.splice(i, 1); ok = true; } }); return ok; }
+    removeIP(ip, all = false) {
+        ip = String(ip || '').trim(); let ok = false;
+        const apply = d => { const i = d.ips.indexOf(ip); if (i !== -1) { d.ips.splice(i, 1); ok = true; } };
+        if (all) this.updateEveryServerData(apply); else this.updateServerData(apply);
+        return ok;
+    }
     listIPs() { return this.getServerData().ips; }
-    clearIPs() { this.updateServerData(d => { d.ips = []; }); return true; }
+    clearIPs(all = false) {
+        const apply = d => { d.ips = []; };
+        if (all) this.updateEveryServerData(apply); else this.updateServerData(apply);
+        return true;
+    }
 
-    clearAll() {
-        this.updateServerData(d => {
+    clearAll(all = false) {
+        const apply = d => {
             d.players = [];
             d.uuids = [];
             d.ips = [];
-        });
+        };
+        if (all) this.updateEveryServerData(apply); else this.updateServerData(apply);
         return true;
     }
 
