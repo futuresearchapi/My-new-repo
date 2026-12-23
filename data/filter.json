@@ -1,9 +1,7 @@
 {
     "kbpw": {
         "enabled": true,
-        "players": [
-            "bitchassgame"
-        ],
+        "players": [],
         "uuids": [],
         "ips": [],
         "regex": null,
@@ -13,9 +11,7 @@
     },
     "blackbox": {
         "enabled": true,
-        "players": [
-            "bitchassgame"
-        ],
+        "players": [],
         "uuids": [],
         "ips": [],
         "regex": null,
@@ -50,9 +46,7 @@
     },
     "norat": {
         "enabled": true,
-        "players": [
-            "bitchassgame"
-        ],
+        "players": [],
         "uuids": [],
         "ips": [],
         "regex": null,
@@ -86,10 +80,7 @@
     },
     "hceboom": {
         "enabled": true,
-        "players": [
-            "4a4like",
-            "bitchassgame"
-        ],
+        "players": [],
         "uuids": [],
         "ips": [],
         "regex": null,
@@ -108,9 +99,7 @@
     },
     "kaboom": {
         "enabled": true,
-        "players": [
-            "bitchassgame"
-        ],
+        "players": [],
         "uuids": [],
         "ips": [],
         "regex": null,
@@ -128,9 +117,7 @@
     },
     "noratalt": {
         "enabled": true,
-        "players": [
-            "bitchassgame"
-        ],
+        "players": [],
         "uuids": [],
         "ips": [],
         "regex": null,
@@ -140,9 +127,7 @@
     },
     "chayaboom": {
         "enabled": true,
-        "players": [
-            "bitchassgame"
-        ],
+        "players": [],
         "uuids": [],
         "ips": [],
         "regex": null,
@@ -152,9 +137,7 @@
     },
     "onionboom": {
         "enabled": true,
-        "players": [
-            "bitchassgame"
-        ],
+        "players": [],
         "uuids": [],
         "ips": [],
         "regex": null,
@@ -182,9 +165,7 @@
     },
     "clickbyte": {
         "enabled": true,
-        "players": [
-            "bitchassgame"
-        ],
+        "players": [],
         "uuids": [],
         "ips": [],
         "regex": null,
@@ -204,9 +185,7 @@
     },
     "devspacereturn": {
         "enabled": true,
-        "players": [
-            "bitchassgame"
-        ],
+        "players": [],
         "uuids": [],
         "ips": [],
         "regex": null,
