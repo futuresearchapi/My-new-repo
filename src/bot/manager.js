@@ -65,6 +65,22 @@ class BotManager extends EventEmitter {
         return started;
     }
 
+    addServer(server) {
+        const bot = this.create(server);
+        bot.start();
+        this.logger.info(`started ${server.id}`);
+        return bot;
+    }
+
+    async remove(id) {
+        const bot = this.get(id);
+        if (!bot) return false;
+        this.bots.delete(bot.id);
+        try { bot.destroy(); } catch (error) { this.logger.error(`destroy ${bot.id} failed: ${error.message}`); }
+        this.emit('removed', bot);
+        return true;
+    }
+
     get(id) {
         return this.bots.get(String(id)) || null;
     }

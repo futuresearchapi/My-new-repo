@@ -377,6 +377,7 @@ class DiscordBridge {
         this.outbound = new Map();    // bot id -> [{ component, at }]
         this.outboundTimers = new Map();
         this.provisioned = false;
+        this.orphanChannels = new Set(); // channel ids left behind by removed servers
         this.category = undefined; // resolved once: a category, or null for none
         this.onMinecraftChat = (bot, event) => this.handleMinecraftChat(bot, event);
         this.onBotDisconnect = bot => {
@@ -563,8 +564,6 @@ class DiscordBridge {
     // category is left over from a server that is gone, so it is deleted.
     async cleanupChannels(guild) {
         const category = await this.categoryFor(guild);
-        if (!category?.id) return;
-
         const keep = new Set();
         for (const bot of this.bots()) {
             const name = channelName(bot.server?.id || bot.id);
@@ -582,17 +581,60 @@ class DiscordBridge {
 
         for (const channel of cache.values()) {
             if (!this.isTextChannel(channel)) continue;
-            if (String(channel.parentId || '') !== String(category.id)) continue;
-            if (keep.has(String(channel.id))) continue;
-            if (keep.has(String(channel.name || '').toLowerCase())) continue;
+            const id = String(channel.id);
+            const orphan = this.orphanChannels.has(id);
+            if (!orphan) {
+                if (!category?.id) continue;
+                if (String(channel.parentId || '') !== String(category.id)) continue;
+            }
+            if (keep.has(id)) {
+                if (orphan) this.orphanChannels.delete(id);
+                continue;
+            }
+            if (!orphan && keep.has(String(channel.name || '').toLowerCase())) continue;
             if (typeof channel.delete !== 'function') continue;
             try {
                 await channel.delete('vbot: no server uses this channel');
+                this.orphanChannels.delete(id);
                 this.log?.info?.(`discord: deleted channel #${channel.name || channel.id}`);
             } catch (error) {
                 this.log?.warn?.(`discord: could not delete channel #${channel.name || channel.id}: ${error.message}`);
             }
         }
+    }
+
+    // A server left the list: drop its relay and remember its channel so the
+    // next cleanup deletes it.
+    removeServer(bot) {
+        const id = typeof bot === 'string' ? bot : bot?.id;
+        if (!id) return;
+        const relay = this.relays.get(id);
+        const channelId = relay?.channelId || channelFor(this.root, bot?.server);
+        if (relay) {
+            relay.stopped = true;
+            if (relay.timer) clearTimeout(relay.timer);
+            relay.timer = null;
+            relay.buffer.length = 0;
+            if (this.channelBots.get(relay.channelId) === relay.bot) {
+                this.channelBots.delete(relay.channelId);
+            }
+            this.relays.delete(id);
+        }
+        if (channelId) this.orphanChannels.add(String(channelId));
+    }
+
+    // Brings Discord in line with the bots after discovery: new servers get a
+    // channel, removed servers' channels are deleted.
+    async syncChannels() {
+        if (!this.autoChannels || !this.ready) return [];
+        this.buildRelays();
+        this.provisioned = false;
+        const channels = await this.provisionChannels();
+        if (!this.bots().length) {
+            const guild = await this.guildForChannels();
+            if (guild) await this.cleanupChannels(guild);
+        }
+        return channels;
     }
 
     async guildForChannels() {

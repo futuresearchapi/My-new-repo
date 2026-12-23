@@ -13,6 +13,7 @@ const { isOnion } = require('./minecraft/address');
 
 const DEFAULT_URL = 'https://api.optmstc.dev/server-list/v1/servers';
 const FETCH_TIMEOUT_MS = 10000;
+const CHECK_INTERVAL_MS = 60 * 60 * 1000;
 const MAX_BYTES = 4 * 1024 * 1024;
 const HOST = /^[a-z0-9.-]+$/i;
 
@@ -235,7 +236,7 @@ async function fetchList({ url, fetchImpl = globalThis.fetch, timeoutMs = FETCH_
 // left as the operator wrote it, and an address the list itself repeats is
 // only taken once. Any failure leaves the configured servers untouched: the bot
 // still starts, it just starts with what the config has.
-async function discoverServers({ config, logger = null, fetchImpl = globalThis.fetch } = {}) {
+async function discoverServers({ config, logger = null, fetchImpl = globalThis.fetch, onChange = null } = {}) {
     const settings = isObject(config?.minecraft?.discovery) ? config.minecraft.discovery : {};
     if (settings.enabled !== true) return [];
 
@@ -316,10 +317,61 @@ async function discoverServers({ config, logger = null, fetchImpl = globalThis.f
             dropped.map(server => `${server.id} (${server.host}:${server.port})`).join(', ')
         );
     }
+    onChange?.({ added, dropped, servers: config.minecraft.servers });
     return added;
 }
 
+// One check of the list against the running bots: new servers get a bot, a
+// deleted server's bot is stopped. The Discord bridge is told which servers
+// came and went so it can make and delete their channels.
+async function syncServers({ config, manager = null, discord = null, logger = null, fetchImpl = globalThis.fetch } = {}) {
+    const changes = { added: [], dropped: [] };
+    await discoverServers({
+        config,
+        logger,
+        fetchImpl,
+        onChange: ({ added, dropped }) => {
+            changes.added.push(...added);
+            changes.dropped.push(...dropped);
+        }
+    });
+
+    if (!manager) return changes;
+
+    for (const server of changes.dropped) {
+        const bot = typeof manager.get === 'function' ? manager.get(server.id) : null;
+        if (!bot) continue;
+        discord?.removeServer?.(bot);
+        if (typeof manager.remove === 'function') {
+            await manager.remove(server.id);
+        } else {
+            bot.destroy();
+        }
+        logger?.info?.(`discovery: stopped ${server.id}; it is no longer listed`);
+    }
+
+    for (const server of changes.added) {
+        if (!server.enabled) continue;
+        try {
+            if (typeof manager.addServer === 'function') {
+                manager.addServer(server);
+            } else {
+                manager.create(server).start();
+            }
+            logger?.info?.(`discovery started ${server.id}`);
+        } catch (error) {
+            logger?.warn?.(`discovery: could not start ${server.id}: ${error.message}`);
+        }
+    }
+
+    if (discord && (changes.added.length || changes.dropped.length)) {
+        await discord.syncChannels?.();
+    }
+    return changes;
+}
+
 module.exports = {
+    CHECK_INTERVAL_MS,
     DEFAULT_URL,
     FETCH_TIMEOUT_MS,
     addressKey,
@@ -331,5 +383,6 @@ module.exports = {
     joinable,
     listedRoute,
     rememberDirectory,
+    syncServers,
     toServer
 };

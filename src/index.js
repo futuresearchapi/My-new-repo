@@ -12,7 +12,7 @@ const { CommandRegistry } = require('./commands');
 const { BotManager } = require('./bot/manager');
 const { attachConsole } = require('./console');
 const { createDiscordBridge } = require('./discord');
-const { discoverServers } = require('./discovery');
+const { CHECK_INTERVAL_MS, discoverServers, syncServers } = require('./discovery');
 const { loadEnv } = require('./env');
 const chatsync = require('./chatsync');
 const { AutoGame } = require('./autogame');
@@ -114,11 +114,27 @@ async function main() {
     const discord = createDiscordBridge({ config, manager, logger, registry });
     if (discord) discord.start();
 
+    // Check the server list again every hour: add new servers and their
+    // channels, and stop the ones that were deleted from the list.
+    let discoveryTimer = null;
+    let syncing = false;
+    if (config.minecraft.discovery?.enabled === true) {
+        discoveryTimer = setInterval(() => {
+            if (syncing) return;
+            syncing = true;
+            syncServers({ config, manager, discord, logger })
+                .catch(error => logger.warn(`discovery: hourly check failed: ${error.message}`))
+                .finally(() => { syncing = false; });
+        }, CHECK_INTERVAL_MS);
+        discoveryTimer.unref?.();
+    }
+
     let stopping = false;
     const shutdown = async signal => {
         if (stopping) return;
         stopping = true;
         logger.info(`${signal} received, shutting down`);
+        if (discoveryTimer) clearInterval(discoveryTimer);
         autoGame.stop();
         consoleUI?.close();
         discord?.destroy();
