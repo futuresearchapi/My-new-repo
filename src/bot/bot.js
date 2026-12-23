@@ -37,6 +37,7 @@ const { Antibot } = require('../antibot');
 const { PrivateMode } = require('../private');
 const { PortalGuns } = require('../portals');
 const { Cars } = require('../cars');
+const { Lifesteal } = require('../lifesteal');
 const { attachTabComplete } = require('../tabcomplete');
 const { randomName } = require('../config');
 
@@ -172,6 +173,7 @@ class Bot extends EventEmitter {
         });
         this.portalGuns = new PortalGuns({ bot: this, logger: this.log });
         this.cars = new Cars({ bot: this, logger: this.log });
+        this.lifesteal = new Lifesteal({ bot: this, logger: this.log });
         attachTabComplete(this);
 
         this.client = null;
@@ -721,6 +723,7 @@ class Bot extends EventEmitter {
         if (!chat.verified && this.noteUsernameChange(chat.line)) return;
         if (!chat.verified && this.privateMode?.noteLine(chat.line)) return;
         if (!chat.verified && this.portalGuns?.noteLine(chat.line)) return;
+        if (!chat.verified) this.lifesteal?.noteLine(chat.line);
 
         // A button was clicked: the matching /random line names the clicker and
         // the action, and never needs to be dispatched as a command.
