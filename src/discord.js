@@ -552,7 +552,42 @@ class DiscordBridge {
                 : Boolean(this.addRelay(bot, channel.id));
             if (moved) channels.push(channel);
         }
+
+        await this.cleanupChannels(guild);
         return channels;
+    }
+
+    // A channel counts as in use when it is the channel of a server the bot has:
+    // by id, or by the name the server id becomes. Every other text channel is
+    // left over from a server that is gone, so it is deleted.
+    async cleanupChannels(guild) {
+        const keep = new Set();
+        for (const bot of this.bots()) {
+            const name = channelName(bot.server?.id || bot.id);
+            if (name) keep.add(name);
+            const id = this.relays.get(bot.id)?.channelId || channelFor(this.root, bot.server);
+            if (id) keep.add(String(id));
+        }
+
+        try {
+            if (typeof guild.channels?.fetch === 'function') await guild.channels.fetch();
+        } catch { /* permissions: use the cache */ }
+
+        const cache = guild.channels?.cache;
+        if (!cache || typeof cache.values !== 'function') return;
+
+        for (const channel of cache.values()) {
+            if (!this.isTextChannel(channel)) continue;
+            if (keep.has(String(channel.id))) continue;
+            if (keep.has(String(channel.name || '').toLowerCase())) continue;
+            if (typeof channel.delete !== 'function') continue;
+            try {
+                await channel.delete('vbot: no server uses this channel');
+                this.log?.info?.(`discord: deleted channel #${channel.name || channel.id}`);
+            } catch (error) {
+                this.log?.warn?.(`discord: could not delete channel #${channel.name || channel.id}: ${error.message}`);
+            }
+        }
     }
 
     async guildForChannels() {
