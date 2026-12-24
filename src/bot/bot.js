@@ -38,7 +38,6 @@ const { PrivateMode } = require('../private');
 const { PortalGuns } = require('../portals');
 const { Cars } = require('../cars');
 const { Lifesteal } = require('../lifesteal');
-const { SpamGuard } = require('../spamguard');
 const { attachTabComplete } = require('../tabcomplete');
 const { randomName } = require('../config');
 
@@ -242,8 +241,6 @@ class Bot extends EventEmitter {
         // The last CHAT_LOG_LIMIT chat lines, oldest first, for the AI's
         // read_chat_history tool.
         this.chatLog = [];
-        // Silences a server that spams too much from the console and Discord.
-        this.spamGuard = new SpamGuard();
         // The server keeps the player "loading terrain" until the client says the
         // world is done; block placement is ignored until then.
         this.loadedSent = false;
@@ -719,17 +716,8 @@ class Bot extends EventEmitter {
             this.resolveStore(chat.username, real => this.store.linkPlayer(real, chat.uuid));
         }
 
-        const spam = this.spamGuard.note();
-        if (spam.changed) {
-            if (spam.silent) {
-                this.log.warn('server output is spamming; silenced for 1 minute');
-            } else {
-                this.log.info('server output is no longer spamming; resuming');
-            }
-        }
-
         // The console shows the line the way the server drew it.
-        if (this.config.logging?.chat && !spam.silent) {
+        if (this.config.logging?.chat) {
             this.log.info(`${chat.verified ? '' : '(system) '}${chat.ansi || chat.line}`);
         }
 
@@ -791,8 +779,7 @@ class Bot extends EventEmitter {
             ansi: chat.ansi,
             parsed,
             verified: chat.verified,
-            real: chat.real,
-            silent: spam.silent
+            real: chat.real
         });
 
         // The bot never runs commands on itself through chat (it uses the core

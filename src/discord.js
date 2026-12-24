@@ -776,9 +776,6 @@ class DiscordBridge {
 
     handleMinecraftChat(bot, event) {
         if (!this.ready || this.config.relay?.chat === false) return;
-        // The server is spamming; its output is held back until it calms down.
-        if (event?.silent) return;
-
         const relay = this.relays.get(bot.id);
         if (!relay) return;
 
