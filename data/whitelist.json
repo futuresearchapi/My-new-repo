@@ -70,11 +70,11 @@
         "ips": []
     },
     "kaboom": {
-        "enabled": false,
+        "enabled": true,
         "players": [],
         "uuids": [],
         "ips": [],
-        "servercrash": false
+        "servercrash": true
     },
     "yesrat": {
         "enabled": false,
