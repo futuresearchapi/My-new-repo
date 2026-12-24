@@ -21,6 +21,7 @@ const EDITABLE = [
     ['selfCare.vanish', 'boolean', 'vanish when the server allows it'],
     ['selfCare.unmute', 'boolean', 'undo a mute the server puts on the bot'],
     ['selfCare.recoverWorld', 'boolean', 'come back from the end or the nether'],
+    ['selfCare.gamemode', 'text', 'ask for creative with a packet or a command', ['packet', 'command']],
     ['selfCare.chatCommands', 'boolean', 'send op and gamemode as chat lines'],
     ['bot.reply', 'text', 'how replies are sent', ['tellraw', 'chat']],
     ['bot.inGamePrefixes', 'boolean', 'let chat lines start commands'],

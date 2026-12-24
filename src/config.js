@@ -167,6 +167,10 @@ function defaults() {
             vanish: true,
             // Undo a mute as soon as the server announces it.
             unmute: true,
+            // How the bot asks for creative: `packet` sends the change_gamemode
+            // packet on 1.21.6 and newer, `command` types the gamemode command.
+            // Older servers and a packet that cannot be sent use the command.
+            gamemode: 'packet',
             // Self care goes out as chat lines: op, gamemode, spy and vanish are
             // what a player types. The bot leaves when these do not go out.
             chatCommands: true,
@@ -507,6 +511,12 @@ function loadConfig(configPath = process.env.VBOT_CONFIG || path.join(ROOT, 'con
     tor.binary = String(tor.binary || 'tor');
     tor.dataDir = String(tor.dataDir || 'data/tor');
     tor.timeoutMs = Math.max(5000, Number(tor.timeoutMs) || 180000);
+
+    if (!isObject(config.selfCare)) config.selfCare = {};
+    if (!['packet', 'command'].includes(config.selfCare.gamemode)) {
+        if (config.selfCare.gamemode === undefined) config.selfCare.gamemode = 'packet';
+        else throw new ConfigError('selfCare.gamemode must be "packet" or "command"');
+    }
 
     if (!isObject(config.chat)) config.chat = {};
     const chat = config.chat;
