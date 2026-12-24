@@ -54,10 +54,10 @@ function defaults() {
                 prune: true
             },
             connection: {
+                // A lost connection is always rejoined after 5 to 6 seconds (see
+                // RECONNECT_MIN_MS in src/bot/bot.js): there is no backoff, no
+                // kick reason check and no attempt limit to configure.
                 autoReconnect: true,
-                reconnectDelayMs: 3000,
-                maxReconnectDelayMs: 60000,
-                maxAttempts: 0,
                 // A server that takes the socket and then says nothing leaves the
                 // bot "connecting" forever; this is how long it waits for the
                 // login packet before the attempt is failed and retried.
@@ -526,12 +526,6 @@ function loadConfig(configPath = process.env.VBOT_CONFIG || path.join(ROOT, 'con
     chat.broadcastPublic = chat.broadcastPublic !== false;
 
     const connection = config.minecraft.connection;
-    connection.reconnectDelayMs = Math.max(250, Number(connection.reconnectDelayMs) || 3000);
-    connection.maxReconnectDelayMs = Math.max(
-        connection.reconnectDelayMs,
-        Number(connection.maxReconnectDelayMs) || 60000
-    );
-    connection.maxAttempts = Math.max(0, Number(connection.maxAttempts) || 0);
     connection.connectTimeoutMs = Math.max(500, Number(connection.connectTimeoutMs) || 5000);
 
     return config;

@@ -25,6 +25,14 @@ const { stripColors } = require('../minecraft/text');
 // How long one client tick lasts. 1.21.4+ ends every tick with `tick_end`, and a
 // server takes interactions only from a player whose tick it has seen end.
 const TICK_MS = 50;
+
+// A lost connection is always retried, whatever the server said and however
+// many attempts came before: a fixed 5 to 6 seconds, forever. There is no
+// backoff, no kick reason check and no attempt limit. The wait starts only
+// after the connection is actually gone - a connected bot never reconnects on
+// its own.
+const RECONNECT_MIN_MS = 5000;
+const RECONNECT_MAX_MS = 6000;
 const { VersionLookup } = require('../versions');
 const { PingLookup } = require('../ping');
 const { MailNotice } = require('../mailnotice');
@@ -1494,18 +1502,20 @@ class Bot extends EventEmitter {
         return this.chat(`/execute at ${name} run playsound ${sound} master ${name} ~ ~ ~ ${volume} 1`);
     }
 
+    // The wait before the next join, in milliseconds. Every attempt gets the
+    // same 5 to 6 second window: the kick reason, the number of past attempts
+    // and the config play no part in it.
+    nextReconnectDelay() {
+        return RECONNECT_MIN_MS + Math.floor(Math.random() * (RECONNECT_MAX_MS - RECONNECT_MIN_MS + 1));
+    }
+
+    // Called once a connection is gone. A bot that still has a client, or is
+    // still connecting, is left alone: the wait belongs to a disconnect, not to
+    // being online.
     scheduleReconnect() {
-        if (this.destroyed || this.reconnectTimer) return;
-        const { reconnectDelayMs, maxReconnectDelayMs, maxAttempts } = this.connection;
+        if (this.destroyed || this.reconnectTimer || this.client) return;
 
-        if (maxAttempts > 0 && this.attempts >= maxAttempts) {
-            this.log.error(`giving up after ${this.attempts} reconnect attempts`);
-            this.emit('failed');
-            return;
-        }
-
-        const backoff = Math.min(reconnectDelayMs * 2 ** this.attempts, maxReconnectDelayMs);
-        const delay = Math.round(backoff * (0.8 + Math.random() * 0.4));
+        const delay = this.nextReconnectDelay();
         this.attempts += 1;
         this.state = 'reconnecting';
         this.log.info(`reconnecting in ${delay}ms (attempt ${this.attempts})`);
@@ -1565,4 +1575,4 @@ function positive(value, fallback) {
     return Number.isFinite(number) && number > 0 ? number : fallback;
 }
 
-module.exports = { Bot, CHAT_PACKETS };
+module.exports = { Bot, CHAT_PACKETS, RECONNECT_MIN_MS, RECONNECT_MAX_MS };

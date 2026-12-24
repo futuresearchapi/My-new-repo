@@ -1988,6 +1988,65 @@ async function main() {
         assert.match(ctx.parts, /No server "nope"/);
     });
 
+    await check('a disconnected bot rejoins in 5 to 6 seconds, whatever kicked it, and never while online', () => {
+        const { Bot, RECONNECT_MIN_MS, RECONNECT_MAX_MS } = require('../src/bot/bot');
+        assert.deepStrictEqual([RECONNECT_MIN_MS, RECONNECT_MAX_MS], [5000, 6000],
+            'the reconnect window is 5 to 6 seconds');
+
+        const realSetTimeout = global.setTimeout;
+        const timers = [];
+        global.setTimeout = (fn, ms) => {
+            timers.push({ fn, ms });
+            return { unref() {} };
+        };
+
+        try {
+            const kickBot = Object.create(Bot.prototype);
+            Object.assign(kickBot, {
+                destroyed: false,
+                reconnectTimer: null,
+                attempts: 0,
+                state: 'ready',
+                client: { fake: true },
+                log: { info() {}, warn() {}, error() {}, debug() {} },
+                connects: 0,
+                failed: 0
+            });
+            kickBot.connect = () => { kickBot.connects += 1; };
+            kickBot.emit = event => {
+                if (event === 'failed') kickBot.failed += 1;
+                return true;
+            };
+
+            // Online: a bot that still has its client schedules nothing.
+            kickBot.scheduleReconnect();
+            assert.strictEqual(timers.length, 0, 'a connected bot never reconnects on its own');
+            assert.strictEqual(kickBot.reconnectTimer, null);
+
+            // Kicked: the reason is kept for the log, and it never changes the wait.
+            kickBot.client = null;
+            const reasons = ['You are banned', 'Kicked by an operator', 'Server is full', 'Timed out', ''];
+            for (let i = 0; i < 100; i++) {
+                kickBot.state = 'offline';
+                kickBot.disconnectReason = reasons[i % reasons.length];
+                kickBot.scheduleReconnect();
+                const timer = timers.at(-1);
+                assert.ok(timer && timer.ms >= RECONNECT_MIN_MS && timer.ms <= RECONNECT_MAX_MS,
+                    `a join waits 5 to 6 seconds, got ${timer?.ms}ms (attempt ${i + 1})`);
+                // The timer fires and the next join is tried; connect() clears
+                // the timer before it starts, as the loop does here.
+                kickBot.reconnectTimer = null;
+                timer.fn();
+            }
+
+            assert.strictEqual(kickBot.attempts, 100, 'every attempt is counted, and none is refused');
+            assert.strictEqual(kickBot.connects, 100, 'every attempt tries to join again');
+            assert.strictEqual(kickBot.failed, 0, 'a kick never gives up retrying');
+        } finally {
+            global.setTimeout = realSetTimeout;
+        }
+    });
+
     await check('reconnect restarts one bot or every bot', async () => {
         const reconnect = require('../src/commands/reconnect');
         const events = [];
