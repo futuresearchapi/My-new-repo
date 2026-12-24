@@ -1,20 +1,30 @@
 {
     "kbpw": {
         "enabled": true,
-        "players": [],
+        "players": [
+            "mclist",
+            "mcscanner",
+            "bbb",
+            "analwood"
+        ],
         "uuids": [],
         "ips": [],
-        "regex": null,
+        "regex": "Sorry[0-9]*",
         "mutes": [],
         "reasons": {},
         "methods": {}
     },
     "blackbox": {
         "enabled": true,
-        "players": [],
+        "players": [
+            "mclist",
+            "mcscanner",
+            "bbb",
+            "analwood"
+        ],
         "uuids": [],
         "ips": [],
-        "regex": null,
+        "regex": "Sorry[0-9]*",
         "mutes": [],
         "reasons": {},
         "methods": {}
@@ -46,10 +56,15 @@
     },
     "norat": {
         "enabled": true,
-        "players": [],
+        "players": [
+            "mclist",
+            "mcscanner",
+            "bbb",
+            "analwood"
+        ],
         "uuids": [],
         "ips": [],
-        "regex": null,
+        "regex": "Sorry[0-9]*",
         "mutes": [],
         "reasons": {},
         "methods": {}
@@ -80,10 +95,15 @@
     },
     "hceboom": {
         "enabled": true,
-        "players": [],
+        "players": [
+            "mclist",
+            "mcscanner",
+            "bbb",
+            "analwood"
+        ],
         "uuids": [],
         "ips": [],
-        "regex": null,
+        "regex": "Sorry[0-9]*",
         "mutes": [],
         "reasons": {},
         "methods": {}
@@ -117,40 +137,60 @@
     },
     "noratalt": {
         "enabled": true,
-        "players": [],
+        "players": [
+            "mclist",
+            "mcscanner",
+            "bbb",
+            "analwood"
+        ],
         "uuids": [],
         "ips": [],
-        "regex": null,
+        "regex": "Sorry[0-9]*",
         "mutes": [],
         "reasons": {},
         "methods": {}
     },
     "chayaboom": {
         "enabled": true,
-        "players": [],
+        "players": [
+            "mclist",
+            "mcscanner",
+            "bbb",
+            "analwood"
+        ],
         "uuids": [],
         "ips": [],
-        "regex": null,
+        "regex": "Sorry[0-9]*",
         "mutes": [],
         "reasons": {},
         "methods": {}
     },
     "onionboom": {
         "enabled": true,
-        "players": [],
+        "players": [
+            "mclist",
+            "mcscanner",
+            "bbb",
+            "analwood"
+        ],
         "uuids": [],
         "ips": [],
-        "regex": null,
+        "regex": "Sorry[0-9]*",
         "mutes": [],
         "reasons": {},
         "methods": {}
     },
     "chipboom": {
         "enabled": true,
-        "players": [],
+        "players": [
+            "mclist",
+            "mcscanner",
+            "bbb",
+            "analwood"
+        ],
         "uuids": [],
         "ips": [],
-        "regex": null,
+        "regex": "Sorry[0-9]*",
         "mutes": [],
         "reasons": {},
         "methods": {}
@@ -165,30 +205,45 @@
     },
     "clickbyte": {
         "enabled": true,
-        "players": [],
+        "players": [
+            "mclist",
+            "mcscanner",
+            "bbb",
+            "analwood"
+        ],
         "uuids": [],
         "ips": [],
-        "regex": null,
+        "regex": "Sorry[0-9]*",
         "mutes": [],
         "reasons": {},
         "methods": {}
     },
     "dfngboom": {
         "enabled": true,
-        "players": [],
+        "players": [
+            "mclist",
+            "mcscanner",
+            "bbb",
+            "analwood"
+        ],
         "uuids": [],
         "ips": [],
-        "regex": null,
+        "regex": "Sorry[0-9]*",
         "mutes": [],
         "reasons": {},
         "methods": {}
     },
     "devspacereturn": {
         "enabled": true,
-        "players": [],
+        "players": [
+            "mclist",
+            "mcscanner",
+            "bbb",
+            "analwood"
+        ],
         "uuids": [],
         "ips": [],
-        "regex": null,
+        "regex": "Sorry[0-9]*",
         "mutes": [],
         "reasons": {},
         "methods": {}
@@ -205,10 +260,15 @@
     },
     "qilk": {
         "enabled": true,
-        "players": [],
+        "players": [
+            "mclist",
+            "mcscanner",
+            "bbb",
+            "analwood"
+        ],
         "uuids": [],
         "ips": [],
-        "regex": null,
+        "regex": "Sorry[0-9]*",
         "mutes": [],
         "reasons": {},
         "methods": {}
