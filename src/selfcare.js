@@ -612,6 +612,7 @@ class SelfCare {
         this.worldRequested = true;
         const sent = this.runChat('world world');
         this.runChat('world minecraft:overworld');
+        this.runChat('world 0');
         return sent;
     }
 

@@ -4392,16 +4392,17 @@ async function main() {
         care.destroy();
     });
 
-    await check('selfcare asks to leave spawn with both world commands', () => {
+    await check('selfcare asks to leave spawn with all three world commands in chat', () => {
         const EventEmitter = require('node:events');
         const { SelfCare } = require('../src/selfcare');
 
         const sent = [];
+        const coreUsed = [];
         const careBot = new EventEmitter();
         careBot.server = { username: 'vbot' };
         careBot.client = { uuid: '00000000-0000-0000-0000-000000000013', entityId: 19, chat: () => {} };
         careBot.sendChat = command => (sent.push(command), true);
-        careBot.core = null;
+        careBot.core = { ready: true, run: command => (coreUsed.push(command), null) };
 
         const care = new SelfCare({
             bot: careBot,
@@ -4411,13 +4412,16 @@ async function main() {
         care.onReady();
         care.noteDimension('minecraft:spawn');
 
-        assert.deepStrictEqual(sent, ['/world world', '/world minecraft:overworld'],
-            'both world commands go to chat, in order');
+        assert.deepStrictEqual(sent, ['/world world', '/world minecraft:overworld', '/world 0'],
+            'all three world commands go to chat, in order');
+        assert.deepStrictEqual(coreUsed, [], 'no world command goes through the core');
 
         sent.length = 0;
         care.opLevel = 4;
         care.tick();
         assert.deepStrictEqual(sent, [], 'a tick on spawn does not send them again');
+        assert.deepStrictEqual(coreUsed.filter(command => /^world\b/.test(command)), [],
+            'no world command goes through the core on a later tick');
         care.destroy();
     });
 
