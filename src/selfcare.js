@@ -6,6 +6,8 @@
 // actually observe here: packets arrive through the Bot, and commands go through
 // the core when it is up.
 
+const { protocolForVersion, supportsChangeGamemode, CHANGE_GAMEMODE_MIN_PROTOCOL } = require('./minecraft/gamemode');
+
 const RETRY_MS = 700;
 const TICK_MS = 1500;
 // Asking for op is a request, not a guarantee: a server can refuse it forever.
@@ -153,6 +155,7 @@ class SelfCare {
         // A deop seen on this connection: the standing core is no longer proof
         // that the account still has op, so the ask goes out again.
         this.deopped = false;
+        this.gamemodeFallbackWarned = false;
 
         this.timer = null;
         this.timers = new Set();
@@ -221,6 +224,15 @@ class SelfCare {
         return this.bot?.config?.selfCare?.chatCommands !== false;
     }
 
+    // How creative is asked for: the change_gamemode packet by default, or the
+    // gamemode chat command when the config says so.
+    get gamemodeMode() {
+        if (this.config && typeof this.config.gamemode === 'string') {
+            return this.config.gamemode === 'command' ? 'command' : 'packet';
+        }
+        return this.bot?.config?.selfCare?.gamemode === 'command' ? 'command' : 'packet';
+    }
+
     // What the server speaks. ViaVersion's answer for this bot is the most
     // direct source; the client version and config are the fallbacks the rest
     // of the bot uses.
@@ -232,6 +244,50 @@ class SelfCare {
             || this.bot.server?.version
             || this.bot.config?.minecraft?.version
             || null;
+    }
+
+    serverProtocol() {
+        return protocolForVersion(this.serverVersion());
+    }
+
+    // A reason the packet cannot be used, or null when it can.
+    gamemodePacketBlocked() {
+        const protocol = this.serverProtocol();
+        if (!supportsChangeGamemode(protocol)) {
+            return `server protocol ${protocol ?? 'unknown'} is below ${CHANGE_GAMEMODE_MIN_PROTOCOL}`;
+        }
+        if (typeof this.bot?.write !== 'function') return 'the bot cannot write packets';
+        if (typeof this.bot?.supportsPacket === 'function' && !this.bot.supportsPacket('change_gamemode')) {
+            return 'this client version has no change_gamemode packet';
+        }
+        return null;
+    }
+
+    warnGamemodeFallback(reason) {
+        if (this.gamemodeFallbackWarned) return;
+        this.gamemodeFallbackWarned = true;
+        this.log?.warn?.(`cannot ask for creative with a packet (${reason}); using the gamemode command instead`);
+    }
+
+    // Ask for creative with the packet on 1.21.6 and newer, and with the chat
+    // command when the config says so, the server is older, or the packet cannot
+    // be sent. The fallback is logged once for the bot.
+    sendCreative() {
+        if (this.gamemodeMode === 'packet') {
+            let reason = this.gamemodePacketBlocked();
+            if (!reason) {
+                let sent = false;
+                try {
+                    sent = this.bot.write('change_gamemode', { mode: GAMEMODES.creative });
+                } catch (error) {
+                    reason = error.message;
+                }
+                if (sent !== false && !reason) return true;
+                if (!reason) reason = 'the change_gamemode packet was not sent';
+            }
+            this.warnGamemodeFallback(reason);
+        }
+        return this.runChat('gamemode creative');
     }
 
     // Gamerules go into the core, never chat: the whole point is to make the
@@ -393,7 +449,7 @@ class SelfCare {
         this.creativeTries += 1;
         this.lastCreativeAt = Date.now();
         this.creativeRequested = true;
-        this.runChat('gamemode creative');
+        this.sendCreative();
 
         this.later(() => {
             this.creativeRequested = false;

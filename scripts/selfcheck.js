@@ -3395,6 +3395,136 @@ async function main() {
         care.destroy();
     });
 
+    await check('selfcare sends creative as a packet on 1.21.6+ and falls back to the command once', () => {
+        const EventEmitter = require('node:events');
+        const { SelfCare } = require('../src/selfcare');
+        const { protocolForVersion, changeGamemodePacketId } = require('../src/minecraft/gamemode');
+
+        // The packet exists from protocol 771, with id 0x04 up to 774 and 0x05
+        // from 775; the client data the bot writes the name with agrees.
+        assert.strictEqual(protocolForVersion('1.21.5'), 770);
+        assert.strictEqual(protocolForVersion('1.21.6'), 771);
+        assert.strictEqual(protocolForVersion('1.21.11'), 774);
+        assert.strictEqual(protocolForVersion('26.1'), 775);
+        assert.strictEqual(protocolForVersion('26.3'), 771, 'a newer name the data lacks is new enough');
+        assert.strictEqual(changeGamemodePacketId(770), null);
+        assert.strictEqual(changeGamemodePacketId(771), 0x04);
+        assert.strictEqual(changeGamemodePacketId(774), 0x04);
+        assert.strictEqual(changeGamemodePacketId(775), 0x05);
+        assert.strictEqual(changeGamemodePacketId(777), 0x05);
+        const packetId = version => {
+            const types = require('minecraft-data')(version).protocol.play.toServer.types;
+            const mappings = types.packet[1][0].type[1].mappings;
+            return Object.keys(mappings).find(id => mappings[id] === 'change_gamemode');
+        };
+        assert.strictEqual(packetId('1.21.6'), '0x04');
+        assert.strictEqual(packetId('1.21.11'), '0x04');
+        assert.strictEqual(packetId('26.1'), '0x05');
+
+        const warnings = [];
+        const catchLogger = { debug() {}, info() {}, warn: text => warnings.push(text), error() {} };
+        const makeBot = version => {
+            const packets = [];
+            const chat = [];
+            const careBot = new EventEmitter();
+            careBot.server = { username: 'vbot' };
+            careBot.client = { uuid: '00000000-0000-0000-0000-000000000009', entityId: 15, version, chat: () => {} };
+            careBot.sendChat = command => (chat.push(command), true);
+            careBot.core = null;
+            careBot.write = (name, payload) => (packets.push({ name, payload }), true);
+            careBot.supportsPacket = name => Boolean(
+                require('minecraft-data')(version)?.protocol?.play?.toServer?.types?.[`packet_${name}`]
+            );
+            return { careBot, packets, chat };
+        };
+
+        // Packet mode on 1.21.11: one change_gamemode packet, no chat line.
+        const modern = makeBot('1.21.11');
+        const care = new SelfCare({
+            bot: modern.careBot,
+            config: { commandSpy: false, vanish: false, gamemode: 'packet' },
+            logger: catchLogger
+        });
+        care.onReady();
+        care.opLevel = 4;
+        care.noteGamemode('survival');
+        assert.deepStrictEqual(modern.packets, [{ name: 'change_gamemode', payload: { mode: 1 } }]);
+        assert.deepStrictEqual(modern.chat, [], 'no gamemode command is typed');
+        care.destroy();
+
+        // Packet mode on 26.1: still the packet, now under its 0x05 id.
+        const newer = makeBot('26.1');
+        const newerCare = new SelfCare({
+            bot: newer.careBot,
+            config: { commandSpy: false, vanish: false, gamemode: 'packet' },
+            logger: catchLogger
+        });
+        newerCare.onReady();
+        newerCare.opLevel = 4;
+        newerCare.noteGamemode('survival');
+        assert.deepStrictEqual(newer.packets, [{ name: 'change_gamemode', payload: { mode: 1 } }]);
+        newerCare.destroy();
+
+        // Command mode keeps the chat command on a new server.
+        const commanded = makeBot('1.21.11');
+        const commandCare = new SelfCare({
+            bot: commanded.careBot,
+            config: { commandSpy: false, vanish: false, gamemode: 'command' },
+            logger: catchLogger
+        });
+        commandCare.onReady();
+        commandCare.opLevel = 4;
+        commandCare.noteGamemode('survival');
+        assert.deepStrictEqual(commanded.chat, ['/gamemode creative']);
+        assert.deepStrictEqual(commanded.packets, []);
+        commandCare.destroy();
+
+        // Old server: the command is used and the fallback is logged once.
+        const old = makeBot('1.21.5');
+        const oldCare = new SelfCare({
+            bot: old.careBot,
+            config: { commandSpy: false, vanish: false, gamemode: 'packet' },
+            logger: catchLogger
+        });
+        oldCare.onReady();
+        oldCare.opLevel = 4;
+        const askAgain = () => {
+            oldCare.gamemode = 0;
+            oldCare.creativeRequested = false;
+            oldCare.creativeTries = 0;
+            oldCare.lastCreativeAt = 0;
+            oldCare.ensureCreative({ immediate: true });
+        };
+        askAgain();
+        askAgain();
+        askAgain();
+        assert.strictEqual(old.chat.filter(command => command === '/gamemode creative').length, 3,
+            'the command is used each time');
+        assert.deepStrictEqual(old.packets, []);
+        assert.strictEqual(warnings.length, 1, 'the fallback is logged once');
+        oldCare.destroy();
+
+        // Packet cannot be sent: the command is used and the bot stays alive.
+        const blocked = makeBot('1.21.11');
+        blocked.careBot.write = undefined;
+        const blockedCare = new SelfCare({
+            bot: blocked.careBot,
+            config: { commandSpy: false, vanish: false, gamemode: 'packet' },
+            logger
+        });
+        blockedCare.onReady();
+        blockedCare.opLevel = 4;
+        blockedCare.gamemode = 0;
+        blockedCare.ensureCreative({ immediate: true });
+        assert.deepStrictEqual(blocked.chat, ['/gamemode creative']);
+        blockedCare.destroy();
+
+        // Config default is packet, and an unknown value is refused.
+        assert.strictEqual(loadConfig(tmpConfig({})).selfCare.gamemode, 'packet');
+        assert.strictEqual(loadConfig(tmpConfig({ selfCare: { gamemode: 'command' } })).selfCare.gamemode, 'command');
+        assert.throws(() => loadConfig(tmpConfig({ selfCare: { gamemode: 'chat' } })), ConfigError);
+    });
+
     await check('selfcare asks for op and creative once, not on every tick', () => {
         const EventEmitter = require('node:events');
         const { SelfCare } = require('../src/selfcare');
