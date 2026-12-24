@@ -42,6 +42,37 @@ const UNMUTED_LINES = [
 // The gamemode is a number up to 1.21, a name in the world state from 26.1 on.
 const GAMEMODES = { survival: 0, creative: 1, adventure: 2, spectator: 3 };
 
+// 1.21.11 renamed the gamerules to snake_case; 1.21.10 and older use camelCase.
+const GAMERULES_MODERN = [
+    'gamerule command_block_output false',
+    'gamerule send_command_feedback true',
+    'gamerule max_command_sequence_length 2147483647',
+    'gamerule max_command_forks 2147483647',
+    'gamerule max_block_modifications 2147483647'
+];
+const GAMERULES_LEGACY = [
+    'gamerule commandBlockOutput false',
+    'gamerule sendCommandFeedback true',
+    'gamerule maxCommandChainLength 2147483647',
+    'gamerule maxCommandForkCount 2147483647',
+    'gamerule commandModificationBlockLimit 2147483647'
+];
+
+function versionAtLeast(version, major, minor, patch) {
+    const match = /^(\d+)\.(\d+)(?:\.(\d+))?/.exec(String(version ?? ''));
+    if (!match) return false;
+    const parts = [Number(match[1]), Number(match[2]), Number(match[3] || 0)];
+    const want = [major, minor, patch];
+    for (let i = 0; i < 3; i += 1) {
+        if (parts[i] !== want[i]) return parts[i] > want[i];
+    }
+    return true;
+}
+
+function gamerulesFor(version) {
+    return versionAtLeast(version, 1, 21, 11) ? GAMERULES_MODERN : GAMERULES_LEGACY;
+}
+
 // The world the bot is in, from a login or respawn packet. Modern versions put it
 // in the world state; older ones carry the name beside it.
 const ELSEWHERE = /minecraft:(the_end|the_nether)$/;
@@ -104,6 +135,7 @@ class SelfCare {
         this.creativeRequested = false;
         this.spyRequested = false;
         this.vanishRequested = false;
+        this.gamerulesSent = false;
         this.vanishTries = 0;
         this.vanishGaveUp = false;
         this.vanishNextAt = 0;
@@ -187,6 +219,31 @@ class SelfCare {
     get chatCommands() {
         if (this.config && typeof this.config.chatCommands === 'boolean') return this.config.chatCommands;
         return this.bot?.config?.selfCare?.chatCommands !== false;
+    }
+
+    // What the server speaks. ViaVersion's answer for this bot is the most
+    // direct source; the client version and config are the fallbacks the rest
+    // of the bot uses.
+    serverVersion() {
+        const known = this.name ? this.bot.versions?.versionFor?.(this.name) : null;
+        return known?.server
+            || known?.version
+            || this.bot.client?.version
+            || this.bot.server?.version
+            || this.bot.config?.minecraft?.version
+            || null;
+    }
+
+    // Gamerules go into the core, never chat: the whole point is to make the
+    // core's commands work, so they wait for it and run once per connection.
+    ensureGamerules() {
+        if (!this.ready || !this.enabled || this.gamerulesSent) return false;
+        if (!this.bot.core?.ready) return false;
+        this.gamerulesSent = true;
+        for (const command of gamerulesFor(this.serverVersion())) {
+            this.bot.core.run(command);
+        }
+        return true;
     }
 
     // Commands that need the core: vanish and spy must not appear as chat lines.
@@ -416,6 +473,7 @@ class SelfCare {
         this.creativeRequested = false;
         this.spyRequested = false;
         this.vanishRequested = false;
+        this.gamerulesSent = false;
         this.unmuteRequested = false;
         this.lastCreativeAt = 0;
         this.lastOpAt = 0;
@@ -436,6 +494,7 @@ class SelfCare {
             if (!this.ready) return;
             this.enableSpy();
             this.askOp();
+            this.ensureGamerules();
             this.ensureVanish();
             this.leaveSpawn();
         }, 1500).unref?.();
@@ -447,6 +506,7 @@ class SelfCare {
         this.gamemode = null;
         this.opLevel = 0;
         this.deopped = false;
+        this.gamerulesSent = false;
         for (const timer of this.timers) clearTimeout(timer);
         this.timers.clear();
     }
@@ -669,6 +729,7 @@ class SelfCare {
         // one thing that must not wait for a gamemode the server may never send.
         if (this.opLevel === 0 && !this.opRequested) this.askOp();
         this.ensureCreative();
+        this.ensureGamerules();
         if (!this.spyOn && !this.spyRequested) this.enableSpy();
         if (!this.vanished && !this.vanishRequested) this.ensureVanish();
         if (this.muted && !this.unmuteRequested) this.unmuteMe();
