@@ -603,14 +603,16 @@ class SelfCare {
         this.creativeRequested = false;
     }
 
-    // On the spawn world, ask the server to move to the main world as a chat
-    // line, the way a player would. Once per visit to spawn.
+    // On the spawn world, ask the server to move to the main world as chat
+    // lines, the way a player would. Once per visit to spawn.
     leaveSpawn() {
         if (!this.ready || !this.enabled) return false;
         if (!this.dimension || !SPAWN_WORLD.test(this.dimension)) return false;
         if (this.worldRequested) return false;
         this.worldRequested = true;
-        return this.runChat('world world');
+        const sent = this.runChat('world world');
+        this.runChat('world minecraft:overworld');
+        return sent;
     }
 
     // The position is worth keeping only while the bot is in the overworld: a
