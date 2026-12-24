@@ -1556,6 +1556,15 @@ async function main() {
         await run(['regex', 'set', '[', '--all']);
         assert.strictEqual(replies.at(-1), 'Invalid regex.');
         assert.strictEqual(JSON.parse(fs.readFileSync(storePath, 'utf8')).beta.regex, '^bot', 'an invalid regex writes nothing');
+
+        // Dangerous regexes are refused with a clear reply and write nothing.
+        for (const bad of ['(a+)+', '(a|a)+', 'a'.repeat(500)]) {
+            await run(['regex', 'set', bad, '--all']);
+            assert.match(replies.at(-1), /^Filter regex refused: /, `a bad regex is refused: ${bad.slice(0, 12)}`);
+            saved = JSON.parse(fs.readFileSync(storePath, 'utf8'));
+            assert.strictEqual(saved.alpha.regex, '^ally', 'a refused regex leaves this server unchanged');
+            assert.strictEqual(saved.beta.regex, '^bot', 'a refused regex leaves every server unchanged');
+        }
     });
 
     await check('filter clear with --all empties every configured server', async () => {

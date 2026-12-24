@@ -1,6 +1,6 @@
 'use strict';
 
-const { cleanName, isUuid, isIp } = require('../filter');
+const { cleanName, isUuid, isIp, regexProblem } = require('../filter');
 
 function listPreview(items, empty = '(none)') {
     if (!items || !items.length) return empty;
@@ -303,7 +303,9 @@ module.exports = {
                 const r = args.slice(2).join(' ').trim();
                 if (!r) return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
                 const scope = all ? ' on every server' : '';
-                return ctx.reply(f.setRegex(r, all) ? `Filter regex set to ${f.getRegex()}${scope}` : 'Invalid regex.');
+                const problem = regexProblem(r);
+                if (problem) return ctx.reply(problem);
+                return ctx.reply(f.setRegex(r, all) ? `Filter regex set to ${f.getRegex()}${scope}` : 'Filter regex refused.');
             }
             if (op === 'remove' || op === 'clear' || op === 'off') {
                 f.removeRegex();

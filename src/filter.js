@@ -21,6 +21,55 @@ const MAX_BURST_WRITES = 128;
 const BURST_INTERVAL_MS = 50;
 const TELLRAW_INTERVAL_MS = 250;
 const TELLRAW_LENGTH = 120;
+
+// A filter regex runs on every player name that joins, so one pattern that
+// backtracks badly can freeze the bot. Very long patterns, nested quantifiers
+// and overlapping alternations inside a repeat are refused, and a short run on
+// sample names must finish quickly.
+const MAX_REGEX_LENGTH = 200;
+const REGEX_TIME_LIMIT_MS = 50;
+const REGEX_SAMPLES = ['steve', 'Alex', '[VIP] Player_42', 'bot_1234567890', 'a'.repeat(64)];
+
+function regexProblem(pattern) {
+    if (typeof pattern !== 'string' || !pattern.trim()) return 'Filter regex refused: the pattern is empty.';
+    const value = pattern.trim();
+    if (value.length > MAX_REGEX_LENGTH) return `Filter regex refused: too long (max ${MAX_REGEX_LENGTH} characters).`;
+
+    let compiled;
+    try { compiled = new RegExp(value, 'i'); }
+    catch { return 'Invalid regex.'; }
+
+    // A group that repeats and itself holds a quantifier, like (a+)+.
+    const repeated = /\(([^()]*)\)(?:\+|\*|\{\d+(?:,\d*)?\})/g;
+    let match;
+    while ((match = repeated.exec(value)) !== null) {
+        const inner = match[1];
+        if (/[+*]|\{\d+(?:,\d*)?\}/.test(inner)) {
+            return 'Filter regex refused: nested quantifiers can freeze the bot.';
+        }
+        if (inner.includes('|')) {
+            const branches = inner.split('|').map(b => b.replace(/\\./g, '?').replace(/^\^/, ''));
+            for (let i = 0; i < branches.length; i += 1) {
+                for (let j = i + 1; j < branches.length; j += 1) {
+                    const a = branches[i];
+                    const b = branches[j];
+                    if (a && b && (a[0] === b[0] || a.startsWith(b) || b.startsWith(a))) {
+                        return 'Filter regex refused: overlapping alternations inside a repeat can freeze the bot.';
+                    }
+                }
+            }
+        }
+    }
+
+    const started = Date.now();
+    for (const name of REGEX_SAMPLES) {
+        compiled.test(name);
+        if (Date.now() - started > REGEX_TIME_LIMIT_MS) {
+            return 'Filter regex refused: it is too slow on sample names.';
+        }
+    }
+    return null;
+}
 // The disconnect takes the server's own timeout to land, and a client that
 // reconnects inside that window is still on the list. Re-sending the one packet
 // every few seconds keeps a filtered player off for as long as they keep coming
@@ -612,7 +661,7 @@ class Filter {
     // The same regex on one server, or with `--all` on every configured one.
     setRegex(regex, all = false) {
         const value = typeof regex === 'string' && regex.trim() ? regex.trim() : null;
-        if (value) { try { new RegExp(value); } catch { return false; } }
+        if (value && regexProblem(value)) return false;
         const apply = d => { d.regex = value; };
         if (all) this.updateEveryServerData(apply); else this.updateServerData(apply);
         this.sweep(); return true;
@@ -659,4 +708,4 @@ class Filter {
     rescan() { this.sweep(); return true; }
 }
 
-module.exports = { Filter, cleanName, isUuid, isIp };
+module.exports = { Filter, cleanName, isUuid, isIp, regexProblem };
