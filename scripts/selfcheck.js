@@ -1452,7 +1452,8 @@ async function main() {
         assert.strictEqual(sent.filter(command => command.startsWith('mute ')).length, 1,
             'one mute, not one every few seconds');
         assert.strictEqual(sent.filter(command => command === 'mute steve whitelist').length, 1);
-        assert.ok(sent.some(command => command.includes('end_portal')), 'the whitelist punishment set');
+        assert.strictEqual(sent.some(command => /(^|\s)setblock\s/i.test(command)), false,
+            'the whitelist sends no setblock');
         // The same payload `kick` sends: the nether and end hops, the kill and
         // the hand commands, with no jumpscare command.
         const payload = punishPayload('steve');

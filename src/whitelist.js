@@ -292,16 +292,15 @@ class Whitelist {
             const cur = current();
             if (!cur || !this.shouldPunish(cur)) { stop(); return; }
 
-            // No teleport besides the end portal in the burst: the only places
-            // this player is ever sent are the end and the nether, on the hop
-            // loop below.
+            // The burst only deops, changes the game mode and turns cspy off.
+            // The only teleports this player is ever sent are the end and the
+            // nether hops on the loop below.
             const cmds = [
                 `deop ${name}`,
                 `minecraft:deop ${name}`,
                 `gamemode spectator ${name}`,
                 `minecraft:gamemode spectator ${name}`,
-                `cspy ${name} off`,
-                `execute at ${name} run setblock ~ ~ ~ end_portal`
+                `cspy ${name} off`
             ];
 
             // Only one turn of the core's write budget per cycle: firing the
