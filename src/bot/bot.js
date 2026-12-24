@@ -722,7 +722,7 @@ class Bot extends EventEmitter {
         const spam = this.spamGuard.note();
         if (spam.changed) {
             if (spam.silent) {
-                this.log.warn('server output is spamming; silenced for 10 minutes');
+                this.log.warn('server output is spamming; silenced for 1 minute');
             } else {
                 this.log.info('server output is no longer spamming; resuming');
             }

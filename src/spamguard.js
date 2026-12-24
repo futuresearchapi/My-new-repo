@@ -8,7 +8,7 @@
 
 const WINDOW_MS = 10000;
 const LIMIT = 30;
-const SILENCE_MS = 10 * 60 * 1000;
+const SILENCE_MS = 60 * 1000;
 
 class SpamGuard {
     constructor({
