@@ -5823,6 +5823,51 @@ async function main() {
         assert.ok(!/copy_to_clipboard/.test(rendered), 'and there is nothing to copy');
     });
 
+    await check('netmsg and serverchat show the server name, hover its address and copy it on click', () => {
+        const { routeComponent } = require(path.join(ROOT, 'src', 'netchat.js'));
+        const named = { id: 'kaboom', name: 'Kaboom', host: 'kaboom.pw', port: 25565 };
+        const unnamed = { id: 'kbpw', host: 'kbpw.de', port: 45900 };
+
+        const parts = routeComponent({
+            from: 'Steve',
+            fromServer: named,
+            toServer: unnamed,
+            message: 'hello'
+        });
+        const routeText = parts.map(part => part.text).join('');
+        assert.match(routeText, /\[Kaboom -> kbpw\.de:45900\] Steve: hello/,
+            'the name is shown, and a server with no name falls back to its address');
+
+        const from = parts.find(part => part.text === 'Kaboom');
+        assert.ok(from, 'the server name is a component of its own');
+        assert.strictEqual(from.hover?.text, 'kaboom.pw:25565', 'the hover shows the address');
+        assert.strictEqual(from.click?.action, 'copy_to_clipboard');
+        assert.strictEqual(from.click?.value, 'kaboom.pw:25565', 'the click copies the address');
+
+        const to = parts.find(part => part.text === 'kbpw.de:45900');
+        assert.ok(to, 'the unnamed server shows its address');
+        assert.strictEqual(to.hover?.text, 'kbpw.de:45900', 'its hover still shows the address');
+        assert.strictEqual(to.click?.value, 'kbpw.de:45900', 'and its click copies it');
+
+        // A hidden server never hands out its address.
+        const hidden = { id: 'secret', name: 'Secret', host: 'secret.example', port: 25565, hidden: true };
+        const secret = routeComponent({ from: 'Steve', fromServer: hidden, message: 'hi' });
+        assert.ok(secret.some(part => part.text === 'Secret'), 'the hidden server still shows its name');
+        assert.ok(!/secret\.example/.test(JSON.stringify(secret)), 'the hidden address stays out');
+        assert.ok(secret.every(part => part.click?.action !== 'copy_to_clipboard' || part.click.value !== 'secret.example:25565'),
+            'and there is no address to copy');
+
+        // A discovered server keeps the list's name, and a configured one can set it.
+        const { toServer } = require(path.join(ROOT, 'src', 'discovery.js'));
+        const discovered = toServer({ hostname: 'play.example.com', port: 25565, metadata: { name: 'Example' } },
+            { host: 'play.example.com', port: 25565 }, new Set());
+        assert.strictEqual(discovered.name, 'Example');
+        const configured = loadConfig(tmpConfig({
+            minecraft: { servers: [{ id: 'one', name: 'My Server', host: 'one.example', username: 'vbot' }] }
+        }));
+        assert.strictEqual(configured.minecraft.servers[0].name, 'My Server');
+    });
+
     await check('a session rank is cleared when the player joins again', () => {
         permissions.grant('Bob', LEVEL.TRUSTED, 'token');
         assert.strictEqual(permissions.levelFor({ name: 'Bob' }), LEVEL.TRUSTED);
