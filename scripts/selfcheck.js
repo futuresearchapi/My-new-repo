@@ -5931,6 +5931,105 @@ async function main() {
         }
     });
 
+    await check('tabflood is registered, listed in help and its aliases resolve', async () => {
+        const tabflood = require('../src/commands/tabflood');
+        assert.strictEqual(tabflood.name, 'tabflood');
+        assert.strictEqual(tabflood.level, 'trusted', 'trusted and above only');
+        assert.deepStrictEqual(tabflood.aliases, ['tabcrash', 'tabc', 'tabcr', 'tabk']);
+        assert.strictEqual(registry.find('tabflood').name, 'tabflood');
+        for (const alias of ['tabcrash', 'tabc', 'tabcr', 'tabk']) {
+            assert.strictEqual(registry.find(alias).name, 'tabflood', `${alias} resolves`);
+        }
+
+        // The list `help` prints comes from the same registry.
+        assert.ok(registry.listFor(LEVEL.TRUSTED).some(command => command.name === 'tabflood'),
+            'tabflood is in the trusted list');
+        const helpText = await run('<Steve> v:help');
+        assert.match(helpText, /tabflood/, 'help lists tabflood');
+    });
+
+    await check('tabflood asks for a target and validates its arguments', async () => {
+        const tabflood = require('../src/commands/tabflood');
+        const sent = [];
+        const tracked = [];
+        const replies = [];
+        const steve = { name: 'steve', uuid: '11111111-1111-1111-1111-111111111111', ip: '10.0.0.9' };
+        const alex = { name: 'alex', uuid: '22222222-2222-2222-2222-222222222222', ip: '10.0.0.10' };
+        const bot = {
+            server: { username: 'vbot' },
+            online: new Map([
+                ['steve', steve],
+                ['alex', alex],
+                ['vbot', { name: 'vbot' }]
+            ]),
+            registry: { listAll: () => [{ name: 'kick' }, { name: 'list' }] },
+            core: { ready: true, runTracked: async command => (tracked.push(command), 'Added team ') },
+            tabComplete: async () => []
+        };
+        const ctxFor = args => ({
+            args,
+            prefix: 'v:',
+            bot,
+            run: command => (sent.push(command), true),
+            reply: text => (replies.push(text), text),
+            help: name => (replies.push(`usage: ${name}`), name)
+        });
+
+        // No target: a usage line, and nothing is sent.
+        await tabflood.execute(ctxFor([]));
+        assert.match(String(replies.at(-1)), /usage: tabflood/);
+        assert.strictEqual(sent.length, 0);
+
+        // A name that is not online is refused the way kick refuses it.
+        await tabflood.execute(ctxFor(['nobody']));
+        assert.match(String(replies.at(-1)), /Nobody online matches nobody/);
+        assert.strictEqual(sent.length, 0);
+
+        // A bad regex is refused by the filter's safety check.
+        await tabflood.execute(ctxFor(['re:[']));
+        assert.match(String(replies.at(-1)), /Invalid regex/);
+        await tabflood.execute(ctxFor(['re:(a+)+$']));
+        assert.match(String(replies.at(-1)), /nested quantifiers/);
+        assert.strictEqual(sent.length, 0);
+
+        // Unknown option, bad counts: clear replies and no packets.
+        await tabflood.execute(ctxFor(['steve', 'nope']));
+        assert.match(String(replies.at(-1)), /Unknown option/);
+        await tabflood.execute(ctxFor(['steve', '--teams', '0']));
+        assert.match(String(replies.at(-1)), /Teams must be/);
+        await tabflood.execute(ctxFor(['steve', '--length', '2']));
+        assert.match(String(replies.at(-1)), /Length must be/);
+        assert.strictEqual(sent.length, 0);
+
+        // A regex target builds teams through the core, one tracked probe and
+        // then one command per team, all with names that start with A.
+        await tabflood.execute(ctxFor(['re:^st', 'teams', '--teams', '2', '--length', '32']));
+        const adds = [...tracked, ...sent].filter(command => command.startsWith('team add '));
+        assert.strictEqual(adds.length, 2, 'two teams are added: one probe, one through the core');
+        assert.strictEqual(tracked.length, 1, 'the probe is a tracked run');
+        assert.strictEqual(adds[0].slice('team add '.length).length, 32, 'the name uses the asked length');
+        assert.ok(adds.every(command => command.slice('team add '.length).startsWith('A')),
+            'every name is in the case-sensitive A filter');
+        assert.ok(!sent.some(command => command.includes('alex')), 'only the regex match is used');
+        assert.match(String(replies.at(-1)), /press tab/i);
+
+        // `stop` removes what the run recorded.
+        sent.length = 0;
+        await tabflood.execute(ctxFor(['stop']));
+        assert.strictEqual(sent.filter(command => command.startsWith('team remove ')).length, 2,
+            'both teams are removed');
+        assert.match(String(replies.at(-1)), /Removed 2 teams/);
+        await tabflood.execute(ctxFor(['stop']));
+        assert.match(String(replies.at(-1)), /No teams to remove/);
+
+        // The tab option asks about every root command it knows.
+        sent.length = 0;
+        replies.length = 0;
+        await tabflood.execute(ctxFor(['steve', 'tab']));
+        assert.strictEqual(sent.length, 0, 'the tab option sends no server command');
+        assert.match(String(replies.at(-1)), /2 root command/);
+    });
+
     await check('a message starting with a colon is not a custom chat command', async () => {
         const colonConfig = loadConfig(examplePath);
         colonConfig.bot.prefixes = [':', 'v:'];
