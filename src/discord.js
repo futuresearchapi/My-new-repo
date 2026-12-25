@@ -915,6 +915,16 @@ class DiscordBridge {
             id: message.author?.id || '',
             color: memberColor(message.member)
         }));
+
+        // A Discord message relayed into game can @mention an online player too.
+        const text = plainText(body);
+        if (text.trim()) {
+            try {
+                bot.mentions?.handle(author, text, { source: 'discord' });
+            } catch (error) {
+                this.log?.debug?.(`discord: mention ping failed: ${error.message}`);
+            }
+        }
     }
 
     // Chat is never used to say things, so a tellraw is the only path: it runs

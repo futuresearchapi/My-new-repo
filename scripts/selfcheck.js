@@ -9575,6 +9575,100 @@ async function main() {
         assert.strictEqual(out.filter(line => line.startsWith('/title ')).length, 0, 'the loop stopped');
     });
 
+    await check('@mentions ping only the named players, including from Discord', async () => {
+        const { extractMentions } = require('../src/mentions');
+        const { DiscordBridge } = require('../src/discord');
+
+        assert.deepStrictEqual(
+            extractMentions('hi @Alex, @ALEX and @Steve. mail bob@example.com'),
+            ['Alex', 'Steve'],
+            'mentions are case-insensitive, unique and ignore email addresses'
+        );
+
+        const sent = [];
+        const mentionBot = new Bot({
+            server: { id: 'mentions', host: '127.0.0.1', port: 1, username: 'vbot', auth: 'offline' },
+            config,
+            store,
+            permissions,
+            registry: { dispatch: async () => {} },
+            logger
+        });
+        mentionBot.chat = text => (sent.push(String(text)), true);
+
+        const uuidA = '11111111-1111-3111-8111-111111111111';
+        const uuidB = '22222222-2222-3222-8222-222222222222';
+        const uuidC = '33333333-3333-3333-8333-333333333333';
+        const uuidD = '44444444-4444-3444-8444-444444444444';
+        mentionBot.online.set('alex', { name: 'Alex', uuid: uuidA });
+        mentionBot.online.set('bob', { name: 'Bob', uuid: uuidB });
+        mentionBot.online.set('steve', { name: 'Steve', uuid: uuidC });
+        mentionBot.online.set('discordsender', { name: 'DiscordSender', uuid: uuidD });
+        mentionBot.sessionNames.set(uuidA, 'Alex_Real');
+        mentionBot.sessionNames.set(uuidB, 'Bob_Real');
+        mentionBot.sessionNames.set(uuidC, 'Steve');
+        mentionBot.sessionNames.set(uuidD, 'DiscordSender');
+        mentionBot.realNames.remember('xX_Alex_Xx', 'Alex_Real');
+
+        // One message with the display name, the real name, the nick, the sender
+        // and an offline name: Alex and Steve are pinged once each.
+        mentionBot.mentions.handle('Bob', 'hey @alex @ALEX_REAL @xX_Alex_Xx @bob @Steve @Ghost @steve', { uuid: uuidB });
+        const soundFor = name => sent.filter(line => line.startsWith(`/execute at ${name} run playsound `));
+        const barFor = name => sent.filter(line => line.startsWith(`/title ${name} actionbar `));
+
+        assert.strictEqual(soundFor('Alex').length, 1, 'Alex is pinged once');
+        assert.match(soundFor('Alex')[0], /playsound minecraft:entity\.player\.levelup master Alex ~ ~ ~ 1 1/,
+            'the mention plays a pleasant sound only to Alex');
+        assert.strictEqual(soundFor('Steve').length, 1, 'Steve is pinged once');
+        assert.ok(!soundFor('Bob').length, 'the sender is not pinged');
+        assert.ok(!soundFor('@a').length && !sent.some(line => /\s@a\b/.test(line)), 'nothing is sent to everyone');
+        assert.ok(!sent.some(line => line.includes('Ghost')), 'an offline player is not pinged');
+
+        assert.strictEqual(barFor('Alex').length, 1, 'Alex gets one action bar');
+        assert.ok(barFor('Alex')[0].includes('Bob mentioned you'), 'the action bar names the sender');
+        assert.ok(barFor('Steve')[0].includes('Bob mentioned you'));
+        assert.ok(!barFor('Bob').length, 'the sender gets no action bar');
+
+        // A Discord message relayed to Minecraft pings the same way, and a
+        // Discord name that matches an online player is still the sender.
+        const bridge = new DiscordBridge({
+            config: { discord: { enabled: true, relay: { chat: true, discord: true } } },
+            manager: { list: () => [mentionBot] },
+            logger,
+            registry: {}
+        });
+        bridge.client = { isReady: () => true };
+        bridge.channelBots.set('channel-1', mentionBot);
+        const relayed = [];
+        bridge.sendToMinecraft = (target, component) => (relayed.push(component), true);
+
+        sent.length = 0;
+        await bridge.handleDiscordMessage({
+            guild: { id: 'guild-1' },
+            channelId: 'channel-1',
+            author: { bot: false, username: 'DiscordSender', id: '42' },
+            member: { displayName: 'DiscordSender' },
+            content: 'hello @ALEX and @Steve and @DiscordSender'
+        });
+
+        assert.strictEqual(relayed.length, 1, 'the Discord message is relayed to Minecraft');
+        assert.strictEqual(soundFor('Alex').length, 1, 'a Discord mention pings Alex');
+        assert.strictEqual(soundFor('Steve').length, 1, 'a Discord mention pings Steve');
+        assert.ok(barFor('Alex')[0].includes('DiscordSender mentioned you'), 'the action bar names the Discord sender');
+        assert.ok(!soundFor('DiscordSender').length, 'the Discord sender is not pinged');
+
+        // A real player chat packet runs the same ping through the bot's chat
+        // event path, with no command typed.
+        sent.length = 0;
+        mentionBot.handleChatEvent('player_chat', {
+            senderUuid: uuidB,
+            networkName: { text: 'Bob' },
+            plainMessage: 'ping @Alex please'
+        });
+        assert.strictEqual(soundFor('Alex').length, 1, 'a Minecraft chat line pings the mentioned player');
+        assert.ok(barFor('Alex')[0].includes('Bob mentioned you'));
+    });
+
     store.close();
 
     console.log(results.join('\n'));

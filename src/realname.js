@@ -49,6 +49,29 @@ class RealName {
         return hit.name;
     }
 
+    // Stores a nick the chat line already tied to an account, so a later lookup
+    // or a mention of that nick needs no server command.
+    remember(nick, real) {
+        const key = this.keyFor(nick);
+        const name = String(real ?? '').trim();
+        if (!key || !name || key === name.toLowerCase()) return false;
+        this.cache.set(key, { name, at: Date.now() });
+        return true;
+    }
+
+    // Every known nick that resolves to this account name, case-insensitively.
+    knownNicks(real) {
+        const wanted = String(real ?? '').trim().toLowerCase();
+        if (!wanted) return [];
+        const now = Date.now();
+        const nicks = [];
+        for (const [key, hit] of this.cache) {
+            if (!hit || now - hit.at >= this.cacheMs) continue;
+            if (String(hit.name || '').toLowerCase() === wanted) nicks.push(key);
+        }
+        return nicks;
+    }
+
     // Resolves a seen name to the account name. A name with no nick, or one the
     // command cannot settle, comes back unchanged.
     async resolve(name) {

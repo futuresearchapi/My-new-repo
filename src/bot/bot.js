@@ -20,6 +20,7 @@ const { FilterGuard } = require('../filterguard');
 const { IpLookup } = require('../iplookup');
 const { Entities } = require('../entities');
 const { RealName, cleanName } = require('../realname');
+const { MentionPing } = require('../mentions');
 const { stripColors } = require('../minecraft/text');
 
 // How long one client tick lasts. 1.21.4+ ends every tick with `tick_end`, and a
@@ -124,6 +125,8 @@ class Bot extends EventEmitter {
             config: config.realname || {},
             logger: this.log
         });
+        // @mentions in chat ping only the mentioned player, with no command.
+        this.mentions = new MentionPing({ bot: this, logger: this.log });
         // The version each player joins on, for the hover `alts` shows.
         this.versions = new VersionLookup({
             bot: this,
@@ -808,6 +811,20 @@ class Bot extends EventEmitter {
             sender === 'server' || sender === 'console' || sender === 'system'
         );
         if (parsed && !isOwnOutput) {
+            if (chat.real) {
+                // A nick seen on a signed chat line belongs to that account, so
+                // an @nick ping finds the player even before /realname is asked.
+                const shown = String(parsed.username || '').trim();
+                const account = this.accountFor(shown, parsed.uuid || null);
+                if (account && account.toLowerCase() !== shown.toLowerCase()) {
+                    this.realNames?.remember?.(shown, account);
+                }
+                try {
+                    this.mentions?.handle(shown, parsed.message, { uuid: parsed.uuid || null });
+                } catch (error) {
+                    this.log.debug(`mention ping failed: ${error.message}`);
+                }
+            }
             this.antibot?.noteChat(parsed.username, parsed.message);
             const senderKey = String(parsed.username || '').toLowerCase();
             const now = Date.now();
@@ -1497,6 +1514,7 @@ class Bot extends EventEmitter {
         if (!/^[A-Za-z0-9_]{1,16}$/.test(name)) return false;
         const sound = kind === 'failed' ? 'minecraft:block.note_block.bass'
             : kind === 'unknown' ? 'minecraft:block.note_block.bit'
+            : kind === 'mention' ? 'minecraft:entity.player.levelup'
             : 'minecraft:block.note_block.pling';
         const volume = kind === 'failed' ? 5 : 1;
         return this.chat(`/execute at ${name} run playsound ${sound} master ${name} ~ ~ ~ ${volume} 1`);
