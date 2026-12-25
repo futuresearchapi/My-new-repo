@@ -8,7 +8,7 @@ const {
     kickTargetFor,
     fixedChatPayload
 } = require('../crash');
-const { cleanName, isUuid, isIp } = require('../filter');
+const { cleanName, isUuid, isIp, regexProblem } = require('../filter');
 
 // One target, five shapes. `@a`, `@p` and `@r` are selectors, handed to the
 // server as they are; `re:` or `/.../` is a regex over the online names;
@@ -21,17 +21,21 @@ function parseTarget(raw) {
     // apply, so they are passed through untouched.
     const selector = text.match(/^@([aprs])(\[[^\]]*\])?$/i);
     if (selector) return { kind: 'selector', value: `@${selector[1].toLowerCase()}${selector[2] || ''}` };
-    if (text.startsWith('re:')) {
-        try { return { kind: 'regex', value: new RegExp(text.slice(3), 'i') }; }
-        catch { return null; }
-    }
+    if (text.startsWith('re:')) return parseRegex(text.slice(3));
     if (text.length > 2 && text.startsWith('/') && text.endsWith('/')) {
-        try { return { kind: 'regex', value: new RegExp(text.slice(1, -1), 'i') }; }
-        catch { return null; }
+        return parseRegex(text.slice(1, -1));
     }
     if (isUuid(text)) return { kind: 'uuid', value: text.toLowerCase().replace(/-/g, '') };
     if (isIp(text)) return { kind: 'ip', value: text };
     return { kind: 'name', value: cleanName(text) };
+}
+
+// The same safety check the filter uses runs before the pattern is built, so a
+// slow or invalid pattern is refused instead of freezing the bot.
+function parseRegex(pattern) {
+    const problem = regexProblem(pattern);
+    if (problem) return { kind: 'regex-refused', value: problem };
+    return { kind: 'regex', value: new RegExp(pattern, 'i') };
 }
 
 function matches(bot, player, spec) {
@@ -246,6 +250,11 @@ module.exports = {
 
         const spec = parseTarget(raw);
         if (!spec) return ctx.reply(`Invalid regex: ${raw}`);
+        if (spec.kind === 'regex-refused') {
+            return ctx.reply(spec.value === 'Invalid regex.'
+                ? `Invalid regex: ${raw}`
+                : `Kick regex refused: ${spec.value.replace(/^Filter regex refused: /, '')}`);
+        }
         if (spec.kind === 'name' && typeof ctx.resolveName === 'function') spec.value = await ctx.resolveName(spec.value);
 
         const bot = ctx.bot;

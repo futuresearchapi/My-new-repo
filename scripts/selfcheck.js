@@ -1720,6 +1720,20 @@ async function main() {
 
         stopLoops();
         sent.length = 0;
+        await kick.execute(ctxFor('re:(a+)+$'));
+        assert.strictEqual(sent.length, 0, 'a slow regex sends no kick');
+        assert.strictEqual(bot.kickLoops.size, 0, 'a slow regex starts no loop');
+        assert.match(replies.at(-1), /Kick regex refused: nested quantifiers/, 'and says why');
+
+        stopLoops();
+        sent.length = 0;
+        await kick.execute(ctxFor('re:['));
+        assert.strictEqual(sent.length, 0, 'an invalid regex sends no kick');
+        assert.strictEqual(bot.kickLoops.size, 0, 'an invalid regex starts no loop');
+        assert.match(replies.at(-1), /Invalid regex/, 'and replies clearly');
+
+        stopLoops();
+        sent.length = 0;
         await kick.execute(ctxFor('vbot'));
         assert.strictEqual(sent.length, 0, 'the bot never kicks itself');
 
