@@ -1,25 +1,49 @@
 'use strict';
 
 const tellraw = require('./minecraft/tellraw');
+const { serverAddress, serverName } = require('./minecraft/address');
+
+function routePart(server, fallbackAddress) {
+    const text = server ? serverName(server) : (String(fallbackAddress || '').trim() || '?');
+    const address = server ? serverAddress(server) : (String(fallbackAddress || '').trim() || null);
+    const part = { text, color: 'aqua' };
+
+    if (address) {
+        part.click = { action: 'copy_to_clipboard', value: address };
+        part.hover = { text: address };
+    } else {
+        part.hover = { text };
+    }
+
+    return part;
+}
 
 // One message style for cross-server chat, shared by `netmsg` and `serverchat`.
-function routeComponent({ from, fromAddress, toAddress = null, message }) {
-    const route = toAddress ? `${fromAddress} -> ${toAddress}` : fromAddress;
+// A server shows its name, with its address on hover and a click that copies it.
+function routeComponent({ from, fromServer = null, toServer = null, fromAddress = '', toAddress = '', message }) {
     const limit = 256;
     const body = String(message ?? '').slice(0, limit);
+    const route = [
+        { text: '[', color: 'aqua' },
+        routePart(fromServer, fromAddress)
+    ];
+
+    if (toServer || toAddress) {
+        route.push({ text: ' -> ', color: 'aqua' });
+        route.push(routePart(toServer, toAddress));
+    }
+
+    route.push({ text: '] ', color: 'aqua' });
 
     return [
-        {
-            text: `[${route}] `,
-            color: 'aqua',
-            click: { action: 'copy_to_clipboard', value: route },
-            hover: { text: 'click to copy the route' }
-        },
+        ...route,
         {
             text: String(from || '?'),
             color: 'green',
             click: { action: 'copy_to_clipboard', value: String(from || '?') },
-            hover: { text: `sent from ${fromAddress}` }
+            hover: {
+                text: `sent from ${fromServer ? serverName(fromServer) : (fromAddress || '?')}`
+            }
         },
         { text: ': ', color: 'gray' },
         { text: body, color: 'white' }

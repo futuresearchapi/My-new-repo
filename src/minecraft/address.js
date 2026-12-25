@@ -198,6 +198,21 @@ function serverLabel(server) {
     return `${server.host || '?'}:${server.port || '?'}`;
 }
 
+// The name a server is shown by. A server with no name falls back to its
+// address, or to its id when the address is hidden.
+function serverName(server) {
+    if (!server) return '?';
+    const name = String(server.name || '').trim();
+    if (name) return name;
+    return serverLabel(server);
+}
+
+// The address a click can copy. A hidden server has none to give out.
+function serverAddress(server) {
+    if (!server || server.hidden) return null;
+    return serverLabel(server);
+}
+
 module.exports = {
     DEFAULT_PORT,
     canResolve,
@@ -210,5 +225,7 @@ module.exports = {
     resolveSrv,
     publicResolve,
     bestSrvRecord,
-    serverLabel
+    serverAddress,
+    serverLabel,
+    serverName
 };

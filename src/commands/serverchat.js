@@ -3,11 +3,6 @@
 const { COLOR } = require('../style');
 
 const { routeComponent, send } = require('../netchat');
-const { serverLabel } = require('../minecraft/address');
-
-function addressOf(bot) {
-    return serverLabel(bot.server);
-}
 
 module.exports = {
     name: 'serverchat',
@@ -32,8 +27,8 @@ module.exports = {
 
         const component = routeComponent({
             from: ctx.username,
-            fromAddress: addressOf(ctx.bot),
-            toAddress: addressOf(target),
+            fromServer: ctx.bot?.server,
+            toServer: target.server,
             message
         });
 

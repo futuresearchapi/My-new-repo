@@ -186,6 +186,7 @@ function toServer(entry, address, takenIds) {
     const metadata = isObject(entry.metadata) ? entry.metadata : {};
     return {
         id: idFor(metadata.name, address.host, takenIds),
+        name: String(metadata.name || '').trim() || null,
         enabled: true,
         host: address.host,
         port: address.port,

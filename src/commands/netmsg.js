@@ -3,11 +3,6 @@
 const { COLOR } = require('../style');
 
 const { routeComponent, send } = require('../netchat');
-const { serverLabel } = require('../minecraft/address');
-
-function addressOf(bot) {
-    return serverLabel(bot.server);
-}
 
 module.exports = {
     name: 'netmsg',
@@ -21,8 +16,7 @@ module.exports = {
         if (!message) return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
 
         const from = ctx.username;
-        const fromAddress = addressOf(ctx.bot);
-        const component = routeComponent({ from, fromAddress, message });
+        const component = routeComponent({ from, fromServer: ctx.bot?.server, message });
 
         let sent = 0;
         for (const bot of ctx.bots.values()) {

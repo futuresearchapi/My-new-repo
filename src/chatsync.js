@@ -7,7 +7,6 @@
 // player chat and cannot bounce between servers.
 
 const { routeComponent, send } = require('./netchat');
-const { serverLabel } = require('./minecraft/address');
 
 const spies = new Map(); // viewer bot id -> Set of source bot ids
 const links = new Map(); // bot id -> Set of linked bot ids (stored on both sides)
@@ -15,9 +14,6 @@ const recent = new Map(); // dedupe key -> time
 const DEDUPE_MS = 1500;
 const MAX_MESSAGE = 256;
 
-function addressOf(bot) {
-    return serverLabel(bot?.server || {});
-}
 
 function toggleSpy(viewerId, sourceId) {
     if (!viewerId || !sourceId || viewerId === sourceId) return false;
@@ -122,8 +118,8 @@ function handleChat(manager, bot, event) {
         if (!target || target.state !== 'ready') continue;
         const component = routeComponent({
             from: parsed.username,
-            fromAddress: addressOf(bot),
-            toAddress: addressOf(target),
+            fromServer: bot.server,
+            toServer: target.server,
             message
         });
         if (send(target, component)) delivered.push(id);

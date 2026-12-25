@@ -410,6 +410,7 @@ function normalizeServer(entry, index) {
 
     return {
         id,
+        name: String(entry.name || '').trim() || null,
         enabled: entry.enabled !== false,
         host,
         port,
