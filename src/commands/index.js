@@ -89,7 +89,7 @@ class CommandRegistry {
         return this.commands.get(name) || null;
     }
 
-    // Longest configured prefix wins, so "v:" beats ":"
+    // Longest configured prefix wins, so "v:" beats "v".
     matchPrefix(message) {
         // In-game commands can be turned off entirely: no chat line then starts
         // one, and only a raw dispatch (Discord's /sudo, the console) gets in.
@@ -98,6 +98,9 @@ class CommandRegistry {
         const prefixes = this.config.bot.prefixes || [];
         let found = null;
         for (const prefix of prefixes) {
+            // ":" is not a custom chat prefix: a message that starts with it
+            // stays normal chat.
+            if (prefix === ':') continue;
             if (message.toLowerCase().startsWith(prefix.toLowerCase())) {
                 if (!found || prefix.length > found.length) found = prefix;
             }
@@ -130,7 +133,8 @@ class CommandRegistry {
         if (!raw && this.config.bot?.inGamePrefixes !== false) {
             const addressed = this.addressBody(parsed.message);
             if (addressed !== null) {
-                parsed = { ...parsed, message: `${(this.config.bot?.prefixes || [])[0] || ''}${addressed}` };
+                const prefixes = (this.config.bot?.prefixes || []).filter(prefix => prefix !== ':');
+                parsed = { ...parsed, message: `${prefixes[0] || ''}${addressed}` };
             }
         }
 

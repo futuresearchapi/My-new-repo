@@ -465,7 +465,11 @@ function loadConfig(configPath = process.env.VBOT_CONFIG || path.join(ROOT, 'con
     if (!Array.isArray(config.bot.prefixes)) {
         throw new ConfigError('bot.prefixes must be an array or a string');
     }
-    config.bot.prefixes = config.bot.prefixes.map(prefix => String(prefix)).filter(Boolean);
+    // ":" is never a bot command prefix: a message that starts with it is
+    // normal chat, so remove it even if an old config still lists it.
+    config.bot.prefixes = config.bot.prefixes
+        .map(prefix => String(prefix))
+        .filter(prefix => prefix && prefix !== ':');
     config.bot.inGamePrefixes = config.bot.inGamePrefixes !== false;
     if (config.bot.inGamePrefixes && !config.bot.prefixes.length) {
         throw new ConfigError('bot.prefixes must be a non-empty array (or set bot.inGamePrefixes: false)');

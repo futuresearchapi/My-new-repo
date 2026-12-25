@@ -5917,6 +5917,38 @@ async function main() {
         }
     });
 
+    await check('a message starting with a colon is not a custom chat command', async () => {
+        const colonConfig = loadConfig(examplePath);
+        colonConfig.bot.prefixes = [':', 'v:'];
+        colonConfig.bot.inGamePrefixes = true;
+        colonConfig.chat.broadcastPublic = false;
+        const colonRegistry = new CommandRegistry({
+            dir: path.join(ROOT, 'src', 'commands'),
+            config: colonConfig,
+            permissions,
+            store,
+            logger,
+            tokens
+        }).loadAll();
+
+        assert.strictEqual(colonRegistry.matchPrefix(':help'), null, 'a colon starts normal chat');
+        assert.strictEqual(colonRegistry.matchPrefix('v:help'), 'v:', 'other prefixes still work');
+        sent.length = 0;
+        assert.strictEqual(
+            await colonRegistry.dispatch({ bot: fakeBot, parsed: parseChatLine('<Steve> :help') }),
+            false,
+            'a colon message does not run a command'
+        );
+        assert.strictEqual(sent.length, 0);
+
+        // A loaded config drops a colon from the prefix list too.
+        const file = tmpConfig({
+            minecraft: { servers: [] },
+            bot: { prefixes: [':', '`'], inGamePrefixes: true }
+        });
+        assert.deepStrictEqual(loadConfig(file).bot.prefixes, ['`']);
+    });
+
     await check('the degree prefix is a real prefix', () => {
         const exampleConfig = loadConfig(examplePath);
         // Prefix matching is what is being tested, so the in-game switch is on
