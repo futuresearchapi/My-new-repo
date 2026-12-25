@@ -19,6 +19,7 @@
 // the dependency or the token is missing.
 
 const tellraw = require('./minecraft/tellraw');
+const { PLAIN_MARKER } = require('./minecraft/chat');
 const { LEVEL, levelName, parseLevel } = require('./permissions');
 
 
@@ -357,7 +358,9 @@ function discordComponent({ author, message, replyTo = '', link = '', tag = '', 
             text: replyTo ? ` (reply to @${replyTo}): ` : ': ',
             color: '#d4d4d4'
         },
-        ...body
+        ...body,
+        // Invisible on the client; the echoed line is plain text, never a command.
+        { text: '', insertion: PLAIN_MARKER }
     ];
 }
 

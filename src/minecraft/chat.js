@@ -5,6 +5,19 @@ const { normalizeUuid } = require('./uuid');
 
 const mcData = require('minecraft-data');
 
+// A tellraw the bot sends for relayed user text carries this value in a hidden
+// component field. When the server echoes it back as system chat it is marked
+// plain, so the text is shown but never parsed or run as a bot command.
+const PLAIN_MARKER = '__vbot_plain_text__';
+
+function hasPlainMarker(value, depth = 0) {
+    if (value === null || value === undefined || depth > 64) return false;
+    if (typeof value === 'string') return value === PLAIN_MARKER;
+    if (Array.isArray(value)) return value.some(item => hasPlainMarker(item, depth + 1));
+    if (typeof value !== 'object') return false;
+    return Object.values(value).some(child => hasPlainMarker(child, depth + 1));
+}
+
 // Translate components carry a key such as "advMode.setCommand.success"; the
 // matching en_us table ships with minecraft-data, so it is resolved locally for
 // whichever version this bot is running.
@@ -211,8 +224,10 @@ function chatEventFromPacket(event, packet, lang = null) {
         username: '',
         uuid: null,
         verified: false,
-        real: event === 'chat'
+        real: event === 'chat',
+        // Relayed user text is marked on the wire and is never a command.
+        plain: hasPlainMarker(packet)
     };
 }
 
-module.exports = { chatTextFromPacket, chatEventFromPacket, languageFor, parseChatLine, senderName, systemSender };
+module.exports = { chatTextFromPacket, chatEventFromPacket, languageFor, parseChatLine, senderName, systemSender, PLAIN_MARKER, hasPlainMarker };

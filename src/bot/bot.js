@@ -810,7 +810,7 @@ class Bot extends EventEmitter {
             (botName && sender === botName) ||
             sender === 'server' || sender === 'console' || sender === 'system'
         );
-        if (parsed && !isOwnOutput) {
+        if (parsed && !isOwnOutput && !chat.plain) {
             if (chat.real) {
                 // A nick seen on a signed chat line belongs to that account, so
                 // an @nick ping finds the player even before /realname is asked.

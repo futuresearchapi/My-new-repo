@@ -2,6 +2,7 @@
 
 const tellraw = require('./minecraft/tellraw');
 const { serverAddress, serverName } = require('./minecraft/address');
+const { PLAIN_MARKER } = require('./minecraft/chat');
 
 function routePart(server, fallbackAddress) {
     const text = server ? serverName(server) : (String(fallbackAddress || '').trim() || '?');
@@ -46,7 +47,10 @@ function routeComponent({ from, fromServer = null, toServer = null, fromAddress 
             }
         },
         { text: ': ', color: 'gray' },
-        { text: body, color: 'white' }
+        { text: body, color: 'white' },
+        // Invisible on the client; tells the bot this line is relayed text, not
+        // a command to run again when the server echoes it back.
+        { text: '', insertion: PLAIN_MARKER }
     ];
 }
 

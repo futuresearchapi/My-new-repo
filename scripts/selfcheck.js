@@ -9560,6 +9560,145 @@ async function main() {
         chatsync.reset();
     });
 
+    await check('relayed netmsg, serverchat and chatlink text never runs a command', async () => {
+        const chatsync = require('../src/chatsync');
+        const netmsg = require('../src/commands/netmsg');
+        const serverchat = require('../src/commands/serverchat');
+        const chatlink = require('../src/commands/chatlink');
+        const { PLAIN_MARKER, chatEventFromPacket } = require('../src/minecraft/chat');
+        chatsync.reset();
+
+        const makeBot = id => {
+            const sent = [];
+            return {
+                id,
+                state: 'ready',
+                server: { id, host: `${id}.example`, port: 25565, username: `bot_${id}` },
+                client: { version: '1.21.4' },
+                sent,
+                chat: command => (sent.push(String(command)), true)
+            };
+        };
+        const alpha = makeBot('alpha');
+        const beta = makeBot('beta');
+        const bots = new Map([[alpha.id, alpha], [beta.id, beta]]);
+        const manager = { bots };
+        const replies = [];
+        const ctxFor = (bot, args) => ({
+            bot, bots, args, argString: args.join(' '), prefix: '=',
+            username: 'Steve', level: 3, reply: text => (replies.push(text), text)
+        });
+
+        // The receiver is a real Bot that treats every relayed tellraw as an
+        // incoming system chat line, the way the server echoes it back.
+        const dispatches = [];
+        const receiver = new Bot({
+            server: { id: 'alpha', host: 'alpha.example', port: 25565, username: 'bot_alpha', auth: 'offline' },
+            config,
+            store,
+            permissions,
+            registry: { dispatch: async () => {} },
+            logger
+        });
+        const spyRegistry = Object.create(registry);
+        spyRegistry.dispatch = async args => {
+            dispatches.push(args);
+            return true;
+        };
+        receiver.registry = spyRegistry;
+        const originalPrefixes = config.bot.prefixes;
+        config.bot.prefixes = ['=', ...originalPrefixes.filter(prefix => prefix !== '=')];
+
+        const replay = commands => {
+            for (const command of commands) {
+                const match = /^\/tellraw @\S+ (.*)$/s.exec(command);
+                assert.ok(match, `a relayed line goes out as tellraw: ${command}`);
+                let content;
+                try { content = JSON.parse(match[1]); } catch { content = match[1]; }
+                assert.doesNotThrow(() => Bot.prototype.handleChatEvent.call(receiver, 'system_chat', { content }));
+                const event = chatEventFromPacket('system_chat', { content });
+                assert.strictEqual(event.plain, true, 'relayed text is marked plain');
+                assert.ok(!event.line.includes(PLAIN_MARKER), 'the plain marker is not shown');
+            }
+        };
+
+        try {
+            // Normal netmsg still reaches every server.
+            alpha.sent.length = 0;
+            beta.sent.length = 0;
+            await netmsg.execute(ctxFor(alpha, ['hello', 'everyone']));
+            assert.ok(alpha.sent.some(command => command.startsWith('/tellraw @a ') && command.includes('hello everyone')),
+                'netmsg reaches its own server');
+            assert.ok(beta.sent.some(command => command.startsWith('/tellraw @a ') && command.includes('hello everyone')),
+                'netmsg reaches the other server');
+
+            // Normal serverchat still reaches its target and its source.
+            alpha.sent.length = 0;
+            beta.sent.length = 0;
+            await serverchat.execute(ctxFor(alpha, ['beta', 'hi', 'beta']));
+            assert.ok(beta.sent.some(command => command.includes('hi beta')), 'serverchat reaches the target');
+            assert.ok(alpha.sent.some(command => command.includes('hi beta')), 'serverchat also shows on the source');
+
+            // Normal chatlink still relays real player chat.
+            await chatlink.execute(ctxFor(alpha, ['beta']));
+            assert.deepStrictEqual(chatsync.linkList('alpha'), ['beta']);
+            alpha.sent.length = 0;
+            beta.sent.length = 0;
+            const delivered = chatsync.handleChat(manager, beta, {
+                real: true,
+                verified: true,
+                parsed: { username: 'Steve', message: 'hello linked' },
+                line: '<Steve> hello linked'
+            });
+            assert.deepStrictEqual(delivered, ['alpha'], 'chatlink relays to the other server');
+            assert.ok(alpha.sent.some(command => command.includes('hello linked')));
+
+            // Replaying the normal relayed lines never reaches command dispatch.
+            dispatches.length = 0;
+            replay([...alpha.sent, ...beta.sent]);
+            assert.strictEqual(dispatches.length, 0, 'normal relayed text is never a command');
+
+            // A command-looking message passed through netmsg runs nothing.
+            const attack = '=netmsg =netmsg =netmsg';
+            alpha.sent.length = 0;
+            beta.sent.length = 0;
+            await netmsg.execute(ctxFor(alpha, attack.split(' ')));
+            const netmsgRelayed = [...alpha.sent, ...beta.sent];
+            assert.ok(netmsgRelayed.length >= 2, 'netmsg still sends the message');
+            dispatches.length = 0;
+            replay(netmsgRelayed);
+            assert.strictEqual(dispatches.length, 0, 'netmsg text never reaches the command handler');
+
+            // And through serverchat.
+            alpha.sent.length = 0;
+            beta.sent.length = 0;
+            await serverchat.execute(ctxFor(alpha, ['beta', ...attack.split(' ')]));
+            const serverchatRelayed = [...alpha.sent, ...beta.sent];
+            assert.ok(serverchatRelayed.length >= 2, 'serverchat still sends the message');
+            dispatches.length = 0;
+            replay(serverchatRelayed);
+            assert.strictEqual(dispatches.length, 0, 'serverchat text never reaches the command handler');
+
+            // And through chatlink (and chatspy, which uses the same relay).
+            alpha.sent.length = 0;
+            beta.sent.length = 0;
+            const linked = chatsync.handleChat(manager, beta, {
+                real: true,
+                verified: true,
+                parsed: { username: 'Steve', message: attack },
+                line: `<Steve> ${attack}`
+            });
+            assert.deepStrictEqual(linked, ['alpha'], 'chatlink still relays the message');
+            dispatches.length = 0;
+            replay([...alpha.sent, ...beta.sent]);
+            assert.strictEqual(dispatches.length, 0, 'chatlink text never reaches the command handler');
+        } finally {
+            config.bot.prefixes = originalPrefixes;
+            chatsync.reset();
+            receiver.destroy?.();
+        }
+    });
+
     await check('rainbownick sets only the runner own name in rainbow hex through nick', async () => {
         const out = [];
         const runner = { ...fakeBot, chat: text => (out.push(String(text)), true) };
