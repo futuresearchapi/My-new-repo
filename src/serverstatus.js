@@ -81,7 +81,6 @@ function pingServer(server, { ping, timeoutMs = DEFAULT_PING_TIMEOUT_MS } = {}) 
             resolve(result);
         };
         const timer = setTimeout(() => finish({ online: false, ms: null }), limit);
-        timer.unref?.();
 
         let attempt;
         try {

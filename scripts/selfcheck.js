@@ -5939,9 +5939,11 @@ async function main() {
             const index = parts.findIndex(part => part.text === id);
             assert.ok(index >= 0, `${id} is still in the list`);
             const before = parts.slice(0, index).reverse();
-            const signal = before.find(part => typeof part.text === 'string' && /^[▂▄▆█×]+$/.test(part.text));
-            const status = parts.slice(index + 1).find(part => typeof part.text === 'string' && part.text.startsWith('online '));
-            const offline = parts.slice(index + 1).find(part => typeof part.text === 'string' && part.text.startsWith('offline'));
+            const signal = before.find(part => typeof part.text === 'string' && /^[▁▂▄▆█×]+$/.test(part.text));
+            const rowEnd = parts.findIndex((part, i) => i > index && part.text === '\n');
+            const after = parts.slice(index + 1, rowEnd === -1 ? undefined : rowEnd);
+            const status = after.find(part => typeof part.text === 'string' && part.text.startsWith('online '));
+            const offline = after.find(part => typeof part.text === 'string' && part.text.startsWith('offline'));
             return { index, signal, status, offline };
         };
 
