@@ -127,6 +127,10 @@ class CommandRegistry {
     async dispatch({
         bot, parsed, verified = true, real = true, trustedClicker = false, raw = false, sink = null, quiet = false
     }) {
+        // Relayed text from netmsg, serverchat, chatlink, Discord and similar
+        // features is marked plain: it is shown, never run as a command.
+        if (parsed?.plain === true) return false;
+
         // Addressed by name, the line is rewritten as the typed command, so the
         // rank check, signing rules and replies below are exactly the same as
         // for `ai` itself. In-game command prefixes being off still turns it off.
