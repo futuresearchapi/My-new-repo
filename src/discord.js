@@ -1518,7 +1518,7 @@ class DiscordBridge {
                 const pingText = formatPing(status);
                 embed.addFields({
                     name: `${bot.id} (${pingText})`,
-                    value: ansiBlock(`${ansiSignal(status)} ${pingText}`) +
+                    value: ansiBlock(`${ansiSignal(status, bot.state === 'ready')} ${pingText}`) +
                         `\n${names.length} player${names.length === 1 ? '' : 's'} online` +
                         (names.length ? `\n${names.slice(0, 20).join(', ')}` : ''),
                     inline: false

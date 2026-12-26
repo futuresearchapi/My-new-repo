@@ -5838,34 +5838,49 @@ async function main() {
         assert.ok(!/copy_to_clipboard/.test(rendered), 'and there is nothing to copy');
     });
 
-    await check('servers ping signal covers every latency range and offline', () => {
+    await check('servers ping icons cover every latency range and sprite markup stays intact', () => {
         const {
-            SIGNAL_BARS, ansiSignal, classifyPing, formatPing, signalFor
+            SIGNALS, SPRITES, ansiSignal, classifyPing, formatPing, signalFor
         } = require(path.join(ROOT, 'src', 'serverstatus.js'));
+        const tellraw = require(path.join(ROOT, 'src', 'minecraft', 'tellraw.js'));
+        const minimessage = require(path.join(ROOT, 'src', 'minecraft', 'minimessage.js'));
 
-        for (const ms of [0, 42, 80]) {
+        assert.strictEqual(SPRITES[5], '<sprite:"minecraft:gui":server_list/ping_5>');
+        assert.strictEqual(SPRITES[4], '<sprite:"minecraft:gui":server_list/ping_4>');
+        assert.strictEqual(SPRITES[3], '<sprite:"minecraft:gui":server_list/ping_3>');
+        assert.strictEqual(SPRITES[2], '<sprite:"minecraft:gui":server_list/ping_2>');
+        assert.strictEqual(SPRITES[1], '<sprite:"minecraft:gui":server_list/ping_1>');
+        assert.strictEqual(SPRITES.unreachable, '<sprite:"minecraft:gui":server_list/unreachable>');
+
+        for (const ms of [0, 42, 149]) {
             const signal = classifyPing(ms);
-            assert.strictEqual(signal.level, 'good', `${ms}ms is good`);
-            assert.strictEqual(signal.color, 'green', `${ms}ms is green`);
-            assert.strictEqual(signal.bars, SIGNAL_BARS.good);
+            assert.strictEqual(signal.bars, 5, `${ms}ms is five bars`);
+            assert.strictEqual(signal.sprite, SPRITES[5]);
         }
-        for (const ms of [81, 150, 200]) {
+        for (const ms of [150, 220, 299]) {
             const signal = classifyPing(ms);
-            assert.strictEqual(signal.level, 'medium', `${ms}ms is medium`);
-            assert.strictEqual(signal.color, 'yellow', `${ms}ms is yellow`);
-            assert.strictEqual(signal.bars, SIGNAL_BARS.medium);
+            assert.strictEqual(signal.bars, 4, `${ms}ms is four bars`);
+            assert.strictEqual(signal.sprite, SPRITES[4]);
         }
-        for (const ms of [201, 500, 9999]) {
+        for (const ms of [300, 450, 599]) {
             const signal = classifyPing(ms);
-            assert.strictEqual(signal.level, 'poor', `${ms}ms is poor`);
-            assert.strictEqual(signal.color, 'red', `${ms}ms is red`);
-            assert.strictEqual(signal.bars, SIGNAL_BARS.poor);
+            assert.strictEqual(signal.bars, 3, `${ms}ms is three bars`);
+            assert.strictEqual(signal.sprite, SPRITES[3]);
+        }
+        for (const ms of [600, 800, 999]) {
+            const signal = classifyPing(ms);
+            assert.strictEqual(signal.bars, 2, `${ms}ms is two bars`);
+            assert.strictEqual(signal.sprite, SPRITES[2]);
+        }
+        for (const ms of [1000, 2500, 9999]) {
+            const signal = classifyPing(ms);
+            assert.strictEqual(signal.bars, 1, `${ms}ms is one bar`);
+            assert.strictEqual(signal.sprite, SPRITES[1]);
         }
         for (const ms of [null, undefined, NaN, -1]) {
             const signal = classifyPing(ms);
-            assert.strictEqual(signal.level, 'offline', `${String(ms)} is offline`);
-            assert.strictEqual(signal.color, 'red');
-            assert.strictEqual(signal.bars, SIGNAL_BARS.offline);
+            assert.strictEqual(signal.level, 'unknown', `${String(ms)} is no measured ping`);
+            assert.strictEqual(signal.sprite, SPRITES[5], 'no ping while connected uses full bars');
         }
 
         assert.strictEqual(formatPing({ online: true, ms: 42 }), 'online 42ms');
@@ -5873,103 +5888,201 @@ async function main() {
         assert.strictEqual(formatPing({ online: false, ms: null }), 'offline');
         assert.strictEqual(formatPing(null), 'offline');
 
-        assert.strictEqual(signalFor({ online: false, ms: 12 }).bars, SIGNAL_BARS.offline);
-        assert.strictEqual(signalFor({ online: true, ms: 12 }).bars, SIGNAL_BARS.good);
-        assert.strictEqual(signalFor(null).level, 'offline');
+        assert.strictEqual(signalFor({ online: true, ms: 120 }, true).sprite, SPRITES[5]);
+        assert.strictEqual(signalFor({ online: false, ms: null }, true).sprite, SPRITES[5],
+            'connected but no answer shows full bars, not the red X');
+        assert.strictEqual(signalFor({ online: true, ms: 120 }, false).sprite, SPRITES.unreachable,
+            'not connected shows the red X even with a measured ping');
+        assert.strictEqual(signalFor({ online: false, ms: null }, false).sprite, SPRITES.unreachable);
+        assert.strictEqual(signalFor(null, true).sprite, SPRITES[5]);
 
         assert.match(ansiSignal({ online: true, ms: 40 }), /^\x1b\[32m/);
-        assert.match(ansiSignal({ online: true, ms: 120 }), /^\x1b\[33m/);
-        assert.match(ansiSignal({ online: true, ms: 300 }), /^\x1b\[31m/);
-        assert.match(ansiSignal({ online: false, ms: null }), /^\x1b\[31m/);
-        assert.ok(!SIGNAL_BARS.good.includes('📶'), 'the signal uses bars, not the phone emoji');
+        assert.match(ansiSignal({ online: true, ms: 250 }), /^\x1b\[32m/);
+        assert.match(ansiSignal({ online: true, ms: 450 }), /^\x1b\[33m/);
+        assert.match(ansiSignal({ online: true, ms: 700 }), /^\x1b\[31m/);
+        assert.match(ansiSignal({ online: true, ms: 1500 }), /^\x1b\[31m/);
+        assert.match(ansiSignal({ online: false, ms: null }, false), /^\x1b\[31m/);
+
+        const part = { text: SPRITES[5] };
+        assert.strictEqual(tellraw.flatten([part])[0].text, SPRITES[5], 'tellraw keeps the sprite text whole');
+        const oldPayload = JSON.parse(tellraw.payload([part], '1.21.4'));
+        assert.strictEqual(oldPayload[0].text, SPRITES[5], 'JSON tellraw keeps the sprite markup');
+        assert.ok(tellraw.payload([part], '1.21.5').includes(SPRITES[5]), 'SNBT tellraw keeps the sprite markup');
+        assert.strictEqual(minimessage.fromComponent(part), SPRITES[5],
+            'the /bcmm broadcast keeps the sprite tag instead of escaping it');
+        assert.ok(minimessage.fromComponent({ text: '<red>hi</red>' }).includes('\\<red>'),
+            'ordinary text is still escaped');
+
+        for (const signal of Object.values(SIGNALS)) {
+            assert.ok(!/[▁▂▄▆█×]/.test(signal.sprite), 'no made-up bar characters');
+            assert.ok(!/[▁▂▄▆█×]/.test(signal.label), 'the Discord fallback is plain words');
+        }
     });
 
-    await check('servers pings all servers in parallel and keeps working when one does not answer', async () => {
+    await check('servers status ping reads local fake servers and keeps working when one does not answer', async () => {
+        const net = require('node:net');
         const servers = require(path.join(ROOT, 'src', 'commands', 'servers'));
-        const calls = [];
-        let started = 0;
-        let release;
-        const gate = new Promise(resolve => { release = resolve; });
-        const ping = async ({ host, port }) => {
-            calls.push(`${host}:${port}`);
-            started += 1;
-            if (started === 4) release();
-            if (host === 'good.example') {
-                await gate;
-                return { latency: 42, players: { online: 1, max: 20 } };
-            }
-            if (host === 'medium.example') {
-                await gate;
-                return { latency: 180, players: { online: 0, max: 20 } };
-            }
-            if (host === 'dead.example') {
-                await gate;
-                throw new Error('connect ECONNREFUSED');
-            }
-            if (host === 'hang.example') return new Promise(() => {});
-            throw new Error(`unexpected host ${host}`);
-        };
-        const bot = (id, server, online = new Map()) => ({ id, state: 'ready', server, online });
-        const bots = new Map([
-            ['good', bot('good', { id: 'good', host: 'good.example', port: 25565 },
-                new Map([['alex', { name: 'Alex' }]]))],
-            ['medium', bot('medium', { id: 'medium', host: 'medium.example', port: 25566 })],
-            ['dead', bot('dead', { id: 'dead', host: 'dead.example', port: 25565 })],
-            ['hang', bot('hang', { id: 'hang', host: 'hang.example', port: 25565 })]
-        ]);
+        const { SPRITES, protocolFor } = require(path.join(ROOT, 'src', 'serverstatus.js'));
 
-        const replies = [];
-        await servers.execute({
-            bots,
-            ping,
-            pingTimeoutMs: 40,
-            reply: value => replies.push(value)
+        const vint = value => {
+            let rest = value >>> 0;
+            const bytes = [];
+            do {
+                let byte = rest & 0x7f;
+                rest >>>= 7;
+                if (rest !== 0) byte |= 0x80;
+                bytes.push(byte);
+            } while (rest !== 0);
+            return Buffer.from(bytes);
+        };
+        const readVint = (buffer, offset = 0) => {
+            let result = 0;
+            let shift = 0;
+            let pos = offset;
+            while (pos < buffer.length) {
+                const byte = buffer[pos++];
+                result |= (byte & 0x7f) << shift;
+                if ((byte & 0x80) === 0) return { value: result, next: pos };
+                shift += 7;
+            }
+            return null;
+        };
+        const seen = [];
+        const listen = async handler => {
+            const sockets = new Set();
+            const server = net.createServer(socket => {
+                sockets.add(socket);
+                socket.on('close', () => sockets.delete(socket));
+                socket.on('error', () => {});
+                handler(socket);
+            });
+            await new Promise((resolve, reject) => {
+                server.once('error', reject);
+                server.listen(0, '127.0.0.1', resolve);
+            });
+            return {
+                port: server.address().port,
+                close: () => new Promise(resolve => {
+                    for (const socket of sockets) socket.destroy();
+                    server.close(() => resolve());
+                })
+            };
+        };
+        const fakeStatusServer = async ({ delayMs = 0, online = 0, sample = [] }) => listen(socket => {
+            let received = Buffer.alloc(0);
+            let answered = false;
+            socket.on('data', chunk => {
+                if (answered) return;
+                received = Buffer.concat([received, chunk]);
+                const length = readVint(received, 0);
+                if (!length || received.length < length.next + length.value + 2) return;
+                const body = received.subarray(length.next, length.next + length.value);
+                let pos = 0;
+                const id = readVint(body, pos);
+                pos = id.next;
+                const protocol = readVint(body, pos);
+                pos = protocol.next;
+                const hostLength = readVint(body, pos);
+                pos = hostLength.next;
+                const host = body.subarray(pos, pos + hostLength.value).toString('utf8');
+                pos += hostLength.value;
+                const port = body.readUInt16BE(pos);
+                seen.push({ id: id.value, protocol: protocol.value, host, port });
+                answered = true;
+                setTimeout(() => {
+                    const json = Buffer.from(JSON.stringify({
+                        version: { name: '1.21.4', protocol: 769 },
+                        players: { online, max: 20, sample: sample.map(name => ({ name, id: '00000000-0000-0000-0000-000000000000' })) },
+                        description: { text: 'local fake status server' }
+                    }), 'utf8');
+                    const payload = Buffer.concat([Buffer.from([0x00]), vint(json.length), json]);
+                    try { socket.write(Buffer.concat([vint(payload.length), payload])); } catch { /* closed */ }
+                }, delayMs);
+            });
         });
+        const fakeHangServer = async () => listen(() => { /* accept and never answer */ });
 
-        const parts = replies.at(-1);
-        assert.ok(Array.isArray(parts), 'the list is a component list');
-        assert.deepStrictEqual(calls.sort(), [
-            'dead.example:25565',
-            'good.example:25565',
-            'hang.example:25565',
-            'medium.example:25566'
-        ], 'every server is pinged at its own address and port');
+        const fast = await fakeStatusServer({ online: 3, sample: ['Alex', 'Steve', 'Notch'] });
+        const slow = await fakeStatusServer({ delayMs: 180, online: 1, sample: ['Alex'] });
+        const hang = await fakeHangServer();
+        const temp = await listen(() => {});
+        const closedPort = temp.port;
+        await temp.close();
 
-        const rowOf = id => {
-            const index = parts.findIndex(part => part.text === id);
-            assert.ok(index >= 0, `${id} is still in the list`);
-            const before = parts.slice(0, index).reverse();
-            const signal = before.find(part => typeof part.text === 'string' && /^[▁▂▄▆█×]+$/.test(part.text));
-            const rowEnd = parts.findIndex((part, i) => i > index && part.text === '\n');
-            const after = parts.slice(index + 1, rowEnd === -1 ? undefined : rowEnd);
-            const status = after.find(part => typeof part.text === 'string' && part.text.startsWith('online '));
-            const offline = after.find(part => typeof part.text === 'string' && part.text.startsWith('offline'));
-            return { index, signal, status, offline };
-        };
+        try {
+            const bot = (id, port, state) => ({
+                id,
+                state,
+                server: { id, host: '127.0.0.1', port },
+                online: new Map()
+            });
+            const bots = new Map([
+                ['fast', bot('fast', fast.port, 'ready')],
+                ['slow', bot('slow', slow.port, 'ready')],
+                ['closed', bot('closed', closedPort, 'offline')],
+                ['hang', bot('hang', hang.port, 'offline')],
+                ['noping', bot('noping', hang.port, 'ready')]
+            ]);
+            const replies = [];
+            await servers.execute({
+                bots,
+                bot: { client: { version: '1.21.4' } },
+                pingTimeoutMs: 500,
+                reply: value => replies.push(value)
+            });
 
-        const good = rowOf('good');
-        assert.strictEqual(good.signal.text, '▂▄▆█');
-        assert.strictEqual(good.signal.color, 'green');
-        assert.strictEqual(good.offline, undefined);
-        assert.match(good.status.text, /^online 42ms, 1 player/);
+            const parts = replies.at(-1);
+            assert.ok(Array.isArray(parts), 'the list is a component list');
+            assert.ok(seen.length >= 2, 'the fake status servers were pinged');
+            assert.strictEqual(seen[0].id, 0, 'the first packet is a handshake');
+            assert.strictEqual(seen[0].protocol, protocolFor('1.21.4'), 'the handshake uses the bot version protocol');
+            assert.strictEqual(seen[0].host, '127.0.0.1', 'the handshake carries the server hostname');
 
-        const medium = rowOf('medium');
-        assert.strictEqual(medium.signal.text, '▂▄▆▁');
-        assert.strictEqual(medium.signal.color, 'yellow');
-        assert.match(medium.status.text, /^online 180ms, 0 players/);
+            const rowOf = id => {
+                const index = parts.findIndex(part => part.text === id);
+                assert.ok(index >= 0, `${id} is still in the list`);
+                let signal = null;
+                for (let i = index - 1; i >= 0; i--) {
+                    if (parts[i].text === '\n') break;
+                    if (typeof parts[i].text === 'string' && parts[i].text.startsWith('<sprite:')) {
+                        signal = parts[i];
+                        break;
+                    }
+                }
+                const rowEnd = parts.findIndex((part, i) => i > index && part.text === '\n');
+                const after = parts.slice(index + 1, rowEnd === -1 ? undefined : rowEnd);
+                const status = after.find(part => typeof part.text === 'string' && part.text.startsWith('online '));
+                const offline = after.find(part => typeof part.text === 'string' && part.text.startsWith('offline'));
+                return { index, signal, status, offline };
+            };
 
-        // One refused connection and one that never answers are both offline,
-        // and the rows around them are untouched.
-        for (const id of ['dead', 'hang']) {
-            const row = rowOf(id);
-            assert.strictEqual(row.signal.text, '××××', `${id} has the offline mark`);
-            assert.strictEqual(row.signal.color, 'red');
-            assert.strictEqual(row.status, undefined, `${id} is not shown as online`);
-            assert.match(row.offline.text, /^offline, 0 players/);
-            assert.strictEqual(row.offline.color, 'red');
+            const fastRow = rowOf('fast');
+            assert.strictEqual(fastRow.signal?.text, SPRITES[5], 'a fast measured ping is five bars');
+            assert.match(fastRow.status?.text || '', /^online \d+ms, 3 players$/, 'the fake server gives ms and players');
+            assert.strictEqual(fastRow.offline, undefined);
+
+            const slowRow = rowOf('slow');
+            assert.strictEqual(slowRow.signal?.text, SPRITES[4], 'a measured ping over 150ms is four bars');
+            assert.match(slowRow.status?.text || '', /^online \d+ms, 1 player$/, 'the slow fake server gives its own ms and players');
+
+            for (const id of ['closed', 'hang']) {
+                const row = rowOf(id);
+                assert.strictEqual(row.signal?.text, SPRITES.unreachable, `${id} is not connected, so red X`);
+                assert.strictEqual(row.status, undefined, `${id} is not shown as online`);
+                assert.match(row.offline?.text || '', /^offline, 0 players$/);
+            }
+
+            const noPing = rowOf('noping');
+            assert.strictEqual(noPing.signal?.text, SPRITES[5], 'connected but timed out shows ping_5, not the red X');
+            assert.match(noPing.offline?.text || '', /^offline, 0 players$/);
+
+            const rendered = JSON.stringify(parts);
+            assert.ok(!/[▁▂▄▆█×]/.test(rendered), 'no made-up bar characters in the server list');
+            assert.ok(rendered.includes('<sprite:\\"minecraft:gui\\":server_list/ping_5>'), 'sprite markup is intact in the final component');
+            assert.ok(rendered.includes('<sprite:\\"minecraft:gui\\":server_list/unreachable>'), 'the red X sprite is intact too');
+        } finally {
+            await Promise.all([fast.close(), slow.close(), hang.close()]);
         }
-        const rendered = JSON.stringify(parts);
-        assert.ok(!/📶/.test(rendered), 'no phone emoji in the server list');
     });
 
     await check('netmsg and serverchat show the server name, hover its address and copy it on click', () => {

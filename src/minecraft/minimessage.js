@@ -5,10 +5,26 @@
 // same one tellraw.js builds: { text, color, bold, italic, underlined,
 // strikethrough, obfuscated, click, hover, extra, sprite, atlas, head }.
 
-function escapeText(value) {
+// Server-list sprite tags must reach the client as-is; every other angle
+// bracket is escaped so player text cannot inject MiniMessage tags.
+const SPRITE_MARKUP = /<sprite:"minecraft:gui":server_list\/(?:ping_[1-5]|pinging_[1-5]|unreachable)>/g;
+
+function escapePlain(value) {
     return String(value ?? '')
         .replace(/\\/g, '\\\\')
         .replace(/</g, '\\<');
+}
+
+function escapeText(value) {
+    const source = String(value ?? '');
+    let out = '';
+    let last = 0;
+    for (const match of source.matchAll(SPRITE_MARKUP)) {
+        out += escapePlain(source.slice(last, match.index));
+        out += match[0];
+        last = match.index + match[0].length;
+    }
+    return out + escapePlain(source.slice(last));
 }
 
 function quoteMini(value) {

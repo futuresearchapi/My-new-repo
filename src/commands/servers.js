@@ -5,13 +5,10 @@ const { icon } = require('../icons');
 const { COLOR } = require('../style');
 const { formatPing, pingServer, signalFor } = require('../serverstatus');
 
-function onlinePlayers(bot) {
-    const names = [];
-    if (bot.online instanceof Map) {
-        for (const player of bot.online.values()) {
-            if (player?.name) names.push(player.name);
-        }
-    }
+function playerNames(status) {
+    const names = status?.online === true && Array.isArray(status.sample)
+        ? status.sample.filter(Boolean).map(String)
+        : [];
     return names.sort((a, b) => a.localeCompare(b));
 }
 
@@ -27,12 +24,12 @@ module.exports = {
         if (!bots || !bots.size) return ctx.reply('No servers configured.');
 
         const entries = [...bots.values()].sort((a, b) => String(a.id).localeCompare(String(b.id)));
-        const version = ctx.bot?.client?.version;
+        const version = ctx.bot?.client?.version || ctx.config?.minecraft?.version;
         const ping = typeof ctx.ping === 'function' ? ctx.ping : undefined;
         const timeoutMs = ctx.pingTimeoutMs;
-        // Every server is asked at once, so one silent server costs the list one
-        // short timeout instead of a wait per server.
-        const statuses = await Promise.all(entries.map(bot => pingServer(bot.server, { ping, timeoutMs })));
+        // Every server is asked directly, at once, so one silent server costs
+        // the list one short timeout instead of a wait per server.
+        const statuses = await Promise.all(entries.map(bot => pingServer(bot.server, { ping, version, timeoutMs })));
 
         const parts = [
             { text: 'servers', color: COLOR.note },
@@ -42,21 +39,24 @@ module.exports = {
         for (let index = 0; index < entries.length; index++) {
             const bot = entries[index];
             const status = statuses[index];
-            const signal = signalFor(status);
-            const online = status.online === true;
             const connected = bot.state === 'ready';
-            const players = connected ? onlinePlayers(bot) : [];
+            const signal = signalFor(status, connected);
+            const online = status.online === true;
+            const playerCount = online ? Math.max(0, Math.trunc(Number(status.players?.online) || 0)) : 0;
+            const players = playerNames(status);
             const address = serverLabel(bot.server);
             const names = players.length
                 ? players.slice(0, 20).join(', ') + (players.length > 20 ? ` (+${players.length - 20} more)` : '')
                 : '(none)';
             const pingText = formatPing(status);
-            const hover = `${address}\n${pingText}\nplayers online (${players.length}):\n${names}`;
+            const hover = `${address}\n${pingText}\nplayers online (${playerCount}):\n${names}`;
 
             parts.push({ text: '\n' });
             parts.push(icon(online ? 'online' : 'offline', version));
             parts.push({ text: ' ' });
-            parts.push({ text: signal.bars, color: signal.color });
+            // The sprite markup stays whole in the component text: no colour or
+            // other wrapper around it that could break the sprite font.
+            parts.push({ text: signal.sprite });
             parts.push({ text: ' ' });
             parts.push({
                 text: bot.id,
@@ -69,7 +69,7 @@ module.exports = {
             parts.push({ text: ': ', color: COLOR.hint });
             parts.push({
                 text: `${pingText}, `
-                    + `${players.length} player${players.length === 1 ? '' : 's'}`,
+                    + `${playerCount} player${playerCount === 1 ? '' : 's'}`,
                 color: online ? COLOR.note : COLOR.bad,
                 hover: { text: hover }
             });
