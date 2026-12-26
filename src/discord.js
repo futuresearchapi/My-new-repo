@@ -21,7 +21,7 @@
 const tellraw = require('./minecraft/tellraw');
 const { PLAIN_MARKER } = require('./minecraft/chat');
 const { LEVEL, levelName, parseLevel } = require('./permissions');
-const { ansiSignal, formatPing, pingServer } = require('./serverstatus');
+const { ansiSignal } = require('./serverstatus');
 
 
 const RELAY = Object.freeze({
@@ -1500,27 +1500,18 @@ class DiscordBridge {
         const reply = content => interaction.reply({ content, flags: ephemeral });
 
         if (interaction.commandName === 'servers') {
-            const bots = this.bots();
-            // All servers are asked at once, as in game, so one silent server
-            // costs the list one short timeout.
-            const statuses = await Promise.all(bots.map(bot => pingServer(bot.server)));
             const embed = new this.discord.EmbedBuilder()
                 .setTitle('Servers')
                 .setColor(0x5865f2)
                 .setTimestamp();
 
-            for (let index = 0; index < bots.length; index++) {
-                const bot = bots[index];
-                const status = statuses[index];
-                const online = status.online === true;
+            for (const bot of this.bots()) {
                 const connected = bot.state === 'ready';
                 const names = connected ? onlineNames(bot) : [];
-                const pingText = formatPing(status);
                 embed.addFields({
-                    name: `${bot.id} (${pingText})`,
-                    value: ansiBlock(`${ansiSignal(status, bot.state === 'ready')} ${pingText}`) +
-                        `\n${names.length} player${names.length === 1 ? '' : 's'} online` +
-                        (names.length ? `\n${names.slice(0, 20).join(', ')}` : ''),
+                    name: `${bot.id} (${connected ? 'online' : 'unreachable'})`,
+                    value: ansiBlock(`${ansiSignal(connected)} - ${names.length} player${names.length === 1 ? '' : 's'} online` +
+                        (names.length ? `\n${names.slice(0, 20).join(', ')}` : '')),
                     inline: false
                 });
             }
