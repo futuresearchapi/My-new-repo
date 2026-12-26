@@ -4,5 +4,12 @@
     "dfngboom": [],
     "kaboom": [],
     "chayaboom": [],
-    "qilk": []
+    "qilk": [],
+    "chipboom": [
+        {
+            "id": 1,
+            "interval": 300,
+            "command": "sudo bitch team list"
+        }
+    ]
 }
