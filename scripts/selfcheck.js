@@ -6024,7 +6024,7 @@ async function main() {
         assert.match(helpText, /tabflood/, 'help lists tabflood');
     });
 
-    await check('tabflood asks for a target and validates its arguments', async () => {
+    await check('tabflood takes no target and validates its arguments', async () => {
         const tabflood = require('../src/commands/tabflood');
         const sent = [];
         const tracked = [];
@@ -6051,43 +6051,45 @@ async function main() {
             help: name => (replies.push(`usage: ${name}`), name)
         });
 
-        // No target: a usage line, and nothing is sent.
-        await tabflood.execute(ctxFor([]));
-        assert.match(String(replies.at(-1)), /usage: tabflood/);
+        // The usage line has no target argument.
+        assert.ok(!/player|target|uuid|regex/i.test(String(tabflood.usage)),
+            'usage does not take a target');
+
+        // A player name is not a target: the first word must be an option.
+        await tabflood.execute(ctxFor(['steve']));
+        assert.match(String(replies.at(-1)), /Unknown option "steve"/);
         assert.strictEqual(sent.length, 0);
 
-        // A name that is not online is refused the way kick refuses it.
-        await tabflood.execute(ctxFor(['nobody']));
-        assert.match(String(replies.at(-1)), /Nobody online matches nobody/);
-        assert.strictEqual(sent.length, 0);
-
-        // A bad regex is refused by the filter's safety check.
-        await tabflood.execute(ctxFor(['re:[']));
-        assert.match(String(replies.at(-1)), /Invalid regex/);
-        await tabflood.execute(ctxFor(['re:(a+)+$']));
-        assert.match(String(replies.at(-1)), /nested quantifiers/);
+        // A second plain word is refused too.
+        await tabflood.execute(ctxFor(['all', 'steve']));
+        assert.match(String(replies.at(-1)), /Unexpected argument "steve"/);
         assert.strictEqual(sent.length, 0);
 
         // Unknown option, bad counts: clear replies and no packets.
-        await tabflood.execute(ctxFor(['steve', 'nope']));
+        await tabflood.execute(ctxFor(['nope']));
         assert.match(String(replies.at(-1)), /Unknown option/);
-        await tabflood.execute(ctxFor(['steve', '--teams', '0']));
+        await tabflood.execute(ctxFor(['--teams', '0']));
         assert.match(String(replies.at(-1)), /Teams must be/);
-        await tabflood.execute(ctxFor(['steve', '--length', '2']));
+        await tabflood.execute(ctxFor(['--length', '2']));
         assert.match(String(replies.at(-1)), /Length must be/);
         assert.strictEqual(sent.length, 0);
 
-        // A regex target builds teams through the core, one tracked probe and
-        // then one command per team, all with names that start with A.
-        await tabflood.execute(ctxFor(['re:^st', 'teams', '--teams', '2', '--length', '32']));
+        // The flood builds teams through the core, one tracked probe and then
+        // one command per team, all with names that start with A.
+        await tabflood.execute(ctxFor(['teams', '--teams', '2', '--length', '32']));
         const adds = [...tracked, ...sent].filter(command => command.startsWith('team add '));
         assert.strictEqual(adds.length, 2, 'two teams are added: one probe, one through the core');
         assert.strictEqual(tracked.length, 1, 'the probe is a tracked run');
         assert.strictEqual(adds[0].slice('team add '.length).length, 32, 'the name uses the asked length');
         assert.ok(adds.every(command => command.slice('team add '.length).startsWith('A')),
             'every name is in the case-sensitive A filter');
-        assert.ok(!sent.some(command => command.includes('alex')), 'only the regex match is used');
+        const tells = sent.filter(command => command.startsWith('tellraw '));
+        assert.strictEqual(tells.length, 2, 'every online player is told, not the bot');
+        assert.ok(tells.some(command => command.startsWith('tellraw steve ')), 'steve is told');
+        assert.ok(tells.some(command => command.startsWith('tellraw alex ')), 'alex is told');
+        assert.ok(!tells.some(command => command.startsWith('tellraw vbot ')), 'the bot is not told');
         assert.match(String(replies.at(-1)), /press tab/i);
+        assert.match(String(replies.at(-1)), /steve, alex/, 'the reply names every player');
 
         // `stop` removes what the run recorded.
         sent.length = 0;
@@ -6101,7 +6103,7 @@ async function main() {
         // The tab option asks about every root command it knows.
         sent.length = 0;
         replies.length = 0;
-        await tabflood.execute(ctxFor(['steve', 'tab']));
+        await tabflood.execute(ctxFor(['tab']));
         assert.strictEqual(sent.length, 0, 'the tab option sends no server command');
         assert.match(String(replies.at(-1)), /2 root command/);
     });
