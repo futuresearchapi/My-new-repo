@@ -3,6 +3,7 @@
 const { serverLabel } = require('../minecraft/address');
 const { icon } = require('../icons');
 const { COLOR } = require('../style');
+const { formatPing, pingServer, signalFor } = require('../serverstatus');
 
 function onlinePlayers(bot) {
     const names = [];
@@ -17,7 +18,7 @@ function onlinePlayers(bot) {
 module.exports = {
     name: 'servers',
     aliases: ['ss', 'sv'],
-    description: 'List servers with their online player count (hover for names)',
+    description: 'List servers with their ping status and online player count (hover for names)',
     usage: 'servers',
     level: 'public',
 
@@ -27,22 +28,35 @@ module.exports = {
 
         const entries = [...bots.values()].sort((a, b) => String(a.id).localeCompare(String(b.id)));
         const version = ctx.bot?.client?.version;
+        const ping = typeof ctx.ping === 'function' ? ctx.ping : undefined;
+        const timeoutMs = ctx.pingTimeoutMs;
+        // Every server is asked at once, so one silent server costs the list one
+        // short timeout instead of a wait per server.
+        const statuses = await Promise.all(entries.map(bot => pingServer(bot.server, { ping, timeoutMs })));
+
         const parts = [
             { text: 'servers', color: COLOR.note },
             { text: ` (${entries.length} configured)`, color: COLOR.hint }
         ];
 
-        for (const bot of entries) {
-            const online = bot.state === 'ready';
-            const players = online ? onlinePlayers(bot) : [];
+        for (let index = 0; index < entries.length; index++) {
+            const bot = entries[index];
+            const status = statuses[index];
+            const signal = signalFor(status);
+            const online = status.online === true;
+            const connected = bot.state === 'ready';
+            const players = connected ? onlinePlayers(bot) : [];
             const address = serverLabel(bot.server);
             const names = players.length
                 ? players.slice(0, 20).join(', ') + (players.length > 20 ? ` (+${players.length - 20} more)` : '')
                 : '(none)';
-            const hover = `${address}\n${online ? 'online' : 'offline'}\nplayers online (${players.length}):\n${names}`;
+            const pingText = formatPing(status);
+            const hover = `${address}\n${pingText}\nplayers online (${players.length}):\n${names}`;
 
             parts.push({ text: '\n' });
             parts.push(icon(online ? 'online' : 'offline', version));
+            parts.push({ text: ' ' });
+            parts.push({ text: signal.bars, color: signal.color });
             parts.push({ text: ' ' });
             parts.push({
                 text: bot.id,
@@ -54,7 +68,7 @@ module.exports = {
             });
             parts.push({ text: ': ', color: COLOR.hint });
             parts.push({
-                text: `${online ? 'connected' : 'unavailable'}, `
+                text: `${pingText}, `
                     + `${players.length} player${players.length === 1 ? '' : 's'}`,
                 color: online ? COLOR.note : COLOR.bad,
                 hover: { text: hover }
