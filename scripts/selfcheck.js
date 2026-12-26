@@ -1752,6 +1752,83 @@ async function main() {
         assert.match(replies.at(-1), /Nothing is being kicked/, 'and says so when there is nothing to stop');
     });
 
+    await check('kick --method tabflood floods first, repeats sudo team list every 300ms and can be stopped', async () => {
+        const kick = require('../src/commands/kick');
+        const sent = [];
+        const tracked = [];
+        const replies = [];
+        const steve = { name: 'steve', uuid: '11111111-1111-1111-1111-111111111111', ip: '10.0.0.9' };
+        const alex = { name: 'alex', uuid: '22222222-2222-2222-2222-222222222222', ip: '10.0.0.10' };
+        const bot = {
+            server: { username: 'vbot' },
+            online: new Map([
+                ['steve', steve],
+                ['alex', alex],
+                ['vbot', { name: 'vbot' }]
+            ]),
+            registry: { listAll: () => [{ name: 'kick' }] },
+            core: { ready: true, runTracked: async command => (tracked.push(command), 'Added team ') },
+            tabComplete: async () => [],
+            filter: { playerIps: p => new Set([p.ip]) }
+        };
+        const ctxFor = args => ({
+            args,
+            prefix: 'v:',
+            bot,
+            run: command => (sent.push(command), true),
+            reply: text => (replies.push(text), text),
+            help: name => (replies.push(`usage: ${name}`), name)
+        });
+        const stopLoops = () => {
+            for (const timer of bot.kickLoops?.values() ?? []) clearInterval(timer);
+            bot.kickLoops?.clear();
+        };
+
+        // Usage and description name the new method and keep the old ones.
+        assert.match(String(kick.usage), /--method tp\|chat\|title\|tabflood/);
+        assert.match(String(kick.description), /tabflood/);
+
+        // The new method runs tabflood first, then starts sudo <target> team list.
+        await kick.execute(ctxFor(['steve', '--method', 'tabflood']));
+        const firstSudo = sent.findIndex(command => command === 'sudo steve team list');
+        const firstTeam = sent.findIndex(command => command.startsWith('team add '));
+        assert.ok(firstTeam >= 0, 'tabflood added teams through the core');
+        assert.strictEqual(tracked.length, 1, 'tabflood probed the team length through the core');
+        assert.ok(sent.some(command => command.startsWith('tellraw steve ')), 'tabflood told the players');
+        assert.ok(firstSudo > firstTeam, 'the sudo command comes after the tabflood flood');
+        assert.ok(!sent.some(command => command.startsWith('sudo alex ')), 'only the chosen target is sudoed');
+        assert.match(String(replies.at(-1)), /tabflood flood sent/);
+        assert.match(String(replies.at(-1)), /sudo steve team list/);
+
+        // It repeats about every 300ms: after ~650ms there are at least two
+        // more sudo commands, and not an unbounded burst.
+        const initialCount = sent.filter(command => command === 'sudo steve team list').length;
+        await new Promise(resolve => setTimeout(resolve, 650));
+        const repeated = sent.filter(command => command === 'sudo steve team list').length;
+        assert.ok(repeated - initialCount >= 2, `repeats at ~300ms (got ${repeated - initialCount} in 650ms)`);
+        assert.ok(repeated - initialCount <= 4, `not faster than ~300ms (got ${repeated - initialCount} in 650ms)`);
+
+        // `kick stop` stops the new loop too.
+        await kick.execute(ctxFor(['stop']));
+        const afterStop = sent.filter(command => command === 'sudo steve team list').length;
+        await new Promise(resolve => setTimeout(resolve, 450));
+        assert.strictEqual(sent.filter(command => command === 'sudo steve team list').length, afterStop,
+            'kick stop ends the tabflood sudo repeat');
+        assert.strictEqual(bot.kickLoops.size, 0, 'no loops remain');
+
+        // The default kick is unchanged: no --method still uses the oversized
+        // title, and never runs tabflood or sudo.
+        stopLoops();
+        sent.length = 0;
+        replies.length = 0;
+        await kick.execute(ctxFor(['steve']));
+        assert.ok(!sent.some(command => command.startsWith('sudo ')), 'default kick sends no sudo');
+        assert.ok(!sent.some(command => command.startsWith('team add ')), 'default kick adds no teams');
+        assert.ok(sent[0] && sent[0].startsWith('data merge storage '), 'default kick still seeds the title payload');
+        assert.match(String(replies.at(-1)), /oversized silent tellraw/, 'default kick is still the oversized chat payload it was before');
+        stopLoops();
+    });
+
     await check('cb runs tracked and expands placeholders per online player', async () => {
         const cb = require('../src/commands/cb');
         const sent = [];
@@ -9054,7 +9131,7 @@ async function main() {
 
         sent.length = 0;
         const unknown = await run(['Steve', '--method', 'nope']);
-        assert.match(unknown, /Unknown method "nope"\. Methods: tp, chat, title\./);
+        assert.match(unknown, /Unknown method "nope"\. Methods: tp, chat, title, tabflood\./);
         assert.strictEqual(sent.length, 1, 'an unknown method sends nothing');
 
         // The default is still the teleport, and --method=chat is the same flag.
