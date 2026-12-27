@@ -243,18 +243,37 @@ async function repliedTo(message, botName = '') {
             return {
                 author: parsed.username,
                 text: [parsed.message, ...rest].join('\n'),
-                ping: parsed.username
+                ping: parsed.username,
+                authorId: String(target.author?.id || '')
             };
         }
 
         const name = String(botName || target.author?.username || target.author?.globalName || 'bot');
-        return { author: name, text: lines.join('\n'), ping: null };
+        return { author: name, text: lines.join('\n'), ping: null, authorId: String(target.author?.id || '') };
     }
 
     const author = displayName(target.member, target.author);
     const text = plainText(describeMessage(target)).trim();
     if (!text) return null;
-    return { author, text, ping: author };
+    return { author, text, ping: author, authorId: String(target.author?.id || '') };
+}
+
+// Whether a Discord reply actually mentions a user. Discord puts the replied-to
+// author in the mentions only when the reply option to ping is on, so a reply
+// with the ping turned off does not mention anyone.
+function mentionsUser(message, id) {
+    const userId = String(id || '');
+    if (!userId) return false;
+
+    const mentions = message.mentions;
+    if (mentions?.users?.has?.(userId)) return true;
+    if (mentions?.members?.has?.(userId)) return true;
+
+    const listed = mentions?.user_mentions ?? message.user_mentions ?? mentions?.raw?.users;
+    if (Array.isArray(listed) && listed.some(user => String(user?.id ?? user) === userId)) return true;
+
+    const content = String(message.content ?? '');
+    return content.includes(`<@${userId}>`) || content.includes(`<@!${userId}>`);
 }
 
 function stripAnsiCodes(text) {
@@ -1011,9 +1030,11 @@ class DiscordBridge {
             }
         }
 
-        // Replying to a chat message pings its author, like an @mention. A bot
+        // Replying to a chat message pings its author, like an @mention, but
+        // only when the Discord reply actually mentions them: with the reply
+        // ping option off, Discord leaves the author out of the mentions. A bot
         // system message has no person behind it, so there is nobody to ping.
-        if (reply?.ping) {
+        if (reply?.ping && mentionsUser(message, reply.authorId)) {
             try {
                 const player = resolvePlayer(bot, reply.ping);
                 const sender = resolvePlayer(bot, author);

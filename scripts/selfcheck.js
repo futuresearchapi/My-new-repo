@@ -8497,7 +8497,8 @@ async function main() {
             state: 'ready',
             server: { username: 'Bot', channelId: '111' },
             online: new Map([
-                ['alice', { name: 'Alice_Nick', uuid: '11111111-1111-3111-8111-111111111111' }]
+                ['alice', { name: 'Alice_Nick', uuid: '11111111-1111-3111-8111-111111111111' }],
+                ['person', { name: 'Person', uuid: '22222222-2222-3222-8222-222222222222' }]
             ]),
             sessionNames: new Map([['11111111-1111-3111-8111-111111111111', 'Alice']]),
             permissions: {
@@ -8533,7 +8534,7 @@ async function main() {
         const relayed = [];
         bridge.sendToMinecraft = (target, component) => (relayed.push(component), true);
 
-        const send = async (content, targetId = null) => {
+        const send = async (content, targetId = null, extra = {}) => {
             relayed.length = 0;
             pings.length = 0;
             await bridge.handleDiscordMessage({
@@ -8543,7 +8544,8 @@ async function main() {
                 channelId: '111',
                 channel,
                 content,
-                ...(targetId ? { reference: { messageId: targetId } } : {})
+                ...(targetId ? { reference: { messageId: targetId } } : {}),
+                ...extra
             });
             assert.strictEqual(relayed.length, 1, 'the message reaches Minecraft');
             return relayed[0];
@@ -8603,8 +8605,8 @@ async function main() {
         assert.match(await sendAs(roleMember('Nobody', [])), /Rank: public/, 'a member with no known rank stays public');
         ownerBridge.destroy();
 
-        // 2. A reply to a Discord user pings the original author, matched by
-        // their nick alias like an @mention.
+        // 2. A reply to a Discord user pings the original author when the reply
+        // mentions them, matched by their nick alias like an @mention.
         targets.set('user-msg', {
             id: 'user-msg',
             author: { bot: false, username: 'Alice', id: '2' },
@@ -8614,16 +8616,27 @@ async function main() {
             stickers: new Map(),
             embeds: []
         });
-        await send('Your reply here', 'user-msg');
-        assert.deepStrictEqual(pings, [['Alice_Nick', 'Sender']], 'replying pings the original author once');
+        const withMention = { mentions: { users: new Map([['2', { id: '2', username: 'Alice' }]]) } };
+        await send('Your reply here', 'user-msg', withMention);
+        assert.deepStrictEqual(pings, [['Alice_Nick', 'Sender']], 'replying with the author mentioned pings them once');
 
-        // 2. A reply to a bot system message has no person to ping.
+        // 2. A reply with Discord's ping option off does not mention the author,
+        // so it is still relayed and quoted but pings nobody in Minecraft.
+        const noMention = await send('Your reply here', 'user-msg', { mentions: { users: new Map() } });
+        assert.strictEqual(pings.length, 0, 'a reply without the author mentioned pings nobody');
+        assert.strictEqual(
+            noMention.map(part => part.text).join(''),
+            '↳ Replying to @Alice\n  > Their message here\n\n@Sender: Your reply here'
+        );
+
+        // 2. A reply to a bot system message has no person to ping, even when
+        // the bot is mentioned.
         targets.set('sys-msg', {
             id: 'sys-msg',
             author: { bot: true, username: 'VBot', id: '3' },
             content: '```ansi\nSuccessfully enabled commandspy\n```'
         });
-        await send('Your reply here', 'sys-msg');
+        await send('Your reply here', 'sys-msg', withMention);
         assert.strictEqual(pings.length, 0, 'a system message reply pings nobody');
 
         // 3. A reply quotes every line of a multi-line message.
@@ -8648,11 +8661,22 @@ async function main() {
             author: { bot: true, username: 'VBot', id: '3' },
             content: '```ansi\n<Person> hey there\n<Person> second line\n```'
         });
-        const mcMulti = await send('Your reply here', 'mc-msg');
+        // Reply with the bot mentioned: the Minecraft author is pinged.
+        const mcMention = { mentions: { users: new Map([['3', { id: '3', username: 'VBot' }]]) } };
+        const mcPinged = await send('Your reply here', 'mc-msg', mcMention);
+        assert.strictEqual(
+            mcPinged.map(part => part.text).join(''),
+            '↳ Replying to @Person\n  > hey there\n  > second line\n\n@Sender: Your reply here'
+        );
+        assert.deepStrictEqual(pings, [['Person', 'Sender']], 'replying with the bot mentioned pings the Minecraft author');
+
+        // Reply with the ping option off: it is relayed and quoted, no ping.
+        const mcMulti = await send('Your reply here', 'mc-msg', { mentions: { users: new Map() } });
         assert.strictEqual(
             mcMulti.map(part => part.text).join(''),
             '↳ Replying to @Person\n  > hey there\n  > second line\n\n@Sender: Your reply here'
         );
+        assert.strictEqual(pings.length, 0, 'replying without the bot mentioned does not ping the Minecraft author');
 
         bridge.destroy();
     });
