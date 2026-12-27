@@ -55,7 +55,7 @@ const CHAT_LOG_LIMIT = 200;
 
 // A vanished player is dropped from the tab list but not from a selector, so the
 // bot asks @a who is really online and reads the answer back out of chat.
-const PLAYER_LIST_MARKER = '[PLAYER_LIST]';
+const PLAYER_LIST_MARKER = 'Player_shit: ';
 
 // Servers word the command echo differently; the player and the new name are
 // what must match.
