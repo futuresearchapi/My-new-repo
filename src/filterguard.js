@@ -122,7 +122,11 @@ class FilterGuard {
         this.log?.warn?.(`leaving the server and changing the WARP address (${attempt})`);
 
         this.bot.stop('filtered by the server');
-        const rotated = await this.warp.rotate();
+        // The bot instance marks this rotation as the next attempt's address, so
+        // open() does not turn it over a second time for the same connection.
+        const rotated = typeof this.bot.rollWarp === 'function'
+            ? await this.bot.rollWarp()
+            : await this.warp.rotate();
         if (!rotated) {
             this.staying = true;
             this.busy = false;

@@ -243,10 +243,10 @@ function defaults() {
             // reconnected on it too. Off by default: it interrupts all of them.
             allServers: false
         },
-        // Cloudflare WARP, for the address changes above: warproxy keeps a SOCKS5
-        // proxy on localhost whose tunnel is the address the server sees, and the
-        // bot's connections go through it. Without warproxy every call fails
-        // softly and the bot connects directly.
+        // Cloudflare WARP: warproxy keeps a SOCKS5 proxy on localhost whose tunnel
+        // is the address the server sees, and the bot's connections go through
+        // it. Each connection attempt rotates to a new WARP address. Without
+        // warproxy every call fails softly and the bot connects directly.
         warp: {
             enabled: false,
             host: '127.0.0.1',

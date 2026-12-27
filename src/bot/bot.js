@@ -296,6 +296,16 @@ class Bot extends EventEmitter {
         return server.username;
     }
 
+    // A new WARP address for the next connection attempt. The mechanism is the
+    // same rotation the filter guard uses: warproxy stops, registers a new
+    // account and restarts on it. A failed rotation does not block the attempt.
+    async rollWarp() {
+        if (!this.warp?.enabled) return false;
+        const rotated = await this.warp.rotate();
+        if (rotated) this.warpFresh = true;
+        return rotated;
+    }
+
     start() {
         if (this.destroyed || this.client || this.connecting || this.reconnectTimer) return false;
         this.connect();
@@ -327,6 +337,18 @@ class Bot extends EventEmitter {
         // this attempt's name.
         if (server.randomName && this.usernameFresh !== true) this.rollUsername();
         this.usernameFresh = false;
+
+        // Every connection attempt that uses WARP gets a new WARP address too,
+        // at the same point the name is picked. A rotation done just before
+        // start() (the filter guard) counts as this attempt's address, and a
+        // Tor connection does not touch the WARP proxy.
+        const throughTor = this.needsTor || (this.proxyMode === 'tor' && this.tor?.enabled);
+        if (!throughTor && this.warp?.enabled && this.warpFresh !== true) {
+            const rotated = await this.rollWarp();
+            if (!rotated) this.log.warn('WARP address did not change; connecting anyway');
+        }
+        this.warpFresh = false;
+        if (this.destroyed) return;
 
         // The address a client dials is not always the name it types, and the
         // name it types is not always the one the server is filed under:
