@@ -141,6 +141,21 @@ function resolveTargets(bot, message, sender, options = {}) {
     return targets;
 }
 
+// The online player a single name stands for, matched the same way a mention
+// matches: tab-list name, real account name, nick or rename. Null when nobody
+// online answers to it.
+function resolvePlayer(bot, name) {
+    const key = stripColors(String(name ?? '')).trim().toLowerCase();
+    if (!key) return null;
+
+    const online = bot?.online instanceof Map ? bot.online.values() : [];
+    for (const player of online) {
+        if (!player?.name) continue;
+        if (aliasesFor(bot, player).has(key)) return player;
+    }
+    return null;
+}
+
 class MentionPing {
     constructor({ bot, logger }) {
         this.bot = bot;
@@ -192,4 +207,4 @@ class MentionPing {
     }
 }
 
-module.exports = { MentionPing, aliasesFor, extractMentions, resolveTargets, selectorFor, SOUND };
+module.exports = { MentionPing, aliasesFor, extractMentions, resolvePlayer, resolveTargets, selectorFor, SOUND };

@@ -8070,7 +8070,7 @@ async function main() {
 
         assert.strictEqual(
             discordComponent({ author: 'Alex', message: 'hello' }).map(part => part.text).join(''),
-            '[Discord] Alex: hello'
+            '[Discord] @Alex: hello'
         );
         assert.strictEqual(
             discordComponent({ author: 'Alex', message: 'hello', reply: { author: 'Sam', text: 'their message' } })
@@ -8481,7 +8481,132 @@ async function main() {
         // A target that cannot be found falls back to the plain message.
         assert.strictEqual(
             await sendReply('missing'),
-            '[Discord] Sender: Your reply here'
+            '[Discord] @Sender: Your reply here'
+        );
+
+        bridge.destroy();
+    });
+
+    await check('discord relay shows @names, pings replied-to authors, quotes every line and hovers rank', async () => {
+        const { DiscordBridge } = require('../src/discord');
+        const { LEVEL } = require('../src/permissions');
+
+        const pings = [];
+        const bot = {
+            id: 'kbpw',
+            state: 'ready',
+            server: { username: 'Bot', channelId: '111' },
+            online: new Map([
+                ['alice', { name: 'Alice_Nick', uuid: '11111111-1111-3111-8111-111111111111' }]
+            ]),
+            sessionNames: new Map([['11111111-1111-3111-8111-111111111111', 'Alice']]),
+            permissions: {
+                levelFor: ({ name }) => (String(name).toLowerCase() === 'sender' ? LEVEL.OWNER : LEVEL.PUBLIC)
+            },
+            client: {},
+            chat: () => true,
+            mentions: {
+                handle: () => [],
+                ping: (player, sender) => (pings.push([player.name, sender]), true)
+            }
+        };
+        const targets = new Map();
+        const channel = {
+            messages: {
+                cache: targets,
+                fetch: async id => targets.get(id) || null
+            }
+        };
+        const bridge = new DiscordBridge({
+            config: { bot: {}, discord: { enabled: true, token: 'x', relay: { chat: true, discord: true } } },
+            manager: { list: () => [bot], on() {}, removeListener() {} },
+            logger
+        });
+        bridge.client = {
+            isReady: () => true,
+            user: { username: 'VBot' },
+            channels: { cache: new Map([['111', { send: async () => {} }]]) }
+        };
+        bridge.channelBots.set('111', bot);
+        bridge.started = true;
+        bridge.buildRelays();
+        const relayed = [];
+        bridge.sendToMinecraft = (target, component) => (relayed.push(component), true);
+
+        const send = async (content, targetId = null) => {
+            relayed.length = 0;
+            pings.length = 0;
+            await bridge.handleDiscordMessage({
+                guild: {},
+                author: { bot: false, username: 'Sender', id: '1' },
+                member: { displayName: 'Sender' },
+                channelId: '111',
+                channel,
+                content,
+                ...(targetId ? { reference: { messageId: targetId } } : {})
+            });
+            assert.strictEqual(relayed.length, 1, 'the message reaches Minecraft');
+            return relayed[0];
+        };
+
+        // 1. A normal relayed message names the sender as @name.
+        const plain = await send('hello');
+        assert.strictEqual(plain.map(part => part.text).join(''), '[Discord] @Sender: hello');
+
+        // 4. The sender name's hover shows the rank the bot knows for that player.
+        const namePart = plain.find(part => part.text === '@Sender');
+        assert.ok(namePart, 'the sender name carries the hover');
+        assert.match(namePart.hover.text, /Rank: owner/, 'the hover shows the rank');
+
+        // 2. A reply to a Discord user pings the original author, matched by
+        // their nick alias like an @mention.
+        targets.set('user-msg', {
+            id: 'user-msg',
+            author: { bot: false, username: 'Alice', id: '2' },
+            member: { displayName: 'Alice' },
+            content: 'Their message here',
+            attachments: new Map(),
+            stickers: new Map(),
+            embeds: []
+        });
+        await send('Your reply here', 'user-msg');
+        assert.deepStrictEqual(pings, [['Alice_Nick', 'Sender']], 'replying pings the original author once');
+
+        // 2. A reply to a bot system message has no person to ping.
+        targets.set('sys-msg', {
+            id: 'sys-msg',
+            author: { bot: true, username: 'VBot', id: '3' },
+            content: '```ansi\nSuccessfully enabled commandspy\n```'
+        });
+        await send('Your reply here', 'sys-msg');
+        assert.strictEqual(pings.length, 0, 'a system message reply pings nobody');
+
+        // 3. A reply quotes every line of a multi-line message.
+        targets.set('multi-msg', {
+            id: 'multi-msg',
+            author: { bot: false, username: 'Alice', id: '2' },
+            member: { displayName: 'Alice' },
+            content: 'first line\nsecond line',
+            attachments: new Map(),
+            stickers: new Map(),
+            embeds: []
+        });
+        const multi = await send('Your reply here', 'multi-msg');
+        assert.strictEqual(
+            multi.map(part => part.text).join(''),
+            '↳ Replying to @Alice\n  > first line\n  > second line\n\n@Sender: Your reply here'
+        );
+
+        // 3. A multi-line Minecraft chat relay is quoted line by line too.
+        targets.set('mc-msg', {
+            id: 'mc-msg',
+            author: { bot: true, username: 'VBot', id: '3' },
+            content: '```ansi\n<Person> hey there\n<Person> second line\n```'
+        });
+        const mcMulti = await send('Your reply here', 'mc-msg');
+        assert.strictEqual(
+            mcMulti.map(part => part.text).join(''),
+            '↳ Replying to @Person\n  > hey there\n  > second line\n\n@Sender: Your reply here'
         );
 
         bridge.destroy();
@@ -9061,7 +9186,7 @@ async function main() {
         const component = discordComponent({ author: 'Alex', message: parts });
         assert.strictEqual(component.filter(part => part.click?.action === 'open_url').length, 2);
         assert.strictEqual(component.map(part => part.text).join(''),
-            '[Discord] Alex: look at https://example.com/a now [attachment]');
+            '[Discord] @Alex: look at https://example.com/a now [attachment]');
     });
 
     await check('rtp teleports to a random spot through the core', async () => {

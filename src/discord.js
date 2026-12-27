@@ -21,6 +21,7 @@
 const tellraw = require('./minecraft/tellraw');
 const { PLAIN_MARKER, parseChatLine } = require('./minecraft/chat');
 const { LEVEL, levelName, parseLevel } = require('./permissions');
+const { resolvePlayer } = require('./mentions');
 const { ansiSignal } = require('./serverstatus');
 
 
@@ -225,23 +226,35 @@ async function repliedTo(message, botName = '') {
         const content = stripAnsiCodes(target.content ?? '')
             .replace(/```[A-Za-z]*/g, '')
             .replace(/```/g, '');
-        const line = content
+        const lines = content
             .split(/\r?\n/)
             .map(part => part.replace(/\u00a7./g, '').trim())
-            .find(Boolean) || '';
-        if (!line) return null;
+            .filter(Boolean);
+        if (!lines.length) return null;
 
-        const parsed = parseChatLine(line);
-        if (parsed) return { author: parsed.username, text: parsed.message };
+        const parsed = parseChatLine(lines[0]);
+        if (parsed) {
+            // Keep every line of the original. A following line from the same
+            // player loses its own name tag too, like the first line does.
+            const rest = lines.slice(1).map(line => {
+                const next = parseChatLine(line);
+                return next && next.username === parsed.username ? next.message : line;
+            });
+            return {
+                author: parsed.username,
+                text: [parsed.message, ...rest].join('\n'),
+                ping: parsed.username
+            };
+        }
 
         const name = String(botName || target.author?.username || target.author?.globalName || 'bot');
-        return { author: name, text: line };
+        return { author: name, text: lines.join('\n'), ping: null };
     }
 
     const author = displayName(target.member, target.author);
     const text = plainText(describeMessage(target)).trim();
     if (!text) return null;
-    return { author, text };
+    return { author, text, ping: author };
 }
 
 function stripAnsiCodes(text) {
@@ -320,6 +333,20 @@ function takeBatch(lines) {
     return { content: head, consumed: 1, rest };
 }
 
+// The rank the bot knows for the Discord sender, matched to an online player
+// the same way a mention is. Shown on the name's hover in game.
+function rankFor(bot, author) {
+    const permissions = bot?.permissions || bot?.registry?.permissions;
+    if (typeof permissions?.levelFor !== 'function') return '';
+    try {
+        const player = resolvePlayer(bot, author);
+        const level = permissions.levelFor({ name: player?.name || author, uuid: player?.uuid || null });
+        return levelName(level);
+    } catch {
+        return '';
+    }
+}
+
 function onlineNames(bot) {
     const names = [];
     if (bot?.online instanceof Map) {
@@ -352,7 +379,7 @@ function truncateParts(parts, limit) {
 // The in-game message for a Discord post: the author is clickable and hoverable
 // so staff can see the tag and id without leaving the game, and the body keeps
 // its links as open_url buttons.
-function discordComponent({ author, message, reply = null, replyTo = '', link = '', tag = '', id = '', color = '' }) {
+function discordComponent({ author, message, reply = null, replyTo = '', link = '', tag = '', id = '', color = '', rank = '' }) {
     const name = oneLine(author, 64) || 'unknown';
     const parts = Array.isArray(message)
         ? message
@@ -377,16 +404,22 @@ function discordComponent({ author, message, reply = null, replyTo = '', link = 
         click: { action: 'copy_to_clipboard', value: name },
         hover: {
             text: `Discord User\n\nTag: ${tag || name}\nID: ${id || 'unknown'}` +
+                (rank ? `\nRank: ${rank}` : '') +
                 (quote ? `\nReplying to: ${quote.author}` : '')
         }
     };
 
     if (quote) {
         const quotedAuthor = oneLine(quote.author, 64) || 'unknown';
-        const quotedText = oneLine(quote.text, MC_LIMIT);
+        // Every line of the original is quoted, each with its own `> ` marker.
+        const quotedText = String(quote.text ?? '')
+            .split(/\r?\n/)
+            .map(line => oneLine(line, MC_LIMIT))
+            .map(line => `  > ${line}`)
+            .join('\n');
         return [
             {
-                text: `↳ Replying to @${quotedAuthor}\n  > ${quotedText}\n\n`,
+                text: `↳ Replying to @${quotedAuthor}\n${quotedText}\n\n`,
                 color: '#d4d4d4'
             },
             { ...sender, text: `@${name}` },
@@ -399,7 +432,7 @@ function discordComponent({ author, message, reply = null, replyTo = '', link = 
 
     return [
         badge,
-        sender,
+        { ...sender, text: `@${name}` },
         { text: ': ', color: '#d4d4d4' },
         ...body,
         // Invisible on the client; the echoed line is plain text, never a command.
@@ -959,7 +992,8 @@ class DiscordBridge {
             link: this.config.link || '',
             tag: message.author?.tag || message.author?.username || author,
             id: message.author?.id || '',
-            color: memberColor(message.member)
+            color: memberColor(message.member),
+            rank: rankFor(bot, author)
         }));
 
         // A Discord message relayed into game can @mention an online player too.
@@ -969,6 +1003,18 @@ class DiscordBridge {
                 bot.mentions?.handle(author, text, { source: 'discord' });
             } catch (error) {
                 this.log?.debug?.(`discord: mention ping failed: ${error.message}`);
+            }
+        }
+
+        // Replying to a chat message pings its author, like an @mention. A bot
+        // system message has no person behind it, so there is nobody to ping.
+        if (reply?.ping) {
+            try {
+                const player = resolvePlayer(bot, reply.ping);
+                const sender = resolvePlayer(bot, author);
+                if (player && player !== sender) bot.mentions?.ping?.(player, author);
+            } catch (error) {
+                this.log?.debug?.(`discord: reply ping failed: ${error.message}`);
             }
         }
     }
