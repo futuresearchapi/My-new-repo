@@ -1142,14 +1142,14 @@ async function main() {
         assert.strictEqual(core.shape, '3x3x3', 'shrinks back to the small cube');
         assert.strictEqual(core.shrink(), false, 'never below the small cube');
 
-        // A fifth of the small cube (6 of 27 cells) is enough demand to grow
+        // A tenth of the small cube (3 of 27 cells) is enough demand to grow
         // the core right away.
         for (const timer of core.clearTimers.values()) clearTimeout(timer);
         core.clearTimers.clear();
-        for (let i = 0; i < 5; i++) core.clearTimers.set(`${i}:64:0`, setTimeout(() => {}, 1000));
-        assert.strictEqual(core.noteDemand(), false, 'five busy cells are under the threshold');
-        core.clearTimers.set('5:64:0', setTimeout(() => {}, 1000));
-        assert.strictEqual(core.noteDemand(), true, 'a fifth of the area asks for a bigger core');
+        for (let i = 0; i < 2; i++) core.clearTimers.set(`${i}:64:0`, setTimeout(() => {}, 1000));
+        assert.strictEqual(core.noteDemand(), false, 'two busy cells are under the threshold');
+        core.clearTimers.set('2:64:0', setTimeout(() => {}, 1000));
+        assert.strictEqual(core.noteDemand(), true, 'a tenth of the area asks for a bigger core');
         assert.notStrictEqual(core.shape, '3x3x3', 'the core grew at the threshold');
         core.destroy();
     });
