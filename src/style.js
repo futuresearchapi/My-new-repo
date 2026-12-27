@@ -18,7 +18,7 @@ const COLOR = {
     label: 'aqua',
     value: 'white',
     note: 'gray',
-    hint: 'dark_gray',
+    hint: 'gray',
     good: 'green',
     bad: 'red',
     marker: 'dark_gray'
