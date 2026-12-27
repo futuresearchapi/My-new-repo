@@ -48,7 +48,6 @@ const { PortalGuns } = require('../portals');
 const { Cars } = require('../cars');
 const { Lifesteal } = require('../lifesteal');
 const { attachTabComplete } = require('../tabcomplete');
-const { randomName } = require('../config');
 
 const CHAT_PACKETS = ['chat', 'player_chat', 'profileless_chat', 'system_chat', 'disguised_chat'];
 // Recent chat lines kept in memory so the AI can read chat history on request.
@@ -273,17 +272,27 @@ class Bot extends EventEmitter {
         return isOnion(this.server?.host);
     }
 
-    // A new WARP address is a new address, but the login name is still the one
-    // the server filtered, so a bot that was handed a random name rolls a fresh
-    // one for the next session. A name picked in config is the bot's identity
-    // (op, records, permissions) and never changes on its own.
+    // The generator lives in the bot manager; each bot instance calls it
+    // through its own method so the name belongs to this bot.
+    randomName(length) {
+        const { randomName } = require('./manager');
+        return randomName(length);
+    }
+
+    // A bot that was handed a random name rolls a fresh one for each connection
+    // attempt, whether it is a first join, a reconnect or a restart after an
+    // address change. A name picked in config is the bot's identity (op,
+    // records, permissions) and never changes on its own.
     rollUsername() {
         const server = this.server;
         if (!server?.randomName) return null;
 
         const previous = server.username;
-        server.username = randomName();
-        this.log?.info?.(`address changed, so the username did too: ${previous} -> ${server.username}`);
+        server.username = typeof this.randomName === 'function'
+            ? this.randomName()
+            : require('./manager').randomName();
+        this.usernameFresh = true;
+        this.log?.info?.(`new random username: ${previous} -> ${server.username}`);
         return server.username;
     }
 
@@ -312,6 +321,12 @@ class Bot extends EventEmitter {
 
     async open() {
         const { server } = this;
+
+        // Every connection attempt gets a fresh random name for a bot that was
+        // handed one. A roll done just before start() (address change) counts as
+        // this attempt's name.
+        if (server.randomName && this.usernameFresh !== true) this.rollUsername();
+        this.usernameFresh = false;
 
         // The address a client dials is not always the name it types, and the
         // name it types is not always the one the server is filed under:

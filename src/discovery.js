@@ -8,7 +8,6 @@
 // in the config are never joined twice.
 
 const net = require('node:net');
-const { randomName } = require('./config');
 const { isOnion } = require('./minecraft/address');
 
 const DEFAULT_URL = 'https://api.optmstc.dev/server-list/v1/servers';
@@ -194,9 +193,9 @@ function toServer(entry, address, takenIds) {
         // host that is dialled: the registered address is the canonical one,
         // so it is what the handshake (and any virtual host routing) uses.
         fakeHost: entryRoute(entry)?.fakeHost || address.host,
-        // These are not servers the operator picked, so they get a throwaway
-        // name rather than an identity anything is tied to.
-        username: randomName(),
+        // These are not servers the operator picked, so each bot instance rolls
+        // a throwaway name for every connection rather than one tied to it.
+        username: null,
         randomName: true,
         auth: 'offline',
         version: false,

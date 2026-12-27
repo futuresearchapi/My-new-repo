@@ -59,12 +59,13 @@ async function main() {
         const ids = config.minecraft.servers.map(server => server.id);
         assert.strictEqual(new Set(ids).size, ids.length, 'server ids must be unique');
         for (const server of config.minecraft.servers) {
-            assert.ok(server.host && server.port && server.username, `incomplete server ${server.id}`);
+            assert.ok(server.host && server.port && (server.username || server.randomName === true),
+                `incomplete server ${server.id}`);
         }
     });
 
     await check('a server can ask for a random name instead of a fixed one', () => {
-        const { randomName } = require('../src/config');
+        const { randomName } = require('../src/bot/manager');
 
         // Eight characters of letters and numbers, capital and lower case, with a
         // digit in it: what a player name looks like and what Minecraft accepts.
@@ -86,10 +87,11 @@ async function main() {
         });
         const config = loadConfig(file);
         const [one, two] = config.minecraft.servers;
-        assert.match(one.username, /^[A-Za-z0-9]{8}$/, 'the first name is rolled');
         assert.strictEqual(one.randomName, true);
-        assert.match(two.username, /^[A-Za-z0-9]{8}$/, 'the second name is rolled');
-        assert.notStrictEqual(one.username, two.username, 'each server gets its own name');
+        assert.strictEqual(one.username, null, 'the bot instance rolls the name, not the config');
+        assert.strictEqual(two.randomName, true);
+        assert.strictEqual(two.username, null, 'each server rolls its own name later');
+        assert.notStrictEqual(randomName(), randomName(), 'each roll is fresh');
 
         // A fixed name still wins, and a server with neither is still an error.
         const fixed = loadConfig(tmpConfig({
@@ -243,7 +245,7 @@ async function main() {
         assert.strictEqual(added[0].port, 45900);
         assert.strictEqual(added[0].auth, 'offline');
         assert.strictEqual(added[0].randomName, true);
-        assert.match(added[0].username, /^[A-Za-z0-9]{8}$/, 'discovered servers get a throwaway name');
+        assert.strictEqual(added[0].username, null, 'discovered bots roll a throwaway name per connection');
         assert.strictEqual(config.minecraft.servers.length, 3, 'the configured servers are still there');
 
         // A list that cannot be read only costs the run those servers.
@@ -4137,6 +4139,45 @@ async function main() {
         const fixed = { randomName: false, username: 'SteveBot' };
         assert.strictEqual(roll.call({ server: fixed, log: logger }), null);
         assert.strictEqual(fixed.username, 'SteveBot');
+    });
+
+    await check('a random-name bot picks a fresh name on every connection attempt', async () => {
+        const EventEmitter = require('node:events');
+        const mc = require('minecraft-protocol');
+        const onion = 'onionboomvvlc44qd3rfqyyeqj6wktvdl5xdvalmqph2rz3b3sopjsid.onion';
+        const randomBot = new Bot({
+            server: { id: 'reconnect-name', host: onion, port: 25565, username: null, randomName: true, auth: 'offline' },
+            config,
+            store,
+            permissions,
+            registry: { dispatch: async () => {} },
+            logger
+        });
+        randomBot.tor = { enabled: true, country: '', attach: async () => true };
+        randomBot.warp = { enabled: false };
+
+        const original = mc.createClient;
+        const seen = [];
+        mc.createClient = options => {
+            seen.push(options.username);
+            return new EventEmitter();
+        };
+        try {
+            await randomBot.open();
+            const first = randomBot.server.username;
+            assert.match(first, /^[A-Za-z0-9]{8}$/, 'the first connection gets a random name');
+
+            // A reconnect is another connection attempt: another fresh name.
+            await randomBot.open();
+            const second = randomBot.server.username;
+            assert.match(second, /^[A-Za-z0-9]{8}$/, 'the next connection gets a random name');
+            assert.notStrictEqual(second, first, 'the reconnect name is fresh');
+            assert.deepStrictEqual(seen, [first, second], 'each attempt hands its own name to the client');
+        } finally {
+            mc.createClient = original;
+            randomBot.clearLoginWatchdog();
+            randomBot.stop('selfcheck');
+        }
     });
 
     await check('warp changes the address by re-registering and restarting its proxy', async () => {

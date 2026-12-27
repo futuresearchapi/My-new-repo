@@ -3,6 +3,30 @@
 const EventEmitter = require('node:events');
 const { Bot } = require('./bot');
 
+// A name nobody picked: eight characters of letters and numbers, with the mix a
+// player name has (a capital, a lower-case letter and a digit somewhere). Each
+// bot instance rolls its own names; a random-name server gets a fresh one for
+// every connection attempt.
+const RANDOM_NAME_LENGTH = 8;
+
+function randomName(length = RANDOM_NAME_LENGTH) {
+    const upper = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+    const lower = 'abcdefghijklmnopqrstuvwxyz';
+    const digits = '0123456789';
+    const all = upper + lower + digits;
+    const pick = chars => chars[Math.floor(Math.random() * chars.length)];
+
+    // Guaranteed to have a capital, a lower-case letter and a digit; the rest is
+    // anything.
+    const chars = length >= 3 ? [pick(upper), pick(lower), pick(digits)] : [];
+    while (chars.length < length) chars.push(pick(all));
+    for (let i = chars.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [chars[i], chars[j]] = [chars[j], chars[i]];
+    }
+    return chars.join('');
+}
+
 class BotManager extends EventEmitter {
     constructor({ config, store, permissions, registry, logger }) {
         super();
@@ -17,6 +41,10 @@ class BotManager extends EventEmitter {
     create(server) {
         if (!server?.id) throw new Error('server id is required');
         if (this.bots.has(server.id)) throw new Error(`bot "${server.id}" already exists`);
+
+        // Each bot instance owns its starting random name; every connection
+        // attempt rolls a newer one in Bot.open().
+        if (server.randomName && !server.username) server.username = randomName();
 
         const bot = new Bot({
             server,
@@ -113,4 +141,4 @@ class BotManager extends EventEmitter {
     }
 }
 
-module.exports = { BotManager };
+module.exports = { BotManager, randomName };
