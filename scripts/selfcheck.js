@@ -4236,7 +4236,7 @@ async function main() {
         }
     });
 
-    await check('warp changes the address by re-registering and restarting its proxy', async () => {
+    await check('warp rotates by restarting its proxy without re-registering', async () => {
         const { Warp } = require('../src/warp');
 
         const calls = [];
@@ -4254,19 +4254,18 @@ async function main() {
 
         assert.strictEqual(await warp.rotate(), true);
         assert.deepStrictEqual(calls.map(call => call.slice(1)), [
-            ['stop'],
-            ['register', '--force'],
             ['restart', '--detach', '--no-update-check', '--port', '25344'],
             ['status']
-        ], 'stop, a new account, then the proxy again on it');
+        ], 'restart reuses the existing registration without calling register');
+        assert.ok(!calls.some(call => call[1] === 'register'), 'no new registration is created');
         assert.ok(/warproxy$/.test(calls[0][0]), `the proxy client, not warp-cli: ${calls[0][0]}`);
 
-        // A registration that fails means no new address, and the caller is told.
+        // A restart that fails reports failure to the caller.
         const failing = new Warp({
             config: { enabled: true },
             logger,
-            run: async (binary, args) => (args[0] === 'register'
-                ? { ok: false, stdout: '', stderr: 'no network' }
+            run: async (binary, args) => (args[0] === 'restart'
+                ? { ok: false, stdout: '', stderr: 'restart failed' }
                 : { ok: true, stdout: 'Proxy is running', stderr: '' })
         });
         assert.strictEqual(await failing.rotate(), false);
