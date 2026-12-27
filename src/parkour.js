@@ -14,7 +14,7 @@
 
 const playerdata = require('./playerdata');
 
-const BLOCK = 'minecraft:pearlescent_froglight';
+const BLOCK = 'minecraft:blue_terracotta;
 const CHECKPOINT = 'minecraft:gold_block';
 const FINISH = 'minecraft:diamond_block';
 const AIR = 'air';
