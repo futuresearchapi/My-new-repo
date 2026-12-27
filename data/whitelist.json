@@ -1,13 +1,13 @@
 {
     "kbpw": {
-        "enabled": false,
+        "enabled": true,
         "players": [],
         "uuids": [],
         "ips": [],
         "servercrash": true
     },
     "blackbox": {
-        "enabled": false,
+        "enabled": true,
         "players": [],
         "uuids": [],
         "ips": [],
@@ -32,7 +32,7 @@
         "ips": []
     },
     "norat": {
-        "enabled": false,
+        "enabled": true,
         "players": [],
         "uuids": [],
         "ips": [],
@@ -57,7 +57,7 @@
         "ips": []
     },
     "hceboom": {
-        "enabled": false,
+        "enabled": true,
         "players": [],
         "uuids": [],
         "ips": [],
@@ -70,7 +70,7 @@
         "ips": []
     },
     "kaboom": {
-        "enabled": false,
+        "enabled": true,
         "players": [],
         "uuids": [],
         "ips": [],
@@ -83,28 +83,28 @@
         "ips": []
     },
     "noratalt": {
-        "enabled": false,
+        "enabled": true,
         "players": [],
         "uuids": [],
         "ips": [],
         "servercrash": true
     },
     "chayaboom": {
-        "enabled": false,
+        "enabled": true,
         "players": [],
         "uuids": [],
         "ips": [],
         "servercrash": true
     },
     "onionboom": {
-        "enabled": false,
+        "enabled": true,
         "players": [],
         "uuids": [],
         "ips": [],
         "servercrash": true
     },
     "chipboom": {
-        "enabled": false,
+        "enabled": true,
         "players": [],
         "uuids": [],
         "ips": [],
@@ -124,14 +124,14 @@
         "servercrash": true
     },
     "dfngboom": {
-        "enabled": false,
+        "enabled": true,
         "players": [],
         "uuids": [],
         "ips": [],
         "servercrash": true
     },
     "devspacereturn": {
-        "enabled": false,
+        "enabled": true,
         "players": [],
         "uuids": [],
         "ips": [],
@@ -144,7 +144,7 @@
         "ips": []
     },
     "qilk": {
-        "enabled": false,
+        "enabled": true,
         "players": [],
         "uuids": [],
         "ips": [],
