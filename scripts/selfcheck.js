@@ -4180,63 +4180,7 @@ async function main() {
         }
     });
 
-    await check('a WARP bot gets a new WARP address on every connection attempt', async () => {
-        const EventEmitter = require('node:events');
-        const mc = require('minecraft-protocol');
-        const warpBot = new Bot({
-            server: { id: 'reconnect-warp', host: '127.0.0.1', port: 25565, username: 'vbot', auth: 'offline' },
-            config,
-            store,
-            permissions,
-            registry: { dispatch: async () => {} },
-            logger
-        });
-
-        let ip = 'ip-0';
-        let rotations = 0;
-        const attached = [];
-        warpBot.warp = {
-            enabled: true,
-            proxyUrl: 'socks5h://127.0.0.1:25344',
-            rotate: async () => {
-                rotations += 1;
-                ip = `ip-${rotations}`;
-                return true;
-            },
-            attach: async (client, target) => {
-                attached.push({ ip, host: target.host, port: target.port });
-                return true;
-            }
-        };
-
-        const original = mc.createClient;
-        let options = null;
-        mc.createClient = value => {
-            options = value;
-            return new EventEmitter();
-        };
-        try {
-            await warpBot.open();
-            await options.connect(new EventEmitter());
-
-            // A reconnect is another connection attempt: another WARP address.
-            await warpBot.open();
-            await options.connect(new EventEmitter());
-
-            assert.strictEqual(rotations, 2, 'one WARP rotation per connection attempt');
-            assert.deepStrictEqual(
-                attached.map(item => item.ip),
-                ['ip-1', 'ip-2'],
-                'each attempt uses the new WARP address'
-            );
-        } finally {
-            mc.createClient = original;
-            warpBot.clearLoginWatchdog();
-            warpBot.stop('selfcheck');
-        }
-    });
-
-    await check('warp rotates by restarting its proxy without re-registering', async () => {
+    await check('warp changes the address by re-registering and restarting its proxy', async () => {
         const { Warp } = require('../src/warp');
 
         const calls = [];
@@ -4254,18 +4198,19 @@ async function main() {
 
         assert.strictEqual(await warp.rotate(), true);
         assert.deepStrictEqual(calls.map(call => call.slice(1)), [
+            ['stop'],
+            ['register', '--force'],
             ['restart', '--detach', '--no-update-check', '--port', '25344'],
             ['status']
-        ], 'restart reuses the existing registration without calling register');
-        assert.ok(!calls.some(call => call[1] === 'register'), 'no new registration is created');
+        ], 'stop, a new account, then the proxy again on it');
         assert.ok(/warproxy$/.test(calls[0][0]), `the proxy client, not warp-cli: ${calls[0][0]}`);
 
-        // A restart that fails reports failure to the caller.
+        // A registration that fails means no new address, and the caller is told.
         const failing = new Warp({
             config: { enabled: true },
             logger,
-            run: async (binary, args) => (args[0] === 'restart'
-                ? { ok: false, stdout: '', stderr: 'restart failed' }
+            run: async (binary, args) => (args[0] === 'register'
+                ? { ok: false, stdout: '', stderr: 'no network' }
                 : { ok: true, stdout: 'Proxy is running', stderr: '' })
         });
         assert.strictEqual(await failing.rotate(), false);

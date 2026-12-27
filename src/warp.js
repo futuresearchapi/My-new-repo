@@ -5,10 +5,9 @@
 // tunnel. No root, no daemon, no install step - and the bot's own traffic goes
 // through it, so every connection leaves from the WARP address.
 //
-// A filtered bot needs a different address: restarting the proxy reconnects the
-// tunnel using the existing WARP registration instead of creating a new one.
-// Nothing here assumes warproxy is present; without it every call fails softly
-// and the bot connects directly.
+// A filtered bot needs a different address: registering a new free WARP account
+// and restarting the proxy is exactly that. Nothing here assumes warproxy is
+// present; without it every call fails softly and the bot connects directly.
 
 const fs = require('node:fs');
 const net = require('node:net');
@@ -232,11 +231,19 @@ class Warp {
         return false;
     }
 
-    // Reconnects the tunnel by restarting the proxy with the existing WARP
-    // registration, without creating a new device, account or keys.
+    // A new address: a new WARP account, then the proxy again on it.
     async rotate() {
         if (!this.enabled) return false;
         if (this.needsAndroidEngine()) return false;
+
+        await this.call('stop');
+
+        const registered = await this.call('register', '--force');
+        if (!registered.ok && !/already|exists/i.test(registered.stderr)) {
+            this.lastError = registered.stderr || 'registration failed';
+            this.log?.warn?.(`warp registration failed: ${this.lastError}`);
+            return false;
+        }
 
         const restarted = await this.call(...this.startArgs('restart', await this.endpointForEngine()));
         if (!restarted.ok) {
@@ -246,7 +253,7 @@ class Warp {
         }
 
         const up = await this.ensure();
-        if (up) this.log?.info?.('warp tunnel reconnected');
+        if (up) this.log?.info?.('warp address changed');
         return up;
     }
 
