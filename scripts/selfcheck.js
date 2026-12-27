@@ -8073,9 +8073,9 @@ async function main() {
             '[Discord] Alex: hello'
         );
         assert.strictEqual(
-            discordComponent({ author: 'Alex', message: 'hello', replyTo: 'Sam' })
+            discordComponent({ author: 'Alex', message: 'hello', reply: { author: 'Sam', text: 'their message' } })
                 .map(part => part.text).join(''),
-            '[Discord] Alex (reply to @Sam): hello'
+            '↳ Replying to @Sam\n  > their message\n\n@Alex: hello'
         );
         // The name is drawn in the colour of the member's highest coloured role,
         // the way Discord shows it, and stays green when there is no colour.
@@ -8388,6 +8388,101 @@ async function main() {
         await bridge.flush(bridge.relays.get('kbpw'));
         assert.strictEqual(posted.length, 4, 'a player command is relayed');
         assert.match(posted[3].content, /<Alex> v\\help/);
+
+        bridge.destroy();
+    });
+
+    await check('discord replies show a quote of the original in all three cases', async () => {
+        const { DiscordBridge } = require('../src/discord');
+
+        const bot = {
+            id: 'kbpw',
+            state: 'ready',
+            server: { username: 'Bot', channelId: '111' },
+            online: new Map(),
+            client: {},
+            chat: () => true
+        };
+        const targets = new Map();
+        const channel = {
+            messages: {
+                cache: targets,
+                fetch: async id => targets.get(id) || null
+            }
+        };
+        const bridge = new DiscordBridge({
+            config: { bot: {}, discord: { enabled: true, token: 'x', relay: { chat: true, discord: true } } },
+            manager: { list: () => [bot], on() {}, removeListener() {} },
+            logger
+        });
+        bridge.client = {
+            isReady: () => true,
+            user: { username: 'VBot' },
+            channels: { cache: new Map([['111', { send: async () => {} }]]) }
+        };
+        bridge.channelBots.set('111', bot);
+        bridge.started = true;
+        bridge.buildRelays();
+        const relayed = [];
+        bridge.sendToMinecraft = (target, component) => (relayed.push(component), true);
+
+        const sendReply = async (targetId, content = 'Your reply here') => {
+            relayed.length = 0;
+            await bridge.handleDiscordMessage({
+                guild: {},
+                author: { bot: false, username: 'Sender', id: '1' },
+                member: { displayName: 'Sender' },
+                channelId: '111',
+                channel,
+                content,
+                reference: { messageId: targetId }
+            });
+            assert.strictEqual(relayed.length, 1, 'the reply reaches Minecraft');
+            return relayed[0].map(part => part.text).join('');
+        };
+
+        // 1. A reply to another Discord user.
+        targets.set('user-msg', {
+            id: 'user-msg',
+            author: { bot: false, username: 'Alice', id: '2' },
+            member: { displayName: 'Alice' },
+            content: 'Their message here',
+            attachments: new Map(),
+            stickers: new Map(),
+            embeds: []
+        });
+        assert.strictEqual(
+            await sendReply('user-msg'),
+            '↳ Replying to @Alice\n  > Their message here\n\n@Sender: Your reply here'
+        );
+
+        // 2. A reply to a Minecraft chat line the bot relayed into Discord.
+        targets.set('mc-msg', {
+            id: 'mc-msg',
+            author: { bot: true, username: 'VBot', id: '3' },
+            content: '```ansi\n<Person> hey there\n```'
+        });
+        assert.strictEqual(
+            await sendReply('mc-msg'),
+            '↳ Replying to @Person\n  > hey there\n\n@Sender: Your reply here'
+        );
+
+        // 3. A reply to a bot system message.
+        targets.set('sys-msg', {
+            id: 'sys-msg',
+            author: { bot: true, username: 'VBot', id: '3' },
+            content: '```ansi\nSuccessfully enabled commandspy\n```'
+        });
+        assert.strictEqual(
+            await sendReply('sys-msg'),
+            '↳ Replying to @VBot\n  > Successfully enabled commandspy\n\n@Sender: Your reply here'
+        );
+
+        // A target that cannot be found falls back to the plain message.
+        assert.strictEqual(
+            await sendReply('missing'),
+            '[Discord] Sender: Your reply here'
+        );
 
         bridge.destroy();
     });

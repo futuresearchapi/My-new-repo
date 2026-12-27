@@ -19,7 +19,7 @@
 // the dependency or the token is missing.
 
 const tellraw = require('./minecraft/tellraw');
-const { PLAIN_MARKER } = require('./minecraft/chat');
+const { PLAIN_MARKER, parseChatLine } = require('./minecraft/chat');
 const { LEVEL, levelName, parseLevel } = require('./permissions');
 const { ansiSignal } = require('./serverstatus');
 
@@ -203,9 +203,14 @@ function describeMessage(message) {
     return parts;
 }
 
-async function repliedTo(message) {
+// Resolve a Discord reply to the author and text it quotes. A message from
+// another Discord user quotes their text; a bot message may be our own chat
+// relay (a Minecraft player's line) or a system line, and is parsed back to
+// whichever it is. A message that cannot be found returns null so the caller
+// falls back to showing the reply as a plain message.
+async function repliedTo(message, botName = '') {
     const id = message.reference?.messageId;
-    if (!id) return '';
+    if (!id) return null;
 
     const channel = message.channel;
     let target = channel?.messages?.cache?.get?.(id);
@@ -214,8 +219,29 @@ async function repliedTo(message) {
         target = await channel?.messages?.fetch?.(id).catch(() => null);
     }
 
-    if (!target || target.author?.bot) return '';
-    return displayName(target.member, target.author);
+    if (!target) return null;
+
+    if (target.author?.bot) {
+        const content = stripAnsiCodes(target.content ?? '')
+            .replace(/```[A-Za-z]*/g, '')
+            .replace(/```/g, '');
+        const line = content
+            .split(/\r?\n/)
+            .map(part => part.replace(/\u00a7./g, '').trim())
+            .find(Boolean) || '';
+        if (!line) return null;
+
+        const parsed = parseChatLine(line);
+        if (parsed) return { author: parsed.username, text: parsed.message };
+
+        const name = String(botName || target.author?.username || target.author?.globalName || 'bot');
+        return { author: name, text: line };
+    }
+
+    const author = displayName(target.member, target.author);
+    const text = plainText(describeMessage(target)).trim();
+    if (!text) return null;
+    return { author, text };
 }
 
 function stripAnsiCodes(text) {
@@ -326,12 +352,13 @@ function truncateParts(parts, limit) {
 // The in-game message for a Discord post: the author is clickable and hoverable
 // so staff can see the tag and id without leaving the game, and the body keeps
 // its links as open_url buttons.
-function discordComponent({ author, message, replyTo = '', link = '', tag = '', id = '', color = '' }) {
+function discordComponent({ author, message, reply = null, replyTo = '', link = '', tag = '', id = '', color = '' }) {
     const name = oneLine(author, 64) || 'unknown';
     const parts = Array.isArray(message)
         ? message
         : [{ text: oneLine(message, MC_LIMIT), color: '#d4d4d4' }];
     const body = truncateParts(parts, MC_LIMIT);
+    const quote = reply?.author ? reply : (replyTo ? { author: replyTo, text: '' } : null);
 
     const badge = {
         text: '[Discord] ',
@@ -343,22 +370,37 @@ function discordComponent({ author, message, replyTo = '', link = '', tag = '', 
         badge.hover = { text: `Discord\n\n${link}` };
     }
 
+    const sender = {
+        text: name,
+        // The role colour Discord shows, so a red rank reads red here too.
+        color: color || '#62d66b',
+        click: { action: 'copy_to_clipboard', value: name },
+        hover: {
+            text: `Discord User\n\nTag: ${tag || name}\nID: ${id || 'unknown'}` +
+                (quote ? `\nReplying to: ${quote.author}` : '')
+        }
+    };
+
+    if (quote) {
+        const quotedAuthor = oneLine(quote.author, 64) || 'unknown';
+        const quotedText = oneLine(quote.text, MC_LIMIT);
+        return [
+            {
+                text: `↳ Replying to @${quotedAuthor}\n  > ${quotedText}\n\n`,
+                color: '#d4d4d4'
+            },
+            { ...sender, text: `@${name}` },
+            { text: ': ', color: '#d4d4d4' },
+            ...body,
+            // Invisible on the client; the echoed line is plain text, never a command.
+            { text: '', insertion: PLAIN_MARKER }
+        ];
+    }
+
     return [
         badge,
-        {
-            text: name,
-            // The role colour Discord shows, so a red rank reads red here too.
-            color: color || '#62d66b',
-            click: { action: 'copy_to_clipboard', value: name },
-            hover: {
-                text: `Discord User\n\nTag: ${tag || name}\nID: ${id || 'unknown'}` +
-                    (replyTo ? `\nReplying to: ${replyTo}` : '')
-            }
-        },
-        {
-            text: replyTo ? ` (reply to @${replyTo}): ` : ': ',
-            color: '#d4d4d4'
-        },
+        sender,
+        { text: ': ', color: '#d4d4d4' },
         ...body,
         // Invisible on the client; the echoed line is plain text, never a command.
         { text: '', insertion: PLAIN_MARKER }
@@ -905,15 +947,15 @@ class DiscordBridge {
         if (!bot) return;
 
         const author = displayName(message.member, message.author);
-        const replyTo = await repliedTo(message);
+        const reply = await repliedTo(message, this.client?.user?.username || '');
         const body = describeMessage(message);
 
-        if (!plainText(body).trim() && !replyTo) return;
+        if (!plainText(body).trim() && !reply) return;
 
         this.sendToMinecraft(bot, discordComponent({
             author,
             message: body,
-            replyTo,
+            reply,
             link: this.config.link || '',
             tag: message.author?.tag || message.author?.username || author,
             id: message.author?.id || '',
