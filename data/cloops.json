@@ -5,11 +5,5 @@
     "kaboom": [],
     "chayaboom": [],
     "qilk": [],
-    "chipboom": [
-        {
-            "id": 1,
-            "interval": 300,
-            "command": "sudo bitch team list"
-        }
-    ]
+    "chipboom": []
 }
