@@ -78,7 +78,7 @@ module.exports = {
         }
 
         const jumps = Number.parseInt(ctx.args[0], 10);
-        if (!Number.isFinite(jumps) || jumps < 0 || jumps > 256) {
+        if (!Number.isFinite(jumps) || jumps < 0 || jumps > 1000) {
             return (typeof ctx.help === "function" ? ctx.help(this.name) : ctx.reply(`Usage: ${ctx.prefix}${this.usage || this.name}`));
         }
 
