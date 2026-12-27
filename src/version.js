@@ -82,34 +82,26 @@ function packageJson() {
     }
 }
 
-// The commit count is the revision: it goes up with every commit, so the
-// version on the info page grows without anyone editing package.json. A
-// deployed host has no .git, so the deploy writes the same count into
-// build.json as "revision".
+// The user-facing version is exactly the semver in package.json: x.y.z, with
+// no build metadata and no commit count appended. The deploy writes build.json
+// with the commit it deployed, but that is build identity, not the version.
+// Keeping the count out also means a shallow checkout or a data-only backup
+// commit cannot change what `info` reports.
+const SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
+
 let cachedVersion = null;
 
-function revision() {
-    try {
-        const stamp = JSON.parse(fs.readFileSync(path.join(ROOT, 'build.json'), 'utf8'));
-        const value = String(stamp?.revision ?? '').trim();
-        if (/^\d+$/.test(value) && Number(value) > 0) return value;
-    } catch { /* no build stamp */ }
-    try {
-        const count = execFileSync('git', ['rev-list', '--count', 'HEAD'], {
-            cwd: ROOT,
-            timeout: 1000,
-            stdio: ['ignore', 'pipe', 'ignore']
-        }).toString().trim();
-        if (/^\d+$/.test(count) && Number(count) > 0) return count;
-    } catch { /* no git, or no checkout */ }
-    return null;
+function versionFromPackage(pkg) {
+    const version = String(pkg?.version || '');
+    if (!SEMVER.test(version)) {
+        throw new Error(`package.json version is not x.y.z: ${version || '(missing)'}`);
+    }
+    return version;
 }
 
 function version() {
     if (cachedVersion) return cachedVersion;
-    const base = String(packageJson().version || 'unknown');
-    const count = revision();
-    cachedVersion = count ? `${base}+${count}` : base;
+    cachedVersion = versionFromPackage(packageJson());
     return cachedVersion;
 }
 
@@ -169,6 +161,7 @@ module.exports = {
     fingerprint,
     startFingerprint: () => START_FINGERPRINT,
     version,
+    versionFromPackage,
     commit,
     restartState
 };

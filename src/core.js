@@ -694,6 +694,10 @@ class Core {
     // block's output is read back, so it is only broken once the command has run.
     refillOneshot(command, reason = 'oneshot', { restart = false } = {}) {
         if (!this.enabled || !this.refillEnabled || this.bot?.destroyed) return false;
+        // The oneshot block runs the area fill from beside the bot. Include the
+        // block under the bot's feet when the area reaches it, so the oneshot
+        // does not leave its own footing standing (see oneshotFillCommand).
+        command = this.oneshotFillCommand(command);
         const ttl = Math.max(Number(this.config?.minicore?.removeMs) || 0, 200);
         if (restart && this.oneshotTimer) {
             clearTimeout(this.oneshotTimer);
@@ -845,6 +849,35 @@ class Core {
         const { origin, bounds } = this;
         return `fill ${origin.x} ${origin.y} ${origin.z} ` +
             `${bounds.x} ${bounds.y} ${bounds.z} ${this.blockSpec()} ${this.mode}`;
+    }
+
+    // The oneshot block runs this fill from a block beside the bot, at the
+    // bot's feet level. When the core area is at that level, the block the bot
+    // stands on (one below the bot's feet) is just outside the fill, so the
+    // oneshot would rebuild the area and leave its own footing standing. Expand
+    // the fill by one block to include it when it is inside or on the shell of
+    // the area; a bot far from an underground core gets the plain fill, so this
+    // does not turn every refill into a huge one.
+    oneshotFillCommand(base = this.fillCommand()) {
+        const bot = this.bot?.position;
+        if (!bot) return base;
+        const support = { x: Math.floor(bot.x), y: Math.floor(bot.y) - 1, z: Math.floor(bot.z) };
+        if (this.inside(support.x, support.y, support.z)) return base;
+
+        const { origin, bounds } = this;
+        const inShell = support.x >= origin.x - 1 && support.x <= bounds.x + 1 &&
+            support.y >= origin.y - 1 && support.y <= bounds.y + 1 &&
+            support.z >= origin.z - 1 && support.z <= bounds.z + 1;
+        if (!inShell) return base;
+
+        const minX = Math.min(origin.x, support.x);
+        const maxX = Math.max(bounds.x, support.x);
+        const minY = Math.min(origin.y, support.y);
+        const maxY = Math.max(bounds.y, support.y);
+        const minZ = Math.min(origin.z, support.z);
+        const maxZ = Math.max(bounds.z, support.z);
+        return `fill ${minX} ${minY} ${minZ} ${maxX} ${maxY} ${maxZ} ` +
+            `${this.blockSpec()} ${this.mode}`;
     }
 
     // A burst of refills through the blocks. Nothing goes out as chat, so the
@@ -1393,6 +1426,30 @@ class Core {
         return next;
     }
 
+    // The single layer nextShrinkDims() gives up: the far face of the old box,
+    // one block thick, on the axis that got smaller. The other two axes did not
+    // change, so the slab spans the old box on those axes. It is outside the new
+    // bounds, which is why the caller may clear it without touching the core.
+    shrinkClearCommand(oldDims, oldBounds, next) {
+        const { origin } = this;
+        if (origin.x === null) return null;
+        const removeX = oldDims.x - next.x;
+        const removeY = oldDims.y - next.y;
+        const removeZ = oldDims.z - next.z;
+        if (removeX + removeY + removeZ !== 1) return null;
+
+        if (removeX) {
+            return `fill ${oldBounds.x} ${origin.y} ${origin.z} ` +
+                `${oldBounds.x} ${oldBounds.y} ${oldBounds.z} minecraft:air`;
+        }
+        if (removeY) {
+            return `fill ${origin.x} ${oldBounds.y} ${origin.z} ` +
+                `${oldBounds.x} ${oldBounds.y} ${oldBounds.z} minecraft:air`;
+        }
+        return `fill ${origin.x} ${origin.y} ${oldBounds.z} ` +
+            `${oldBounds.x} ${oldBounds.y} ${oldBounds.z} minecraft:air`;
+    }
+
     grow() {
         if (!this.enabled || !this.dynamic || this.resizing) return false;
         const next = this.nextGrowDims();
@@ -1415,12 +1472,26 @@ class Core {
         const growing = next.x > oldDims.x || next.y > oldDims.y || next.z > oldDims.z;
         if (!shrinking && !growing) return false;
 
+        // Move the bounds before doing anything else. The only air fill below
+        // covers the layer the new shape gives up, which is outside the new
+        // bounds, so onBlockChange() ignores it and the retained core blocks are
+        // never turned to air. (Filling the whole old box here used to wipe the
+        // cells the smaller shape still keeps, and its own air updates looked
+        // like damage, so the core refilled itself in a loop.)
+        this.dims = { ...next };
+        if (this.origin.x !== null) {
+            this.bounds = {
+                x: this.origin.x + next.x - 1,
+                y: this.origin.y + next.y - 1,
+                z: this.origin.z + next.z - 1
+            };
+        }
+
         this.resizing = true;
         try {
             if (shrinking && this.origin.x !== null) {
-                const clear = `fill ${this.origin.x} ${this.origin.y} ${this.origin.z} ` +
-                    `${oldBounds.x} ${oldBounds.y} ${oldBounds.z} minecraft:air`;
-                this.run(clear);
+                const clear = this.shrinkClearCommand(oldDims, oldBounds, next);
+                if (clear) this.run(clear);
                 if (this.afterRunTimer) {
                     clearTimeout(this.afterRunTimer);
                     this.afterRunTimer = null;
@@ -1430,14 +1501,6 @@ class Core {
             this.resizing = false;
         }
 
-        this.dims = { ...next };
-        if (this.origin.x !== null) {
-            this.bounds = {
-                x: this.origin.x + next.x - 1,
-                y: this.origin.y + next.y - 1,
-                z: this.origin.z + next.z - 1
-            };
-        }
         this.cursor = this.cursor % this.volume;
         // Drop cells and timers that are outside the new, smaller area.
         if (this.origin.x !== null) {
@@ -1992,6 +2055,10 @@ class Core {
         // the first fill lands (or while a fill is in flight) turned the fill's
         // own updates into endless rebuilds.
         if (!this.ready || this.refilling || Date.now() < this.graceUntil) return false;
+        // A resize is moving the bounds and clearing only the layer it gives up.
+        // Its own changes are not damage, even if a packet arrives before the
+        // bounds update is visible to this call.
+        if (this.resizing) return false;
 
         const k = keyOf(location);
 

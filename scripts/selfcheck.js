@@ -44,6 +44,7 @@ async function main() {
     const { playerInfoEntries } = require('../src/minecraft/players');
     const { Bot } = require('../src/bot/bot');
     const { Core } = require('../src/core');
+    const { version, versionFromPackage } = require('../src/version');
 
     const logger = new Logger({ level: 'error' });
     const examplePath = path.join(ROOT, 'config.example.json');
@@ -62,6 +63,26 @@ async function main() {
             assert.ok(server.host && server.port && (server.username || server.randomName === true),
                 `incomplete server ${server.id}`);
         }
+    });
+
+    await check('the bot version is package.json x.y.z, not a commit count', () => {
+        const pkg = require('../package.json');
+        const lock = require('../package-lock.json');
+
+        // The version is the manifest's semver. A build.json revision (or a
+        // shallow git checkout) must not turn it into x.y.z+N.
+        assert.strictEqual(version(), pkg.version);
+        assert.match(version(), /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/);
+        assert.ok(!version().includes('+'), 'version must not carry build metadata');
+        assert.strictEqual(lock.version, pkg.version, 'package-lock root version matches');
+        assert.strictEqual(lock.packages[''].version, pkg.version, 'lockfile package version matches');
+
+        // The pure validator accepts a normal x.y.z (and a prerelease) and
+        // rejects build metadata such as the old 1.0.0+commits form.
+        assert.strictEqual(versionFromPackage({ version: '2.3.4' }), '2.3.4');
+        assert.strictEqual(versionFromPackage({ version: '2.3.4-beta.1' }), '2.3.4-beta.1');
+        assert.throws(() => versionFromPackage({ version: '1.0.0+123' }), /not x\.y\.z/);
+        assert.throws(() => versionFromPackage({ version: '0.1' }), /not x\.y\.z/);
     });
 
     await check('a server can ask for a random name instead of a fixed one', () => {
@@ -1153,6 +1174,117 @@ async function main() {
         core.clearTimers.set('2:64:0', setTimeout(() => {}, 1000));
         assert.strictEqual(core.noteDemand(), true, 'a tenth of the area asks for a bigger core');
         assert.notStrictEqual(core.shape, '3x3x3', 'the core grew at the threshold');
+        core.destroy();
+    });
+
+    await check('shrink clears only the layer it gives up, not the retained core', () => {
+        const core = new Core({
+            bot: {
+                position: { x: 0, y: 70, z: 0 },
+                chat: () => true,
+                write: () => true,
+                log: logger
+            },
+            config: { enabled: true, area: { size: 9, y: 64 }, refill: { enabled: true } },
+            logger
+        });
+        core.fillItem = { run: () => ({ x: 0, y: 63, z: 0 }), destroy: () => {} };
+        core.reset({ x: 0, y: 70, z: 0 });
+        // Grow to 4x4x5, then shrink back one layer at a time. Every shrink's
+        // air fill must be a one-block slab outside the new bounds, never the
+        // whole old box (which used to wipe the retained cells and look like a
+        // core filling itself with air).
+        const fills = [];
+        const originalRun = core.run.bind(core);
+        core.run = command => {
+            fills.push(command);
+            return originalRun(command);
+        };
+        for (let i = 0; i < 4; i++) core.grow();
+        assert.strictEqual(core.shape, '4x4x5');
+        for (let i = 0; i < 4; i++) core.shrink();
+        assert.strictEqual(core.shape, '3x3x3');
+
+        // The shrink order is z, then y, then x, so the four steps remove the far
+        // z layer, the far x layer, the far y layer and the far z layer again.
+        // Every air fill must be a one-block slab on the old box's face, never
+        // the whole old box (which used to wipe the retained cells and look
+        // like a core filling itself with air).
+        const airFills = fills.filter(command => command.includes(' minecraft:air'));
+        assert.ok(airFills.length > 0, 'shrinking still cleans up the layer it gives up');
+        for (const command of airFills) {
+            const match = /^fill (-?\d+) (-?\d+) (-?\d+) (-?\d+) (-?\d+) (-?\d+) minecraft:air$/.exec(command);
+            assert.ok(match, `air fill has a plain box: ${command}`);
+            const [x1, y1, z1, x2, y2, z2] = match.slice(1).map(Number);
+            // A slab is one block thick on exactly one axis and spans the old
+            // box on the other two. A whole-old-box fill would have a nonzero
+            // span on every axis.
+            const spans = [x2 - x1, y2 - y1, z2 - z1];
+            assert.strictEqual(spans.filter(span => span === 0).length, 1,
+                `air fill is a one-block slab, not the whole old box: ${command}`);
+            assert.ok(spans.filter(span => span > 0).length === 2,
+                `air fill spans the area on the other axes: ${command}`);
+        }
+        core.destroy();
+    });
+
+    await check('oneshot fill includes the block under the bot when the area reaches it', async () => {
+        let oneshotCommand = null;
+        const core = new Core({
+            bot: {
+                position: { x: 0.5, y: 70, z: 0.5 },
+                client: { version: '1.21.4' },
+                write: () => true,
+                chat: () => true,
+                oneShot: {
+                    run: async command => {
+                        oneshotCommand = command;
+                        return { x: 1, y: 70, z: 1 };
+                    }
+                }
+            },
+            config: {
+                enabled: true,
+                area: { size: 3, y: 70 },
+                minicore: { method: 'oneshot' },
+                refill: { enabled: true }
+            },
+            logger
+        });
+        core.reset({ x: 0.5, y: 70, z: 0.5 });
+        assert.strictEqual(core.oneshotMode, true, 'oneshot mode is selected');
+        assert.strictEqual(core.fillItem, null, 'oneshot mode has no mini core cube');
+
+        core.refillOneshot(core.fillCommand(), 'test');
+        await new Promise(resolve => setTimeout(resolve, 50));
+        assert.ok(oneshotCommand, 'the oneshot block ran a fill');
+        // The area is 0..2 x 70..72; the block under the bot is (0,69,0), one
+        // layer below the area, so the oneshot fill must reach it.
+        assert.ok(oneshotCommand.startsWith('fill 0 69 0 2 72 2 '),
+            `the oneshot fill includes the block under the bot: ${oneshotCommand}`);
+
+        // An underground core far below the bot is not expanded: the support is
+        // nowhere near the area, and a huge fill would be worse than leaving it.
+        const deep = new Core({
+            bot: {
+                position: { x: 0.5, y: 70, z: 0.5 },
+                client: { version: '1.21.4' },
+                write: () => true,
+                chat: () => true,
+                oneShot: { run: async () => ({ x: 1, y: 70, z: 1 }) }
+            },
+            config: {
+                enabled: true,
+                area: { size: 3, y: -30 },
+                minicore: { method: 'oneshot' },
+                refill: { enabled: true }
+            },
+            logger
+        });
+        deep.reset({ x: 0.5, y: 70, z: 0.5 });
+        assert.strictEqual(deep.oneshotFillCommand(), deep.fillCommand(),
+            'an underground core stays a plain fill');
+        deep.destroy();
         core.destroy();
     });
 
