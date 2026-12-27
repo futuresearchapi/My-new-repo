@@ -333,17 +333,19 @@ function takeBatch(lines) {
     return { content: head, consumed: 1, rest };
 }
 
-// The rank the bot knows for the Discord sender, matched to an online player
-// the same way a mention is. Shown on the name's hover in game.
-function rankFor(bot, author) {
+// The rank the bot knows for the Minecraft player behind a Discord sender,
+// matched to an online player the same way a mention is. Shown on the name's
+// hover in game, together with the member's Discord role rank (ownerId,
+// adminId, trustedId). A name with no known rank stays public.
+function playerRank(bot, author) {
     const permissions = bot?.permissions || bot?.registry?.permissions;
-    if (typeof permissions?.levelFor !== 'function') return '';
+    if (typeof permissions?.levelFor !== 'function') return LEVEL.PUBLIC;
     try {
         const player = resolvePlayer(bot, author);
         const level = permissions.levelFor({ name: player?.name || author, uuid: player?.uuid || null });
-        return levelName(level);
+        return typeof level === 'number' ? level : LEVEL.PUBLIC;
     } catch {
-        return '';
+        return LEVEL.PUBLIC;
     }
 }
 
@@ -993,7 +995,10 @@ class DiscordBridge {
             tag: message.author?.tag || message.author?.username || author,
             id: message.author?.id || '',
             color: memberColor(message.member),
-            rank: rankFor(bot, author)
+            // The Discord role rank the bot already uses for slash commands
+            // (ownerId, adminId, trustedId, adminIds), and a rank the linked
+            // Minecraft player has, whichever is higher.
+            rank: levelName(Math.max(this.rankFor(message.member), playerRank(bot, author)))
         }));
 
         // A Discord message relayed into game can @mention an online player too.

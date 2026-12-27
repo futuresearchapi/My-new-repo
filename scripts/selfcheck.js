@@ -8558,6 +8558,51 @@ async function main() {
         assert.ok(namePart, 'the sender name carries the hover');
         assert.match(namePart.hover.text, /Rank: owner/, 'the hover shows the rank');
 
+        // 4. A Discord member with the owner role is owner on hover, even when
+        // their Discord name is not a Minecraft player name. An unmapped role
+        // gives no rank; a member with no role and no known player is public.
+        const roleMember = (name, roles, id = '1') => ({
+            displayName: name,
+            roles: { cache: new Map(roles.map(role => [role, {}])) },
+            user: { id }
+        });
+        const ownerBridge = new DiscordBridge({
+            config: {
+                bot: {},
+                discord: { enabled: true, token: 'x', relay: { chat: true, discord: true }, ownerId: 'O', adminId: 'A', trustedId: 'T' }
+            },
+            manager: { list: () => [bot], on() {}, removeListener() {} },
+            logger
+        });
+        ownerBridge.client = bridge.client;
+        ownerBridge.channelBots.set('111', bot);
+        ownerBridge.started = true;
+        ownerBridge.buildRelays();
+        ownerBridge.sendToMinecraft = (target, component) => (relayed.push(component), true);
+        const sendAs = async (member, author = {}) => {
+            relayed.length = 0;
+            await ownerBridge.handleDiscordMessage({
+                guild: {},
+                author: { bot: false, username: member.displayName, id: member.user.id, ...author },
+                member,
+                channelId: '111',
+                channel,
+                content: 'hello'
+            });
+            assert.strictEqual(relayed.length, 1, 'the message reaches Minecraft');
+            const part = relayed[0].find(entry => String(entry.text || '').startsWith('@'));
+            assert.ok(part, 'the sender name carries the hover');
+            return part.hover.text;
+        };
+        const ownerHover = await sendAs(roleMember('Vojtěch', ['O']));
+        assert.match(ownerHover, /Rank: owner/, 'the owner role shows owner, not public');
+        assert.ok(!/Rank: public/i.test(ownerHover), 'the owner hover never says public');
+        assert.match(await sendAs(roleMember('Admin', ['A'])), /Rank: admin/, 'the admin role shows admin');
+        assert.match(await sendAs(roleMember('Helper', ['T'])), /Rank: trusted/, 'the trusted role shows trusted');
+        assert.match(await sendAs(roleMember('Unmapped', ['SOME_UNMAPPED_ROLE'])), /Rank: public/, 'an unmapped role gives no rank');
+        assert.match(await sendAs(roleMember('Nobody', [])), /Rank: public/, 'a member with no known rank stays public');
+        ownerBridge.destroy();
+
         // 2. A reply to a Discord user pings the original author, matched by
         // their nick alias like an @mention.
         targets.set('user-msg', {
