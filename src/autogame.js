@@ -144,6 +144,10 @@ class AutoGame {
         if (message.startsWith('/')) return false;
         const lower = message.toLowerCase();
         if (this.prefixes().some(prefix => lower.startsWith(prefix))) return false;
+        if (typeof this.permissions?.levelFor === 'function'
+            && this.permissions.levelFor({ name: parsed.username, seenName: parsed.username, uuid: parsed.uuid }) === LEVEL.NOBODY) {
+            return false;
+        }
 
         const now = this.now();
         const recent = this.recentActivity(bot.id, now);
@@ -259,6 +263,7 @@ class AutoGame {
         try {
             current = this.permissions?.levelFor?.({ name, uuid }) ?? LEVEL.PUBLIC;
         } catch { /* treat as public */ }
+        if (current === LEVEL.NOBODY) return;
         if (current < LEVEL.TRUSTED) {
             this.permissions?.grant?.(name, LEVEL.TRUSTED, 'game', uuid);
             this.broadcast(bot, `&a${name} won the ${type} game and got trusted rank!`);

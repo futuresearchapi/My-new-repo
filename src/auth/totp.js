@@ -165,7 +165,7 @@ class AuthSecrets {
         const cleanName = String(name || '').trim();
         if (!/^[A-Za-z0-9_.-]{1,16}$/.test(cleanName)) throw new Error('That is not a Minecraft name.');
         const level = typeof rank === 'number' ? rank : parseLevel(rank);
-        if (level === null || level === LEVEL.PUBLIC) throw new Error('Rank must be trusted, admin or owner.');
+        if (level === null || level <= LEVEL.PUBLIC) throw new Error('Rank must be trusted, admin or owner.');
         const entry = {
             id: crypto.randomBytes(6).toString('hex'),
             name: cleanName,

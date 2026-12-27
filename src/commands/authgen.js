@@ -89,7 +89,7 @@ module.exports = {
         }
         if (!/^[A-Za-z0-9_.-]{1,16}$/.test(name)) return ctx.reply('That is not a Minecraft name.');
         const rank = parseLevel(rankArg);
-        if (rank === null || rank === LEVEL.PUBLIC) {
+        if (rank === null || rank <= LEVEL.PUBLIC) {
             return ctx.reply('Rank must be trusted, admin or owner.');
         }
         // You cannot generate a rank above your own.

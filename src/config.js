@@ -64,9 +64,11 @@ function defaults() {
             // Names or uuids, one per entry. Nothing is ranked in code: a name
             // gets a rank from one of these lists or from the database, so an
             // empty list means nobody is ranked until one is filled in.
+            // `nobody` blocks accounts from using the bot at all (no output).
             owner: [],
             admin: [],
-            trusted: []
+            trusted: [],
+            nobody: []
         },
         list: {
             // How often @a is asked who is online, which is what catches
@@ -181,6 +183,7 @@ function defaults() {
             trustedId: '',
             adminId: '',
             ownerId: '',
+            nobodyId: '',
             adminIds: [],
             relay: {
                 chat: true,

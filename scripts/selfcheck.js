@@ -10483,6 +10483,286 @@ async function main() {
         assert.ok(barFor('Alex')[0].includes('Bob mentioned you'));
     });
 
+    await check('nobody role blocks all bot use with no output', async () => {
+        const { LEVEL, Permissions, levelName, parseLevel } = require('../src/permissions');
+        const { AutoGame } = require('../src/autogame');
+
+        assert.strictEqual(LEVEL.NOBODY, -1);
+        assert.strictEqual(parseLevel('nobody'), LEVEL.NOBODY);
+        assert.strictEqual(parseLevel(-1), LEVEL.NOBODY);
+        assert.strictEqual(levelName(LEVEL.NOBODY), 'nobody');
+
+        const nobodyStore = new Store(':memory:').open();
+        try {
+            const perms = new Permissions({
+                config: {
+                    permissions: {
+                        owner: ['Boss'],
+                        admin: ['Mod'],
+                        trusted: ['Helper'],
+                        nobody: ['BlockedCfg', 'Boss']
+                    }
+                },
+                store: nobodyStore,
+                logger
+            });
+
+            // Config list blocks the player, except config.owner cannot be locked out.
+            assert.strictEqual(perms.levelFor({ name: 'BlockedCfg' }), LEVEL.NOBODY);
+            assert.strictEqual(perms.levelFor({ name: 'Boss' }), LEVEL.OWNER);
+
+            // Stored nobody grant blocks the player and persists through leave/restart clears.
+            perms.grant('MutedGuy', 'nobody', 'discord:1', '11111111-1111-4111-8111-111111111111');
+            assert.strictEqual(
+                perms.levelFor({ name: 'MutedGuy', uuid: '11111111-1111-4111-8111-111111111111' }),
+                LEVEL.NOBODY
+            );
+            assert.strictEqual(perms.clearRank('MutedGuy', '11111111-1111-4111-8111-111111111111'), false);
+            assert.strictEqual(perms.clearSessionRanks(), 0);
+            assert.strictEqual(
+                perms.levelFor({ name: 'MutedGuy', uuid: '11111111-1111-4111-8111-111111111111' }),
+                LEVEL.NOBODY
+            );
+
+            // Dispatch produces zero replies, sounds, hooks, or command runs.
+            const reg = new CommandRegistry({
+                dir: path.join(ROOT, 'src', 'commands'),
+                config,
+                permissions: perms,
+                store: nobodyStore,
+                logger
+            }).loadAll();
+            let hooked = 0;
+            reg.chatHooks.push(async () => { hooked += 1; return true; });
+            const outputs = [];
+            const sounds = [];
+            const mockBot = {
+                id: 'nobody-test',
+                client: { version: '1.21.4' },
+                chat: text => { outputs.push(text); return true; },
+                sendChat: text => { outputs.push(text); return true; },
+                playSound: kind => { sounds.push(kind); },
+                online: new Map(),
+                listed: new Set(),
+                uuidFor: () => null,
+                accountFor: name => name
+            };
+
+            for (const msg of ['`help', '`unknowncmd', '`auth anything', 'hey vojta_b hello', 'A']) {
+                const handled = await reg.dispatch({
+                    bot: mockBot,
+                    parsed: { username: 'MutedGuy', uuid: '11111111-1111-4111-8111-111111111111', message: msg },
+                    verified: true,
+                    real: true
+                });
+                assert.strictEqual(handled, false, `nobody message "${msg}" is completely ignored`);
+            }
+            assert.strictEqual(hooked, 0, 'nobody cannot trigger chat hooks');
+            assert.strictEqual(outputs.length, 0, 'nobody gets zero replies/output');
+            assert.strictEqual(sounds.length, 0, 'nobody gets zero sounds');
+
+            // AutoGame ignores nobody in chat and never promotes nobody.
+            const ag = new AutoGame({ manager: { bots: new Map() }, registry: reg, config, permissions: perms, logger });
+            ag.active.set('nobody-test', { type: 'math', startedAt: Date.now(), answer: '4' });
+            assert.strictEqual(ag.noteChat(mockBot, {
+                real: true,
+                parsed: { username: 'MutedGuy', uuid: '11111111-1111-4111-8111-111111111111', message: '4' }
+            }), false);
+            ag.award(mockBot, 'math', { name: 'MutedGuy', uuid: '11111111-1111-4111-8111-111111111111' });
+            assert.strictEqual(
+                perms.levelFor({ name: 'MutedGuy', uuid: '11111111-1111-4111-8111-111111111111' }),
+                LEVEL.NOBODY,
+                'autogame never promotes nobody to trusted'
+            );
+
+            // Discord: nobodyId role gets zero output and grantRank blocks silently.
+            const { DiscordBridge } = require('../src/discord');
+            const bridge = new DiscordBridge({
+                config: {
+                    discord: { nobodyId: 'role-nobody', trustedId: 'role-trusted', ownerId: 'role-owner' },
+                    bot: config.bot
+                },
+                manager: { list: () => [mockBot] },
+                registry: reg,
+                logger
+            });
+            Object.defineProperty(bridge, 'ready', { value: true });
+            const mkMember = roles => ({
+                id: '99',
+                user: { id: '99', username: 'u' },
+                roles: { cache: new Set(roles) }
+            });
+            assert.strictEqual(bridge.rankFor(mkMember(['role-nobody'])), LEVEL.NOBODY);
+            let discordReplied = false;
+            await bridge.handleInteraction({
+                isChatInputCommand: () => true,
+                commandName: 'help',
+                member: mkMember(['role-nobody']),
+                reply: () => { discordReplied = true; }
+            });
+            assert.strictEqual(discordReplied, false, 'Discord interaction gets zero reply for nobody');
+            assert.deepStrictEqual(
+                await bridge.executeCommand(mockBot, mkMember(['role-nobody']), 'help'),
+                { ok: false, text: '' }
+            );
+            outputs.length = 0;
+            const granted = bridge.grantRank(mkMember(['role-trusted']), 'FreshUser', 'nobody');
+            assert.strictEqual(granted.ok, true);
+            assert.strictEqual(perms.levelFor({ name: 'FreshUser' }), LEVEL.NOBODY);
+            assert.strictEqual(outputs.length, 0, 'granting nobody sends no in-game notice');
+        } finally {
+            nobodyStore.close();
+        }
+    });
+
+    await check('deauth and maintenance are owner-only, persisted, and turn targets into nobody', async () => {
+        const fs = require('node:fs');
+        const os = require('node:os');
+        const { LEVEL, Permissions } = require('../src/permissions');
+        const deauthCmd = require('../src/commands/deauth');
+        const maintenanceCmd = require('../src/commands/maintenance');
+
+        assert.strictEqual(deauthCmd.level, 'owner');
+        assert.strictEqual(maintenanceCmd.level, 'owner');
+
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vbot-deauth-'));
+        const storePath = path.join(tmpDir, 'deauth.json');
+        const dStore = new Store(':memory:').open();
+
+        try {
+            dStore.recordIp('IpUser', '203.0.113.10', '22222222-2222-4222-8222-222222222222');
+            const perms = new Permissions({
+                config: {
+                    permissions: {
+                        owner: ['OwnerGuy'],
+                        trusted: ['TrustedGuy']
+                    }
+                },
+                store: dStore,
+                logger,
+                storePath
+            });
+
+            const replies = [];
+            const mkCtx = (args, level = LEVEL.OWNER) => ({
+                args,
+                prefix: '`',
+                level,
+                bot: {
+                    onlinePlayer: () => null,
+                    uuidFor: name => name.toLowerCase() === 'badplayer' ? '33333333-3333-4333-8333-333333333333' : null,
+                    accountFor: name => name
+                },
+                store: dStore,
+                permissions: perms,
+                reply: text => replies.push(text)
+            });
+
+            // Add player, IP, and nick.
+            await deauthCmd.execute(mkCtx(['player', 'BadPlayer']));
+            await deauthCmd.execute(mkCtx(['ip', '203.0.113.10']));
+            await deauthCmd.execute(mkCtx(['nick', '&c~BadNick']));
+
+            // Invalid IP rejected.
+            replies.length = 0;
+            await deauthCmd.execute(mkCtx(['ip', 'not-an-ip']));
+            assert.match(replies[0], /not a valid IP/i);
+
+            // Check blocking across player (name + uuid), IP, nick, and trusted override.
+            assert.strictEqual(perms.levelFor({ name: 'BadPlayer' }), LEVEL.NOBODY);
+            assert.strictEqual(perms.levelFor({ name: 'RenamedAlt', uuid: '33333333-3333-4333-8333-333333333333' }), LEVEL.NOBODY);
+            assert.strictEqual(perms.levelFor({ name: 'IpUser', uuid: '22222222-2222-4222-8222-222222222222' }), LEVEL.NOBODY);
+            assert.strictEqual(perms.levelFor({ name: 'SomeReal', seenName: '~BadNick' }), LEVEL.NOBODY);
+            assert.strictEqual(perms.levelFor({ name: 'NormalGuy' }), LEVEL.PUBLIC);
+            assert.strictEqual(perms.levelFor({ name: 'OwnerGuy' }), LEVEL.OWNER);
+
+            // Explicit deauth overrides trusted too.
+            await deauthCmd.execute(mkCtx(['player', 'TrustedGuy']));
+            assert.strictEqual(perms.levelFor({ name: 'TrustedGuy' }), LEVEL.NOBODY);
+            await deauthCmd.execute(mkCtx(['remove', 'player', 'TrustedGuy']));
+            assert.strictEqual(perms.levelFor({ name: 'TrustedGuy' }), LEVEL.TRUSTED);
+
+            // Owner cannot be locked out by deauth.
+            await deauthCmd.execute(mkCtx(['player', 'OwnerGuy']));
+            assert.strictEqual(perms.levelFor({ name: 'OwnerGuy' }), LEVEL.OWNER);
+            await deauthCmd.execute(mkCtx(['remove', 'player', 'OwnerGuy']));
+
+            // Persistence across reload.
+            await maintenanceCmd.execute(mkCtx(['on']));
+            const reloaded = new Permissions({
+                config: {
+                    permissions: {
+                        owner: ['OwnerGuy'],
+                        trusted: ['TrustedGuy']
+                    }
+                },
+                store: dStore,
+                logger,
+                storePath
+            });
+            assert.strictEqual(reloaded.isMaintenance(), true);
+            assert.strictEqual(reloaded.levelFor({ name: 'BadPlayer' }), LEVEL.NOBODY);
+            assert.strictEqual(reloaded.levelFor({ name: 'IpUser' }), LEVEL.NOBODY);
+            assert.strictEqual(reloaded.levelFor({ name: 'SomeReal', seenName: 'BadNick' }), LEVEL.NOBODY);
+
+            // Maintenance turns public and new joiners into nobody, keeps trusted+ working.
+            assert.strictEqual(reloaded.levelFor({ name: 'NormalGuy' }), LEVEL.NOBODY);
+            assert.strictEqual(reloaded.levelFor({ name: 'BrandNewJoiner' }), LEVEL.NOBODY);
+            assert.strictEqual(reloaded.levelFor({ name: 'TrustedGuy' }), LEVEL.TRUSTED);
+            assert.strictEqual(reloaded.levelFor({ name: 'OwnerGuy' }), LEVEL.OWNER);
+
+            // Turning maintenance off restores public while keeping deauth entries blocked.
+            await maintenanceCmd.execute(mkCtx(['off']));
+            assert.strictEqual(perms.levelFor({ name: 'NormalGuy' }), LEVEL.PUBLIC);
+            assert.strictEqual(perms.levelFor({ name: 'BadPlayer' }), LEVEL.NOBODY);
+
+            // Removing entries restores access.
+            await deauthCmd.execute(mkCtx(['remove', 'player', 'BadPlayer']));
+            await deauthCmd.execute(mkCtx(['remove', 'ip', '203.0.113.10']));
+            await deauthCmd.execute(mkCtx(['remove', 'nick', 'BadNick']));
+            assert.strictEqual(perms.levelFor({ name: 'BadPlayer' }), LEVEL.PUBLIC);
+            assert.strictEqual(perms.levelFor({ name: 'IpUser' }), LEVEL.PUBLIC);
+            assert.strictEqual(perms.levelFor({ name: 'SomeReal', seenName: '~BadNick' }), LEVEL.PUBLIC);
+
+            // Non-owner cannot run deauth or maintenance through CommandRegistry.
+            const reg = new CommandRegistry({
+                dir: path.join(ROOT, 'src', 'commands'),
+                config,
+                permissions: perms,
+                store: dStore,
+                logger
+            }).loadAll();
+            assert.strictEqual(reg.find('deauth').level, LEVEL.OWNER);
+            assert.strictEqual(reg.find('maintenance').level, LEVEL.OWNER);
+            assert.strictEqual(reg.find('maint').name, 'maintenance');
+            assert.strictEqual(reg.find('unauth').name, 'deauth');
+
+            // Discord maintenance gating: public member becomes nobody, trusted stays trusted.
+            const { DiscordBridge } = require('../src/discord');
+            const bridge = new DiscordBridge({
+                config: {
+                    discord: { trustedId: 'T', ownerId: 'O' },
+                    bot: config.bot
+                },
+                manager: { list: () => [] },
+                registry: reg,
+                logger
+            });
+            const mkMember = roles => ({
+                id: '55',
+                user: { id: '55', username: 'u' },
+                roles: { cache: new Set(roles) }
+            });
+            perms.setMaintenance(true);
+            assert.strictEqual(bridge.rankFor(mkMember([])), LEVEL.NOBODY);
+            assert.strictEqual(bridge.rankFor(mkMember(['T'])), LEVEL.TRUSTED);
+            assert.strictEqual(bridge.rankFor(mkMember(['O'])), LEVEL.OWNER);
+        } finally {
+            dStore.close();
+            fs.rmSync(tmpDir, { recursive: true, force: true });
+        }
+    });
+
     store.close();
 
     console.log(results.join('\n'));

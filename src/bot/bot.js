@@ -21,6 +21,7 @@ const { IpLookup } = require('../iplookup');
 const { Entities } = require('../entities');
 const { RealName, cleanName } = require('../realname');
 const { MentionPing } = require('../mentions');
+const { LEVEL } = require('../permissions');
 const { stripColors } = require('../minecraft/text');
 
 // How long one client tick lasts. 1.21.4+ ends every tick with `tick_end`, and a
@@ -834,10 +835,30 @@ class Bot extends EventEmitter {
                 if (account && account.toLowerCase() !== shown.toLowerCase()) {
                     this.realNames?.remember?.(shown, account);
                 }
-                try {
-                    this.mentions?.handle(shown, parsed.message, { uuid: parsed.uuid || null });
-                } catch (error) {
-                    this.log.debug(`mention ping failed: ${error.message}`);
+                const knownIps = [];
+                if (this.ipLookup) {
+                    const targetName = account || shown;
+                    const currentIp = typeof this.ipLookup.ipFor === 'function' ? this.ipLookup.ipFor(targetName) : null;
+                    if (currentIp) knownIps.push(currentIp);
+                    if (typeof this.ipLookup.historyFor === 'function') {
+                        for (const row of this.ipLookup.historyFor(targetName) || []) {
+                            if (row?.ip && !knownIps.includes(row.ip)) knownIps.push(row.ip);
+                        }
+                    }
+                }
+                const isNobody = typeof this.permissions?.levelFor === 'function'
+                    && this.permissions.levelFor({
+                        name: account || shown,
+                        seenName: shown,
+                        uuid: parsed.uuid || null,
+                        ips: knownIps
+                    }) === LEVEL.NOBODY;
+                if (!isNobody) {
+                    try {
+                        this.mentions?.handle(shown, parsed.message, { uuid: parsed.uuid || null });
+                    } catch (error) {
+                        this.log.debug(`mention ping failed: ${error.message}`);
+                    }
                 }
             }
             this.antibot?.noteChat(parsed.username, parsed.message);

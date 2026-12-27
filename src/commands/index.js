@@ -131,6 +131,42 @@ class CommandRegistry {
         // features is marked plain: it is shown, never run as a command.
         if (parsed?.plain === true) return false;
 
+        // A player with the nobody role cannot use the bot at all: no hooks,
+        // no prefix or name-addressed commands, no token checks, no sounds,
+        // and no output of any kind.
+        const checkName = parsed?.seenName || parsed?.username;
+        const checkBare = checkName ? cleanName(checkName) || checkName : checkName;
+        const checkUuid = parsed?.uuid
+            ?? (typeof bot?.uuidFor === 'function' && checkBare ? bot.uuidFor(checkBare) : null);
+        const checkAccount = typeof bot?.accountFor === 'function' && checkBare
+            ? bot.accountFor(checkBare, checkUuid)
+            : null;
+        const checkIps = knownIpsFor(bot, checkAccount || checkBare);
+        if (checkBare && checkAccount && checkAccount.toLowerCase() !== String(checkBare).toLowerCase()) {
+            for (const ip of knownIpsFor(bot, checkBare)) {
+                if (!checkIps.includes(ip)) checkIps.push(ip);
+            }
+        }
+        if ((parsed?.username || parsed?.uuid) && typeof this.permissions?.levelFor === 'function') {
+            if (
+                this.permissions.levelFor({
+                    name: checkAccount || checkBare,
+                    seenName: checkBare,
+                    uuid: checkUuid,
+                    ips: checkIps
+                }) === LEVEL.NOBODY
+                || (checkBare && checkAccount && checkAccount.toLowerCase() !== String(checkBare).toLowerCase()
+                    && this.permissions.levelFor({
+                        name: checkBare,
+                        seenName: checkBare,
+                        uuid: checkUuid,
+                        ips: checkIps
+                    }) === LEVEL.NOBODY)
+            ) {
+                return false;
+            }
+        }
+
         // Addressed by name, the line is rewritten as the typed command, so the
         // rank check, signing rules and replies below are exactly the same as
         // for `ai` itself. In-game command prefixes being off still turns it off.
@@ -323,7 +359,12 @@ class CommandRegistry {
         const rankName = accountName || parsed.username;
 
         let level = rankUsable
-            ? this.permissions.levelFor({ name: rankName, uuid: rankUuid })
+            ? this.permissions.levelFor({
+                name: rankName,
+                seenName: parsed.seenName || parsed.username,
+                uuid: rankUuid,
+                ips: knownIpsFor(bot, rankName)
+            })
             : LEVEL.PUBLIC;
 
         // Why a rank was or was not used is the one thing worth a line in the
@@ -485,6 +526,21 @@ class CommandRegistry {
     listAll() {
         return [...this.commands.values()].sort((a, b) => a.name.localeCompare(b.name));
     }
+}
+
+function knownIpsFor(bot, name) {
+    if (!name || !bot?.ipLookup) return [];
+    const ips = [];
+    if (typeof bot.ipLookup.ipFor === 'function') {
+        const current = bot.ipLookup.ipFor(name);
+        if (current) ips.push(current);
+    }
+    if (typeof bot.ipLookup.historyFor === 'function') {
+        for (const row of bot.ipLookup.historyFor(name) || []) {
+            if (row?.ip && !ips.includes(row.ip)) ips.push(row.ip);
+        }
+    }
+    return ips;
 }
 
 function toComponent(text) {

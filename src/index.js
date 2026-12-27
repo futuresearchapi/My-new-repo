@@ -52,7 +52,12 @@ async function main() {
     // scripts/checkpoint.js flushes it before the workflow pushes it.
     const storePath = path.resolve(__dirname, '..', config.storage.path);
     const store = new Store(storePath).open();
-    const permissions = new Permissions({ config, store, logger });
+    const permissions = new Permissions({
+        config,
+        store,
+        logger,
+        storePath: path.join(__dirname, '..', 'data', 'deauth.json')
+    });
     // A rank redeemed with a token belonged to the last connection, and this run
     // is past its session: everyone starts at public again instead of carrying
     // an old unlock back in when the bot restarts under a live player.

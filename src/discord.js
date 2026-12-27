@@ -1154,7 +1154,8 @@ class DiscordBridge {
                         { name: 'trusted', value: 'trusted' },
                         { name: 'admin', value: 'admin' },
                         { name: 'owner', value: 'owner' },
-                        { name: 'public (remove)', value: 'public' }
+                        { name: 'public (remove)', value: 'public' },
+                        { name: 'nobody (block)', value: 'nobody' }
                     )),
             new SlashCommandBuilder()
                 .setName('filter')
@@ -1342,12 +1343,15 @@ class DiscordBridge {
             ok: true,
             text: wanted === LEVEL.PUBLIC
                 ? `Removed ${name}'s rank.`
-                : `Gave ${name} ${levelName(wanted)}.`
+                : wanted === LEVEL.NOBODY
+                    ? `Blocked ${name} (nobody).`
+                    : `Gave ${name} ${levelName(wanted)}.`
         };
     }
 
     // Tell the player privately in game, on every server they are online on.
     notifyAuth(player, wanted) {
+        if (wanted === LEVEL.NOBODY) return;
         const text = wanted === LEVEL.PUBLIC
             ? '&a[Auth] &fYour rank has been removed.'
             : `&a[Auth] &fYou have been authenticated as &e${levelName(wanted)}&f.`;
@@ -1457,8 +1461,10 @@ class DiscordBridge {
 
         const userId = String(member?.user?.id ?? member?.id ?? '');
         if (userId && (this.config.adminIds || []).map(String).includes(userId)) return LEVEL.OWNER;
+        if (hasRole(this.config.nobodyId)) return LEVEL.NOBODY;
         if (hasRole(this.config.adminId)) return LEVEL.ADMIN;
         if (hasRole(this.config.trustedId)) return LEVEL.TRUSTED;
+        if (this.registry?.permissions?.isMaintenance?.()) return LEVEL.NOBODY;
         return LEVEL.PUBLIC;
     }
 
@@ -1466,6 +1472,7 @@ class DiscordBridge {
     // rank instead of the player's stored rank. Replies are collected instead
     // of being sent into the server.
     async executeCommand(bot, member, text, rank = this.rankFor(member)) {
+        if (rank === LEVEL.NOBODY) return { ok: false, text: '' };
         const registry = this.registry;
         if (!registry || typeof registry.find !== 'function') {
             return { ok: false, text: 'Commands are not loaded.' };
@@ -1608,6 +1615,7 @@ class DiscordBridge {
 
     async handleInteraction(interaction) {
         if (!interaction?.isChatInputCommand?.() || !this.ready) return;
+        if (this.rankFor(interaction.member) === LEVEL.NOBODY) return;
 
         const { MessageFlags } = this.discord;
         const ephemeral = MessageFlags?.Ephemeral ?? 64;
