@@ -32,8 +32,8 @@ const TICK_MS = 50;
 // backoff, no kick reason check and no attempt limit. The wait starts only
 // after the connection is actually gone - a connected bot never reconnects on
 // its own.
-const RECONNECT_MIN_MS = 5000;
-const RECONNECT_MAX_MS = 6000;
+const RECONNECT_MIN_MS = 6000;
+const RECONNECT_MAX_MS = 7000;
 const { VersionLookup } = require('../versions');
 const { PingLookup } = require('../ping');
 const { MailNotice } = require('../mailnotice');
