@@ -1,153 +1,68 @@
 {
-    "kbpw": {
-        "enabled": true,
-        "players": [],
-        "uuids": [],
-        "ips": [],
-        "servercrash": true
-    },
-    "blackbox": {
-        "enabled": true,
-        "players": [],
-        "uuids": [],
-        "ips": [],
-        "servercrash": true
-    },
-    "chipmunk": {
-        "enabled": false,
-        "players": [],
-        "uuids": [],
-        "ips": []
-    },
-    "chomens": {
-        "enabled": false,
-        "players": [],
-        "uuids": [],
-        "ips": []
-    },
-    "altnorat": {
-        "enabled": false,
-        "players": [],
-        "uuids": [],
-        "ips": []
-    },
-    "norat": {
-        "enabled": true,
-        "players": [],
-        "uuids": [],
-        "ips": [],
-        "servercrash": true
-    },
-    "yesnorat": {
-        "enabled": false,
-        "players": [],
-        "uuids": [],
-        "ips": []
-    },
-    "ptheboom": {
-        "enabled": false,
-        "players": [],
-        "uuids": [],
-        "ips": []
-    },
-    "pboom": {
-        "enabled": false,
-        "players": [],
-        "uuids": [],
-        "ips": []
-    },
-    "hceboom": {
-        "enabled": true,
-        "players": [],
-        "uuids": [],
-        "ips": [],
-        "servercrash": true
-    },
-    "kakaboom": {
-        "enabled": false,
-        "players": [],
-        "uuids": [],
-        "ips": []
-    },
-    "kaboom": {
-        "enabled": true,
-        "players": [],
-        "uuids": [],
-        "ips": [],
-        "servercrash": true
-    },
-    "yesrat": {
+    "machineboom": {
         "enabled": false,
         "players": [],
         "uuids": [],
         "ips": []
     },
     "noratalt": {
-        "enabled": true,
-        "players": [],
-        "uuids": [],
-        "ips": [],
-        "servercrash": true
-    },
-    "chayaboom": {
-        "enabled": true,
-        "players": [],
-        "uuids": [],
-        "ips": [],
-        "servercrash": true
-    },
-    "onionboom": {
-        "enabled": true,
-        "players": [],
-        "uuids": [],
-        "ips": [],
-        "servercrash": true
-    },
-    "chipboom": {
-        "enabled": true,
-        "players": [],
-        "uuids": [],
-        "ips": [],
-        "servercrash": true
-    },
-    "local": {
         "enabled": false,
         "players": [],
         "uuids": [],
         "ips": []
     },
-    "clickbyte": {
+    "dfngboom": {
         "enabled": false,
         "players": [],
         "uuids": [],
-        "ips": [],
-        "servercrash": true
+        "ips": []
     },
-    "dfngboom": {
-        "enabled": true,
-        "players": [],
-        "uuids": [],
-        "ips": [],
-        "servercrash": true
-    },
-    "devspacereturn": {
-        "enabled": true,
-        "players": [],
-        "uuids": [],
-        "ips": [],
-        "servercrash": true
-    },
-    "qill": {
+    "norat": {
         "enabled": false,
         "players": [],
         "uuids": [],
         "ips": []
     },
     "qilk": {
-        "enabled": true,
+        "enabled": false,
         "players": [],
         "uuids": [],
-        "ips": [],
-        "servercrash": true
+        "ips": []
+    },
+    "hceboom": {
+        "enabled": false,
+        "players": [],
+        "uuids": [],
+        "ips": []
+    },
+    "chayaboom": {
+        "enabled": false,
+        "players": [],
+        "uuids": [],
+        "ips": []
+    },
+    "chipboom": {
+        "enabled": false,
+        "players": [],
+        "uuids": [],
+        "ips": []
+    },
+    "devspacereturn": {
+        "enabled": false,
+        "players": [],
+        "uuids": [],
+        "ips": []
+    },
+    "kbpw": {
+        "enabled": false,
+        "players": [],
+        "uuids": [],
+        "ips": []
+    },
+    "onionboom": {
+        "enabled": false,
+        "players": [],
+        "uuids": [],
+        "ips": []
     }
 }
