@@ -19,7 +19,9 @@ const CHECKPOINT = 'minecraft:gold_block';
 const FINISH = 'minecraft:diamond_block';
 const AIR = 'air';
 
-const TICK_MS = 50;              // one game tick: position records are read at once
+const TICK_MS = 50;              // one game tick after a new block is stood on
+const IDLE_TICK_MS = 3000;     // slow tracking when no new block was touched
+const TOUCH_WINDOW_MS = 5000;  // fast tracking lasts this long after a new touch
 const WRITE_RETRY_MS = 25;     // wait before retrying a command the core paced
 const AHEAD = 10;              // keep this many jumps past the furthest reached
 const KEEP_BEHIND = 4;         // keep this many jumps behind the player on the course
@@ -105,6 +107,13 @@ class ParkourSession {
         this.jumpIndex = 0;     // how many jumps generated (checkpoint spacing)
         this.queue = [];        // commands the core refused, retried in order
         this.pumping = null;
+        this.lastTouchAt = Date.now(); // fast tracking until the window runs out
+    }
+
+    // Fast tracking for 5 seconds after a new course block is stood on, then
+    // slow tracking every 3 seconds until another new block is touched.
+    tickDelay() {
+        return Date.now() - this.lastTouchAt < TOUCH_WINDOW_MS ? TICK_MS : IDLE_TICK_MS;
     }
 
     async run() {
@@ -118,7 +127,7 @@ class ParkourSession {
                 }
             }
             if (!this.active) break;
-            await sleep(TICK_MS);
+            await sleep(this.tickDelay());
         }
     }
 
@@ -303,6 +312,7 @@ class ParkourSession {
         this.lastAbove = block;
         if (this.visited.has(id)) return;
         this.visited.add(id);
+        this.lastTouchAt = Date.now();
         this.score++;
 
         if (block.type === CHECKPOINT) {
@@ -439,5 +449,6 @@ function stop(ctx) {
 
 module.exports = {
     ParkourSession, ProgressiveParkour: ParkourSession, directionFor, nextOffset, isReachable,
-    start, current, stop, BLOCK, CHECKPOINT, FINISH, CHECKPOINT_EVERY, TICK_MS
+    start, current, stop, BLOCK, CHECKPOINT, FINISH, CHECKPOINT_EVERY,
+    TICK_MS, IDLE_TICK_MS, TOUCH_WINDOW_MS
 };

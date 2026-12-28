@@ -5528,6 +5528,40 @@ async function main() {
         session.active = false;
     });
 
+    await check('parkour slows tracking to 3 seconds until a new block is touched', async () => {
+        const { ParkourSession, TICK_MS, IDLE_TICK_MS } = require('../src/parkour');
+        const player = { x: 0.5, y: 64, z: 0.5, yaw: 90 };
+        const ctx = {
+            bot: { entities: { byUuid: () => player } },
+            self: '@s',
+            username: 'Alex',
+            uuid: offlineUuid('Alex'),
+            run: () => true,
+            reply: () => {}
+        };
+        const session = new ParkourSession(ctx, { mode: 'progressive', fixedDir: { x: 1, z: 0 } });
+        for (let x = 0; x < 3; x++) session.place(x, 63, 0);
+        session.startBlock = { x: 0, y: 63, z: 0 };
+        session.checkpoint = { x: 0, y: 63, z: 0 };
+        session.lastAbove = session.keys.get('0 63 0');
+        session.visited.add('0 63 0');
+        assert.strictEqual(session.tickDelay(), TICK_MS, 'fast tracking right after a start');
+
+        // Five seconds with no new block touched: slow tracking every 3 seconds.
+        session.lastTouchAt = Date.now() - 6000;
+        assert.strictEqual(session.tickDelay(), IDLE_TICK_MS, 'slow after the touch window ends');
+
+        // Standing on the same start block is not a new touch: still slow.
+        await session.tick();
+        assert.strictEqual(session.tickDelay(), IDLE_TICK_MS, 'the old block does not speed tracking up');
+
+        // Stepping on the next block is a new touch: fast tracking again.
+        player.x = 1.5;
+        await session.tick();
+        assert.strictEqual(session.tickDelay(), TICK_MS, 'a new block speeds tracking up again');
+        session.active = false;
+    });
+
     await check('parkour jumps stay inside an easy sprint jump', () => {
         const { nextOffset, isReachable } = require('../src/parkour');
         for (let i = 0; i < 500; i++) {
