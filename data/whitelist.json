@@ -64,5 +64,11 @@
         "players": [],
         "uuids": [],
         "ips": []
+    },
+    "kaboom": {
+        "enabled": false,
+        "players": [],
+        "uuids": [],
+        "ips": []
     }
 }
