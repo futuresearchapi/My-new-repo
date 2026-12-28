@@ -14,12 +14,13 @@
 
 const playerdata = require('./playerdata');
 
-const BLOCK = 'minecraft:blue_terracotta;
+const BLOCK = 'minecraft:blue_terracotta';
 const CHECKPOINT = 'minecraft:gold_block';
 const FINISH = 'minecraft:diamond_block';
 const AIR = 'air';
 
-const TICK_MS = 1000;
+const TICK_MS = 50;              // one game tick: position records are read at once
+const WRITE_RETRY_MS = 25;     // wait before retrying a command the core paced
 const AHEAD = 10;              // keep this many jumps past the furthest reached
 const KEEP_BEHIND = 4;         // keep this many jumps behind the player on the course
 const MAX_BLOCKS = 24;         // blocks kept in the world at one time
@@ -56,26 +57,26 @@ function selectorOf(ctx) {
 
 // Whether a (forward, side, up) gap is makeable with a normal sprint jump on
 // 1x1 blocks. The old pkgen rolled these independently (2-4 / -2..2 / -1..1),
-// which produced gaps no one can clear — so reject those here.
+// which produced gaps that needed a frame-perfect jump. Keep every jump well
+// inside the sprint reach so a normal jump clears it.
 function isReachable(forward, side, up) {
     const absSide = Math.abs(side);
-    // A 4-block forward gap is the absolute sprint limit and fails with any
-    // strafe or climb; keep it only as a straight drop or flat line.
-    if (forward >= 4) return absSide === 0 && up <= 0;
-    if (up === 1) {
-        // Climbing needs a short gap: 3 forward only straight, or 2 with a small strafe.
-        if (forward >= 3) return absSide === 0;
-        return absSide <= 1;
-    }
-    // Flat or dropping: 3 forward allows one block of strafe; 2 forward allows two.
-    if (forward >= 3) return absSide <= 1;
-    return absSide <= 2;
+    if (forward < 2 || forward > 3) return false;
+    if (absSide > 1) return false;
+    // A straight 3-block gap is easy on the flat and with a drop. Climbing it
+    // needs the full sprint timing, so never ask for that.
+    if (forward === 3) return up <= 0 && absSide === 0;
+    // Climbing a 2-block gap is fine straight; a side step while climbing is
+    // the awkward edge, so keep climbs straight.
+    if (up === 1) return absSide === 0;
+    // A flat or dropping 2-block gap allows one block of strafe.
+    return true;
 }
 
 function nextOffset() {
     for (let tries = 0; tries < 24; tries++) {
-        const forward = between(2, 4);
-        const side = between(-2, 2);
+        const forward = between(2, 3);
+        const side = between(-1, 1);
         const up = between(-1, 1);
         if (!isReachable(forward, side, up)) continue;
         return { forward, side, up };
@@ -102,6 +103,8 @@ class ParkourSession {
         this.lastAbove = null;  // last block the player was standing on
         this.progressIndex = 0; // furthest course index the player has reached
         this.jumpIndex = 0;     // how many jumps generated (checkpoint spacing)
+        this.queue = [];        // commands the core refused, retried in order
+        this.pumping = null;
     }
 
     async run() {
@@ -119,9 +122,35 @@ class ParkourSession {
         }
     }
 
-    // The player's block position and yaw, retried a few times: the core can
-    // miss the first answer right after it starts.
+    // The entity the client is tracking for the player. Its position is kept
+    // from the server's own movement packets, so reading it has no command
+    // round trip and no lag.
+    trackedEntity() {
+        const entities = this.ctx.bot?.entities;
+        if (!entities || typeof entities.byUuid !== 'function') return null;
+        const bot = this.ctx.bot;
+        let uuid = String(this.ctx.uuid || '').trim();
+        if (!uuid) {
+            const online = typeof bot.onlinePlayer === 'function'
+                ? bot.onlinePlayer(this.ctx.username)
+                : bot.online?.get?.(String(this.ctx.username || '').toLowerCase());
+            uuid = String(online?.uuid || bot.uuidFor?.(this.ctx.username) || '').trim();
+        }
+        const entity = uuid ? entities.byUuid(uuid) : null;
+        if (!entity || ![entity.x, entity.y, entity.z].every(Number.isFinite)) return null;
+        return entity;
+    }
+
+    // The player's block position and yaw. The tracked entity is the live
+    // answer; the command read is only the fallback when no entity is tracked.
     async pose() {
+        const entity = this.trackedEntity();
+        if (entity) {
+            return {
+                spot: { x: Math.floor(entity.x), y: Math.floor(entity.y), z: Math.floor(entity.z) },
+                yaw: Number(entity.yaw) || 0
+            };
+        }
         for (let attempt = 0; attempt < GET_POS_ATTEMPTS; attempt++) {
             const spot = await playerdata.position(this.ctx, this.ctx.self);
             const look = await playerdata.rotation(this.ctx, this.ctx.self);
@@ -132,24 +161,63 @@ class ParkourSession {
         return null;
     }
 
+    // Sends a command at once. The core paces writes, so when it refuses one
+    // the command waits in the queue and is retried shortly instead of being
+    // lost. Sounds and teleports go to the front so they stay on time.
+    dispatch(command, { front = false } = {}) {
+        if (this.ctx.run(command)) return true;
+        if (front) this.queue.unshift(command);
+        else this.queue.push(command);
+        this.startPump();
+        return false;
+    }
+
+    startPump() {
+        if (this.pumping) return this.pumping;
+        // Start on the next microtask so `this.pumping` is set before the loop
+        // can finish and clear it again.
+        this.pumping = Promise.resolve().then(async () => {
+            try {
+                while (this.queue.length) {
+                    if (this.ctx.run(this.queue[0])) {
+                        this.queue.shift();
+                        continue;
+                    }
+                    await sleep(WRITE_RETRY_MS);
+                }
+            } finally {
+                this.pumping = null;
+            }
+        });
+        return this.pumping;
+    }
+
+    // Waits until every queued command has gone out.
+    async flush() {
+        while (this.queue.length || this.pumping) {
+            if (this.pumping) await this.pumping;
+            else await this.startPump();
+        }
+    }
+
     place(x, y, z, type = BLOCK) {
         const key = keyOf(x, y, z);
         if (this.keys.has(key)) return this.keys.get(key);
         const block = { x, y, z, type };
         this.keys.set(key, block);
         this.blocks.push(block);
-        this.ctx.run(`setblock ${x} ${y} ${z} ${type}`);
+        this.dispatch(`setblock ${x} ${y} ${z} ${type}`);
         return block;
     }
 
     remove(block) {
         this.keys.delete(keyOf(block.x, block.y, block.z));
-        this.ctx.run(`setblock ${block.x} ${block.y} ${block.z} ${AIR}`);
+        this.dispatch(`setblock ${block.x} ${block.y} ${block.z} ${AIR}`);
     }
 
     sound(sound, volume = 1, pitch = 1) {
         const target = selectorOf(this.ctx);
-        this.ctx.run(`execute at ${target} run playsound ${sound} master ${target} ~ ~ ~ ${volume} ${pitch}`);
+        this.dispatch(`execute at ${target} run playsound ${sound} master ${target} ~ ~ ~ ${volume} ${pitch}`, { front: true });
     }
 
     blockTypeForNext() {
@@ -266,7 +334,7 @@ class ParkourSession {
         const cp = this.checkpoint || this.startBlock;
         if (!cp) return;
         const target = selectorOf(this.ctx);
-        this.ctx.run(`tp ${target} ${cp.x + 0.5} ${cp.y + 1} ${cp.z + 0.5}`);
+        this.dispatch(`tp ${target} ${cp.x + 0.5} ${cp.y + 1} ${cp.z + 0.5}`, { front: true });
         // Let the player replay the blocks from this checkpoint with rising sounds.
         const keep = keyOf(cp.x, cp.y, cp.z);
         for (const key of [...this.visited]) {
@@ -370,6 +438,6 @@ function stop(ctx) {
 }
 
 module.exports = {
-    ParkourSession, ProgressiveParkour: ParkourSession, directionFor, nextOffset,
-    start, current, stop, BLOCK, CHECKPOINT, FINISH, CHECKPOINT_EVERY
+    ParkourSession, ProgressiveParkour: ParkourSession, directionFor, nextOffset, isReachable,
+    start, current, stop, BLOCK, CHECKPOINT, FINISH, CHECKPOINT_EVERY, TICK_MS
 };

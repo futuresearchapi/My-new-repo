@@ -5443,6 +5443,110 @@ async function main() {
         scratch.close();
     });
 
+    await check('pkgen loads and builds every jump when the core paces the writes', async () => {
+        const pkgen = require('../src/commands/pkgen');
+        const parkour = require('../src/parkour');
+        assert.strictEqual(parkour.BLOCK, 'minecraft:blue_terracotta', 'the parkour block is a valid block id');
+
+        const placed = [];
+        const replies = [];
+        let calls = 0;
+        const core = {
+            ready: true,
+            refill: () => {},
+            runTracked: async command => (command.includes('Rotation') ? '[90f, 0f]' : '[0d, 64d, 0d]')
+        };
+        const ctx = {
+            args: ['6'],
+            prefix: 'v\\',
+            self: '@s',
+            username: 'Alex',
+            uuid: offlineUuid('Alex'),
+            bot: {
+                core,
+                entities: { byUuid: () => ({ x: 0.5, y: 64, z: 0.5, yaw: 90 }) },
+                uuidFor: offlineUuid
+            },
+            // The real core paces writes: every second write is refused here.
+            run: command => {
+                calls += 1;
+                if (calls % 2 === 0) return false;
+                placed.push(command);
+                return true;
+            },
+            reply: text => replies.push(String(text)),
+            help: () => {}
+        };
+
+        await pkgen.execute(ctx);
+        const session = parkour.current(ctx);
+        const setblocks = placed.filter(command => command.startsWith('setblock '));
+        assert.strictEqual(setblocks.length, 7, 'the start block and all six jumps are placed');
+        assert.match(replies[0], /Generated 6 parkour jumps/);
+
+        parkour.stop(ctx);
+        await session.flush();
+    });
+
+    await check('parkour tracks the player position at once and sounds on the landing tick', async () => {
+        const { ParkourSession } = require('../src/parkour');
+        const player = { x: 0.5, y: 64, z: 0.5, yaw: 90 };
+        const commands = [];
+        let reads = 0;
+        const ctx = {
+            bot: {
+                core: {
+                    ready: true,
+                    runTracked: async () => (reads += 1, '')
+                },
+                entities: { byUuid: () => player }
+            },
+            self: '@s',
+            username: 'Alex',
+            uuid: offlineUuid('Alex'),
+            run: command => (commands.push(command), true),
+            reply: () => {}
+        };
+        const session = new ParkourSession(ctx, { mode: 'progressive', fixedDir: { x: 1, z: 0 } });
+        for (let x = 0; x < 5; x++) session.place(x, 63, 0);
+        session.startBlock = { x: 0, y: 63, z: 0 };
+        session.checkpoint = { x: 0, y: 63, z: 0 };
+        session.lastAbove = session.keys.get('0 63 0');
+        session.visited.add('0 63 0');
+        commands.length = 0;
+
+        // The player moves from the first block to the fifth before the tick.
+        player.x = 4.5;
+        await session.tick();
+
+        assert.strictEqual(reads, 0, 'the tracked entity answers, not a command round trip');
+        assert.strictEqual(session.indexOfBlock(session.lastAbove), 4, 'the bot knows the player is on block five');
+        assert.strictEqual(session.progressIndex, 4);
+        const sounds = commands.filter(command => command.includes('playsound'));
+        assert.strictEqual(sounds.length, 1, 'one landing sound goes out on that same tick');
+        assert.match(sounds[0], /note_block\.pling/);
+        session.active = false;
+    });
+
+    await check('parkour jumps stay inside an easy sprint jump', () => {
+        const { nextOffset, isReachable } = require('../src/parkour');
+        for (let i = 0; i < 500; i++) {
+            const { forward, side, up } = nextOffset();
+            assert.ok(forward >= 2 && forward <= 3, `forward ${forward} is 2 or 3`);
+            assert.ok(Math.abs(side) <= 1, `side ${side} is at most one block`);
+            assert.ok(up >= -1 && up <= 1, `up ${up} is at most one block`);
+            if (forward === 3) assert.ok(side === 0 && up <= 0, 'a 3-block gap is straight and not a climb');
+            if (up === 1) assert.ok(forward <= 2 && side === 0, 'a climb goes straight and only 2 blocks');
+            assert.strictEqual(isReachable(forward, side, up), true);
+        }
+        assert.strictEqual(isReachable(4, 0, -1), false, 'no 4-block gap');
+        assert.strictEqual(isReachable(3, 1, 0), false, 'no sideways 3-block gap');
+        assert.strictEqual(isReachable(3, 0, 1), false, 'no 3-block climb');
+        assert.strictEqual(isReachable(2, 1, 1), false, 'no diagonal climb');
+        assert.strictEqual(isReachable(2, 1, 0), true, 'a flat 2-block gap with one strafe is fine');
+        assert.strictEqual(isReachable(2, 0, 1), true, 'a straight 2-block climb is fine');
+    });
+
     await check('store checkpoints the WAL before the database is committed', () => {
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vbot-db-'));
         const file = path.join(dir, 'vbot.sqlite');

@@ -111,6 +111,10 @@ module.exports = {
             session.place(x, y, z, type);
         }
 
+        // The core paces writes. Wait until every block of the course has gone
+        // out before saying it is done, so the whole course is built.
+        await session.flush();
+
         return ctx.reply(`Generated ${jumps} parkour jumps. Gold = checkpoint, diamond = finish. `
             + `Step on blocks for rising sounds; fall to teleport back to checkpoint. Use pkgen stop to remove.`);
     }
