@@ -2214,10 +2214,10 @@ async function main() {
         assert.match(ctx.parts, /No server "nope"/);
     });
 
-    await check('a disconnected bot rejoins in 5 to 6 seconds, whatever kicked it, and never while online', () => {
+    await check('a disconnected bot rejoins in 6 to 7 seconds, whatever kicked it, and never while online', () => {
         const { Bot, RECONNECT_MIN_MS, RECONNECT_MAX_MS } = require('../src/bot/bot');
-        assert.deepStrictEqual([RECONNECT_MIN_MS, RECONNECT_MAX_MS], [5000, 6000],
-            'the reconnect window is 5 to 6 seconds');
+        assert.deepStrictEqual([RECONNECT_MIN_MS, RECONNECT_MAX_MS], [6000, 7000],
+            'the reconnect window is 6 to 7 seconds');
 
         const realSetTimeout = global.setTimeout;
         const timers = [];
@@ -2258,7 +2258,7 @@ async function main() {
                 kickBot.scheduleReconnect();
                 const timer = timers.at(-1);
                 assert.ok(timer && timer.ms >= RECONNECT_MIN_MS && timer.ms <= RECONNECT_MAX_MS,
-                    `a join waits 5 to 6 seconds, got ${timer?.ms}ms (attempt ${i + 1})`);
+                    `a join waits 6 to 7 seconds, got ${timer?.ms}ms (attempt ${i + 1})`);
                 // The timer fires and the next join is tried; connect() clears
                 // the timer before it starts, as the loop does here.
                 kickBot.reconnectTimer = null;
@@ -5436,7 +5436,7 @@ async function main() {
         primed.handlePlayerInfo({ entries: [{ uuid: offlineUuid('Steve'), name: 'Steve' }] });
         assert.deepStrictEqual(greeted, ['Steve'], 'a new tab list entry is a join');
 
-        primed.notePlayerList('[PLAYER_LIST] Alex, Steve, Herobrine');
+        primed.notePlayerList('Player_shit: Alex, Steve, Herobrine');
         assert.deepStrictEqual(greeted, ['Steve', 'Herobrine'], 'a vanished player joins through the scan');
 
         primed.destroy();
@@ -7530,13 +7530,13 @@ async function main() {
         });
         assert.ok(!bot.online.has('scanb'), 'a hidden player leaves the tab list');
 
-        assert.strictEqual(bot.notePlayerList('[PLAYER_LIST] ScanA, ScanB'), true);
+        assert.strictEqual(bot.notePlayerList('Player_shit: ScanA, ScanB'), true);
         assert.deepStrictEqual([...bot.online.keys()].sort(), ['scana', 'scanb']);
 
         // Command spy echoes the command itself; that payload is not a player.
         const before = bot.online.size;
         assert.strictEqual(bot.notePlayerList(
-            'vbot issued server command: /tellraw vbot {"text":"[PLAYER_LIST]","extra":[{"selector":"@a"}]}'
+            'vbot issued server command: /tellraw vbot {"text":"Player_shit: ","extra":[{"selector":"@a"}]}'
         ), false);
         assert.strictEqual(bot.online.size, before, 'the tellraw payload is not a name list');
         assert.strictEqual(bot.online.get('scanb').vanished, true);
